@@ -134,7 +134,7 @@ async def test_concurrent_rename_and_running_oneshot_conversion(
 ):
     db, mgr, svc = interval_store
     jid = (await svc.create_job({"name": "R", "interval_seconds": 2400}))["job_id"]
-    orig_get, read, resume = db.get_cron_job, asyncio.Event(), asyncio.Event()
+    orig_get, read, resume = mgr.get_job, asyncio.Event(), asyncio.Event()
 
     async def pause_first_read(job_id):
         job = await orig_get(job_id)
@@ -143,7 +143,7 @@ async def test_concurrent_rename_and_running_oneshot_conversion(
             await resume.wait()
         return job
 
-    monkeypatch.setattr(db, "get_cron_job", pause_first_read)
+    monkeypatch.setattr(mgr, "get_job", pause_first_read)
     async with asyncio.timeout(5):
         rename = asyncio.create_task(svc.update_job(jid, {"name": "Renamed"}))
         try:
@@ -155,7 +155,7 @@ async def test_concurrent_rename_and_running_oneshot_conversion(
         finally:
             resume.set()
             await rename
-    monkeypatch.setattr(db, "get_cron_job", orig_get)
+    monkeypatch.setattr(mgr, "get_job", orig_get)
 
     stored = await db.get_cron_job(jid)
     assert (stored.name, stored.interval_seconds, stored.payload["note"]) == (

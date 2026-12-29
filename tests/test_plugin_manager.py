@@ -18,9 +18,7 @@ import yaml
 
 from astrbot.api.star import ServiceRequirement, requires_services, service_contract
 from astrbot.core import resource_settings
-from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
-from astrbot.core.star import command_management
 from astrbot.core.star import star_manager as star_manager_module
 from astrbot.core.star.context import Context
 from astrbot.core.star.plugin_service import (
@@ -409,7 +407,7 @@ def _assert_dependency_install_event_matches(
 
 
 @pytest.fixture
-def plugin_manager_pm(tmp_path, monkeypatch):
+def plugin_manager_pm(tmp_path, monkeypatch, database):
     """Provides a fully isolated PluginManager instance for testing."""
     # Clear module cache before setup to ensure isolation
     _clear_module_cache()
@@ -421,6 +419,9 @@ def plugin_manager_pm(tmp_path, monkeypatch):
         def __init__(self):
             self.stars = []
             self.service = PluginServiceRegistry()
+
+        def get_db(self):
+            return database
 
         def get_all_stars(self):
             return self.stars
@@ -462,20 +463,15 @@ def local_updater(plugin_manager_pm):
 
 
 @pytest_asyncio.fixture
-async def resource_preferences(tmp_path, monkeypatch):
-    database = SQLiteDatabase(str(tmp_path / "preferences.db"))
-    await database.initialize()
+async def resource_preferences(tmp_path, monkeypatch, database):
     preferences = SharedPreferences(database, json_storage_path=tmp_path / "old.json")
     monkeypatch.setattr(star_manager_module, "sp", preferences)
     monkeypatch.setattr(resource_settings, "sp", preferences)
-    monkeypatch.setattr(command_management, "db_helper", database)
-    monkeypatch.setattr(star_manager_module, "db_helper", database)
     monkeypatch.setattr("astrbot.core.utils.plugin_kv_store.sp", preferences)
     try:
         yield preferences
     finally:
         await preferences.close()
-        await database.engine.dispose()
 
 
 # --- Tests ---
@@ -2328,7 +2324,7 @@ async def test_load_reports_unregistered_plugin_without_index_error(
         del key
         return default
 
-    async def mock_sync_command_configs():
+    async def mock_sync_command_configs(db):
         return None
 
     monkeypatch.syspath_prepend(str(plugin_root))
@@ -3710,7 +3706,7 @@ async def test_load_syncs_existing_metadata_activation_from_preferences(
         assert path == module_path
         return ModuleType(module_path)
 
-    async def mock_sync_command_configs():
+    async def mock_sync_command_configs(db):
         return None
 
     directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
@@ -3999,7 +3995,7 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
         assert path == module_path
         return ModuleType(module_path)
 
-    async def mock_sync_command_configs():
+    async def mock_sync_command_configs(db):
         return None
 
     directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name

@@ -36,7 +36,7 @@ from astrbot.core.astr_agent_runtime.main_agent.settlement import run_prepared_t
 from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
-from astrbot.core.db.po import Conversation
+from astrbot.core.db.models import Conversation
 from astrbot.core.provider import Provider
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.resource_settings import resolve_tools, tool_ref

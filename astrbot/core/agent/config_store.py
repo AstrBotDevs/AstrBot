@@ -5,19 +5,16 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from sqlmodel import col, select
-
 from astrbot.core.agent.config import StoredAgentConfig
-from astrbot.core.db.po import AgentConfigRecord
 
 if TYPE_CHECKING:
-    from astrbot.core.db import BaseDatabase
+    from astrbot.core.db import Database
 
 
 class AgentConfigStore:
     """Read and persist configurations without interpreting runtime-owned options."""
 
-    def __init__(self, db: BaseDatabase) -> None:
+    def __init__(self, db: Database) -> None:
         self.db = db
         self.lock = asyncio.Lock()
 
@@ -27,21 +24,8 @@ class AgentConfigStore:
         Returns:
             Detached portable records.
         """
-        async with self.db.get_db() as session:
-            rows = (
-                await session.execute(
-                    select(AgentConfigRecord).order_by(
-                        col(AgentConfigRecord.created_at),
-                        col(AgentConfigRecord.config_id),
-                    )
-                )
-            ).scalars()
-            return [
-                StoredAgentConfig.model_validate(
-                    row.model_dump(include=set(StoredAgentConfig.model_fields))
-                )
-                for row in rows
-            ]
+        async with self.db.read() as uow:
+            return await uow.agent_configs.list_all()
 
     async def get(self, config_id: str) -> StoredAgentConfig:
         """Find a configuration by stable identity.
@@ -55,13 +39,11 @@ class AgentConfigStore:
         Raises:
             ValueError: If the agent_config is missing.
         """
-        async with self.db.get_db() as session:
-            row = await session.get(AgentConfigRecord, config_id)
-            if row is None:
-                raise ValueError(f"Agent configuration not found: {config_id}")
-            return StoredAgentConfig.model_validate(
-                row.model_dump(include=set(StoredAgentConfig.model_fields))
-            )
+        async with self.db.read() as uow:
+            config = await uow.agent_configs.get(config_id)
+        if config is None:
+            raise ValueError(f"Agent configuration not found: {config_id}")
+        return config
 
     async def save(self, agent_config: StoredAgentConfig) -> StoredAgentConfig:
         """Atomically create or replace a configuration.
@@ -72,13 +54,8 @@ class AgentConfigStore:
         Returns:
             The persisted record.
         """
-        async with self.db.get_db() as session, session.begin():
-            row = await session.get(AgentConfigRecord, agent_config.config_id)
-            if row is None:
-                session.add(AgentConfigRecord(**agent_config.model_dump()))
-            else:
-                for key, value in agent_config.model_dump().items():
-                    setattr(row, key, value)
+        async with self.db.write() as uow:
+            await uow.agent_configs.save(agent_config)
         return agent_config
 
     async def delete(self, config_id: str) -> None:
@@ -90,8 +67,6 @@ class AgentConfigStore:
         Raises:
             ValueError: If the record does not exist.
         """
-        async with self.db.get_db() as session, session.begin():
-            row = await session.get(AgentConfigRecord, config_id)
-            if row is None:
+        async with self.db.write() as uow:
+            if not await uow.agent_configs.delete(config_id):
                 raise ValueError(f"Agent configuration not found: {config_id}")
-            await session.delete(row)

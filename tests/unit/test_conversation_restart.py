@@ -19,6 +19,8 @@ from astrbot.core.config.default import (
     CONFIG_METADATA_3,
     DEFAULT_CONFIG,
 )
+from astrbot.core.db.conversation_context import EventBatch
+from astrbot.core.db.repositories.conversation_events import ConversationEventRepository
 from astrbot.core.event_bus import UNIQUE_SESSION_ID_BUILDERS, EventBus
 from astrbot.core.message.components import Plain
 from astrbot.core.pipeline.waking_check import stage as waking
@@ -347,27 +349,8 @@ async def test_external_runner_restart(restart, monkeypatch, entry, runner):
 
 
 @pytest.mark.asyncio
-async def test_new_preserves_history_and_late_writes(restart, temp_db, monkeypatch):
+async def test_new_preserves_history_and_late_writes(restart, temp_db):
     await temp_db.initialize()
-    selections = {}
-    monkeypatch.setattr(
-        conversation_mgr.sp,
-        "session_put",
-        AsyncMock(
-            side_effect=lambda umo, key, value: selections.__setitem__(
-                (umo, key), value
-            ),
-        ),
-    )
-    monkeypatch.setattr(
-        conversation_mgr.sp,
-        "session_get",
-        AsyncMock(
-            side_effect=lambda umo, key, default=None: selections.get(
-                (umo, key), default
-            ),
-        ),
-    )
     manager = conversation_mgr.ConversationManager(temp_db)
     restart.context.conversation_manager = manager
     umo = restart.event.unified_msg_origin
@@ -394,28 +377,9 @@ async def test_new_preserves_history_and_late_writes(restart, temp_db, monkeypat
 
 @pytest.mark.asyncio
 async def test_reset_clears_history_but_preserves_conversation_metadata(
-    restart, temp_db, monkeypatch
+    restart, temp_db
 ):
     await temp_db.initialize()
-    selections = {}
-    monkeypatch.setattr(
-        conversation_mgr.sp,
-        "session_put",
-        AsyncMock(
-            side_effect=lambda umo, key, value: selections.__setitem__(
-                (umo, key), value
-            ),
-        ),
-    )
-    monkeypatch.setattr(
-        conversation_mgr.sp,
-        "session_get",
-        AsyncMock(
-            side_effect=lambda umo, key, default=None: selections.get(
-                (umo, key), default
-            ),
-        ),
-    )
     manager = conversation_mgr.ConversationManager(temp_db)
     restart.context.conversation_manager = manager
     umo = restart.event.unified_msg_origin
@@ -441,19 +405,24 @@ async def test_reset_clears_history_but_preserves_conversation_metadata(
 
 
 @pytest.mark.asyncio
-async def test_update_conversation_clear_survives_concurrent_event(temp_db):
+async def test_update_conversation_clear_survives_concurrent_event(
+    temp_db, monkeypatch
+):
     await temp_db.initialize()
     conv = await temp_db.create_conversation("umo", "qq", content=[{"role": "user", "content": "hi"}])
-    orig_append = temp_db.conversation_store.append
+    original_append = ConversationEventRepository.append
 
-    async def interleave(cid, drafts, **kwargs):
-        temp_db.conversation_store.append = orig_append
-        await orig_append(cid, [{"type": "plugin.test.concurrent", "payload": {}}])
-        return await orig_append(cid, drafts, **kwargs)
+    async def interleave(self, cid, drafts, **kwargs):
+        await original_append(
+            self, cid, EventBatch([{"type": "plugin.test.concurrent", "payload": {}}])
+        )
+        return await original_append(self, cid, drafts, **kwargs)
 
-    temp_db.conversation_store.append = interleave
+    monkeypatch.setattr(ConversationEventRepository, "append", interleave)
     updated = await temp_db.update_conversation(cid=conv.conversation_id, content=[])
     assert updated is not None and updated.content == []
+    events = await temp_db.conversation_store.events(conv.conversation_id)
+    assert any(event.type == "plugin.test.concurrent" for event in events)
 
 
 @pytest.mark.asyncio
@@ -461,25 +430,6 @@ async def test_external_new_creates_local_conversation_and_keeps_old_record(
     restart, temp_db, monkeypatch
 ):
     await temp_db.initialize()
-    selections = {}
-    monkeypatch.setattr(
-        conversation_mgr.sp,
-        "session_put",
-        AsyncMock(
-            side_effect=lambda umo, key, value: selections.__setitem__(
-                (umo, key), value
-            ),
-        ),
-    )
-    monkeypatch.setattr(
-        conversation_mgr.sp,
-        "session_get",
-        AsyncMock(
-            side_effect=lambda umo, key, default=None: selections.get(
-                (umo, key), default
-            ),
-        ),
-    )
     remove = AsyncMock()
     monkeypatch.setattr(commands.sp, "remove_async", remove)
     manager = conversation_mgr.ConversationManager(temp_db)

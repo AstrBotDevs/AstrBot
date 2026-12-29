@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
         FollowUpTicket,
         ToolLoopAgentRunner,
     )
-    from astrbot.core.db import BaseDatabase
+    from astrbot.core.db.models import ConversationRead
 
     from .in_memory import InMemoryConversation
 
@@ -36,11 +36,11 @@ class NativeAgentSession(AgentSession):
         self,
         session_id: str,
         *,
-        db: BaseDatabase | None = None,
+        load_record: Callable[[str], Awaitable[ConversationRead | None]] | None = None,
         memory: InMemoryConversation | None = None,
     ) -> None:
         super().__init__(session_id)
-        self._db = db
+        self._load_record = load_record
         self.on_close: Callable[[], object] | None = None
         self._memory = memory
         self._runner: ToolLoopAgentRunner[Any] | None = None
@@ -153,9 +153,9 @@ class NativeAgentSession(AgentSession):
         """
         if self._memory is not None:
             return deepcopy(self._memory.messages)
-        if self._db is None:
+        if self._load_record is None:
             return []
-        conversation = await self._db.get_conversation_by_id(self.id)
+        conversation = await self._load_record(self.id)
         return (conversation.content or []) if conversation is not None else []
 
     async def close(self) -> None:

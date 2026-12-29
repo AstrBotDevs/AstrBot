@@ -19,8 +19,11 @@ from astrbot_plugin.events import UMO
 from astrbot_plugin.protocol import MAX_FRAME_BYTES, encode_value
 
 from astrbot.core.conversation_mgr import ConversationNotFoundError
-from astrbot.core.db.conversation import ConversationConflictError, persistent_messages
-from astrbot.core.db.po import ConversationRevision as CoreRevision
+from astrbot.core.db.conversation_context import (
+    ConversationConflictError,
+    persistent_messages,
+)
+from astrbot.core.db.models import ConversationRevision as CoreRevision
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.utils.datetime_utils import to_utc_timestamp
 
@@ -29,8 +32,8 @@ from .assets import AssetStore
 
 if TYPE_CHECKING:
     from astrbot.core.conversation_mgr import ConversationManager
-    from astrbot.core.db.po import ConversationEvent as StoredEvent
-    from astrbot.core.db.po import ConversationRead
+    from astrbot.core.db.models import ConversationEvent as StoredEvent
+    from astrbot.core.db.models import ConversationRead
     from astrbot.core.star.context import Context
 
 
@@ -216,38 +219,41 @@ class ConversationReadService(ConversationServiceBase):
             elif kind not in _EVENT_FIELDS:
                 raise InvalidRequest("unsupported conversation event_type")
 
-        if await self._manager.db.get_main_conversation_owner(cid) != umo:
-            raise NotFound(f"conversation not found: {cid}")
-        rows = self._manager.db.conversation_store.iter_events(
-            cid,
-            main_umo=umo,
-            after_seq=after or 0,
-            before_seq=before,
-            event_type=kind,
-            descending=after is None,
-        )
-        events: list[ConversationEvent] = []
-        size = 0
-        next_cursor = None
-        async with aclosing(rows):
-            async for row in rows:
-                event = self._public_event(row)
-                if event is None:
-                    continue
-                size += len(
-                    json.dumps(
-                        encode_value(event), ensure_ascii=False, separators=(",", ":")
-                    ).encode()
-                )
-                if len(events) == limit or (events and size > _PAGE_BYTES):
-                    next_cursor = events[-1].seq
-                    break
-                # Keep room for the page and the response envelope.
-                if size > MAX_FRAME_BYTES - 1024:
-                    raise InvalidRequest(
-                        f"event {event.seq} exceeds the protocol frame limit"
+        async with self._manager.db.read(consistent_read=True) as uow:
+            if await uow.conversations.main_owner(cid) != umo:
+                raise NotFound(f"conversation not found: {cid}")
+            rows = uow.conversation_events.iter_events(
+                cid,
+                main_umo=umo,
+                after_seq=after or 0,
+                before_seq=before,
+                event_type=kind,
+                descending=after is None,
+            )
+            events: list[ConversationEvent] = []
+            size = 0
+            next_cursor = None
+            async with aclosing(rows):
+                async for row in rows:
+                    event = self._public_event(row)
+                    if event is None:
+                        continue
+                    size += len(
+                        json.dumps(
+                            encode_value(event),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ).encode()
                     )
-                events.append(event)
+                    if len(events) == limit or (events and size > _PAGE_BYTES):
+                        next_cursor = events[-1].seq
+                        break
+                    # Keep room for the page and the response envelope.
+                    if size > MAX_FRAME_BYTES - 1024:
+                        raise InvalidRequest(
+                            f"event {event.seq} exceeds the protocol frame limit"
+                        )
+                    events.append(event)
         if after is None:
             events.reverse()
         return ConversationEventPage(events=events, next_cursor=next_cursor)
@@ -275,29 +281,28 @@ class ConversationReadService(ConversationServiceBase):
             create = payload.get("create_if_not_exists", False)
             if not isinstance(create, bool):
                 raise InvalidRequest("create_if_not_exists must be a boolean")
-            conv = await self._manager.db.get_conversation_by_id(
-                cid, include_history=False
-            )
+            async with self._manager.db.read(consistent_read=True) as uow:
+                conv = await uow.conversations.get(cid, include_history=False)
             if conv is None and create:
                 if not self._allow_create:
                     raise CapabilityDenied(
                         "creating a conversation requires conversation.write"
                     )
                 cid = await self._manager.new_conversation(umo)
-                conv = await self._manager.db.get_conversation_by_id(
-                    cid, include_history=False
-                )
+                async with self._manager.db.read(consistent_read=True) as uow:
+                    conv = await uow.conversations.get(cid, include_history=False)
             return (
                 to_sdk_conversation(conv)
                 if conv is not None and conv.user_id == umo
                 else None
             )
         if operation == "get_conversations":
-            convs = await self._manager.db.get_conversations(
-                user_id=umo,
-                platform_id=payload.get("platform_id"),
-                include_history=False,
-            )
+            async with self._manager.db.read(consistent_read=True) as uow:
+                convs = await uow.conversations.list_for_user(
+                    user_id=umo,
+                    platform_id=payload.get("platform_id"),
+                    include_history=False,
+                )
             return [to_sdk_conversation(conv) for conv in convs]
         if operation == "get_events":
             return await self._get_events(umo, payload)
@@ -425,7 +430,8 @@ class ConversationWriteService(ConversationServiceBase):
                 cid = self._cid(payload.get("cid"))
                 ambient = payload.get("unified_msg_origin")
                 umo = self._umo(payload) if ambient is not None else None
-                owner = await self._manager.db.get_main_conversation_owner(cid)
+                async with self._manager.db.read() as uow:
+                    owner = await uow.conversations.main_owner(cid)
                 if owner is None or (umo is not None and owner != umo):
                     raise NotFound(f"conversation not found: {cid}")
                 if operation == "add_message_pair":
@@ -488,7 +494,8 @@ class ConversationWriteService(ConversationServiceBase):
                     owner = conv.user_id if conv else None
                     previous_history = conv.history if conv else None
                 else:
-                    owner = await self._manager.db.get_main_conversation_owner(cid)
+                    async with self._manager.db.read() as uow:
+                        owner = await uow.conversations.main_owner(cid)
                 if owner != umo:
                     raise NotFound(f"conversation not found: {cid}")
             if operation == "update_conversation":

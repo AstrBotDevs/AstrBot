@@ -1,62 +1,31 @@
-"""Migration script to add token_usage column to conversations table.
-
-This migration adds the token_usage field to track token consumption for each conversation.
-
-Changes:
-- Adds token_usage column to conversations table (default: 0)
-"""
+"""Add token usage to the legacy conversation table before importing its rows."""
 
 from sqlalchemy import text
 
-from astrbot.api import logger
-from astrbot.core.db import BaseDatabase
-from astrbot.core.storage import sp
+from astrbot.core.db.database import SQLAlchemyDatabase
+from astrbot.core.db.repositories.preferences import PreferenceRepository
+
+_MIGRATION_KEY = "migration_done_token_usage_1"
 
 
-async def migrate_token_usage(db_helper: BaseDatabase) -> None:
-    """Add token_usage column to conversations table.
+async def migrate_token_usage(db_helper: SQLAlchemyDatabase) -> None:
+    """Apply the legacy SQLite column change and its marker atomically.
 
-    This migration adds a new column to track token consumption in conversations.
+    Args:
+        db_helper: Host database containing both legacy data and preferences.
     """
-    # 检查是否已经完成迁移
-    migration_done = await db_helper.get_preference(
-        "global", "global", "migration_done_token_usage_1"
-    )
-    if migration_done:
-        return
+    async with db_helper.write_transaction() as session:
+        preferences = PreferenceRepository(session)
+        if await preferences.get("global", "global", _MIGRATION_KEY):
+            return
 
-    logger.info("开始执行数据库迁移（添加 conversations.token_usage 列）...")
-
-    # 这里只适配了 SQLite。因为截止至这一版本，AstrBot 仅支持 SQLite。
-
-    try:
-        async with db_helper.get_db() as session:
-            # 检查列是否已存在
-            result = await session.execute(text("PRAGMA table_info(conversations)"))
-            columns = result.fetchall()
-            column_names = [col[1] for col in columns]
-
-            if not column_names or "token_usage" in column_names:
-                logger.info("token_usage 列已存在，跳过迁移")
-                await sp.put_async(
-                    "global", "global", "migration_done_token_usage_1", True
-                )
-                return
-
-            # 添加 token_usage 列
+        columns = await session.execute(text("PRAGMA table_info(conversations)"))
+        names = {column[1] for column in columns}
+        if names and "token_usage" not in names:
             await session.execute(
                 text(
-                    "ALTER TABLE conversations ADD COLUMN token_usage INTEGER NOT NULL DEFAULT 0"
+                    "ALTER TABLE conversations "
+                    "ADD COLUMN token_usage INTEGER NOT NULL DEFAULT 0"
                 )
             )
-            await session.commit()
-
-            logger.info("token_usage 列添加成功")
-
-        # 标记迁移完成
-        await sp.put_async("global", "global", "migration_done_token_usage_1", True)
-        logger.info("token_usage 迁移完成")
-
-    except Exception as e:
-        logger.error(f"迁移过程中发生错误: {e}", exc_info=True)
-        raise
+        await preferences.set("global", "global", _MIGRATION_KEY, {"val": True})

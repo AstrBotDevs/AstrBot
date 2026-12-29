@@ -57,7 +57,7 @@ def test_v1_history_routes_keep_legacy_default_page_size():
     [(1, 0, False, False), (2, 3, True, True), (3, 3, True, False), (4, 3, False, False)],
 )
 async def test_get_session_returns_complete_content_and_pagination_metadata(
-    page, total, has_row, has_more
+    page, total, has_row, has_more, database
 ):
     content = {
         "type": "bot",
@@ -93,26 +93,11 @@ async def test_get_session_returns_complete_content_and_pagination_metadata(
             assert kwargs == {"platform_id": "webchat", "user_id": "session-1"}
             return total
 
-    class Database:
-        async def get_platform_session_by_id(self, session_id):
-            return SimpleNamespace(
-                session_id=session_id,
-                platform_id="webchat",
-                creator="owner",
-                display_name="Session title",
-                is_group=0,
-                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            )
-
-        async def get_project_by_session(self, **kwargs):
-            return None
-
-        async def get_webchat_threads_by_parent_session(self, **kwargs):
-            return []
-
+    await database.create_platform_session(
+        creator="owner", session_id="session-1", display_name="Session title"
+    )
     service = object.__new__(ChatService)
-    service.db = Database()
+    service.db = database
     service.conv_mgr = SimpleNamespace(
         get_curr_conversation_id=AsyncMock(return_value=None)
     )

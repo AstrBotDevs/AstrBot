@@ -9,9 +9,8 @@ import secrets
 from enum import Enum
 
 import pyotp
-from sqlmodel import col, delete, select
 
-from astrbot.core.db.po import DashboardTrustedDevice
+from astrbot.core.db import Database
 
 TOTP_TRUSTED_DEVICE_COOKIE_NAME = "astrbot_totp_trusted_device"
 TOTP_TRUSTED_DEVICE_MAX_AGE = 30 * 24 * 60 * 60
@@ -160,7 +159,7 @@ def _hash_totp_secret(config) -> str:
     return hashlib.sha256(secret.strip().encode("utf-8")).hexdigest()
 
 
-async def is_totp_trusted_device_valid(config, db, cookie_token: str) -> bool:
+async def is_totp_trusted_device_valid(config, db: Database, cookie_token: str) -> bool:
     if not cookie_token:
         return False
     token_hash = _hash_totp_trusted_device_token(config, cookie_token)
@@ -168,20 +167,13 @@ async def is_totp_trusted_device_valid(config, db, cookie_token: str) -> bool:
     if not token_hash or not totp_secret_hash:
         return False
 
-    await _cleanup_expired_totp_trusted_devices(db)
-    async with db.get_db() as session:
-        result = await session.execute(
-            select(DashboardTrustedDevice).where(
-                col(DashboardTrustedDevice.token_hash) == token_hash,
-                col(DashboardTrustedDevice.totp_secret_hash) == totp_secret_hash,
-                col(DashboardTrustedDevice.expires_at)
-                > datetime.datetime.now(datetime.UTC),
-            )
-        )
-        return result.scalar_one_or_none() is not None
+    async with db.write() as uow:
+        now = datetime.datetime.now(datetime.UTC)
+        await uow.trusted_devices.remove_expired(now)
+        return await uow.trusted_devices.is_valid(token_hash, totp_secret_hash, now)
 
 
-async def issue_totp_trusted_device(config, db) -> str | None:
+async def issue_totp_trusted_device(config, db: Database) -> str | None:
     """Issue a trusted device token, save to DB, and return the raw token for cookie."""
     raw_token = secrets.token_urlsafe(48)
     token_hash = _hash_totp_trusted_device_token(config, raw_token)
@@ -192,39 +184,15 @@ async def issue_totp_trusted_device(config, db) -> str | None:
     expires_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
         seconds=TOTP_TRUSTED_DEVICE_MAX_AGE
     )
-    async with db.get_db() as session:
-        async with session.begin():
-            await session.execute(
-                delete(DashboardTrustedDevice).where(
-                    col(DashboardTrustedDevice.token_hash) == token_hash
-                )
-            )
-            trusted_device = DashboardTrustedDevice.model_validate(
-                {
-                    "token_hash": token_hash,
-                    "totp_secret_hash": totp_secret_hash,
-                    "expires_at": expires_at,
-                }
-            )
-            session.add(trusted_device)
+    async with db.write() as uow:
+        await uow.trusted_devices.issue(token_hash, totp_secret_hash, expires_at)
     return raw_token
 
 
-async def _cleanup_expired_totp_trusted_devices(db) -> None:
-    async with db.get_db() as session:
-        async with session.begin():
-            await session.execute(
-                delete(DashboardTrustedDevice).where(
-                    col(DashboardTrustedDevice.expires_at)
-                    <= datetime.datetime.now(datetime.UTC)
-                )
-            )
-
-
-async def revoke_user_trusted_devices(db) -> None:
-    async with db.get_db() as session:
-        async with session.begin():
-            await session.execute(delete(DashboardTrustedDevice))
+async def revoke_user_trusted_devices(db: Database) -> None:
+    """Remove the dashboard user's remembered devices."""
+    async with db.write() as uow:
+        await uow.trusted_devices.revoke_all()
 
 
 def generate_recovery_code() -> tuple[str, str]:

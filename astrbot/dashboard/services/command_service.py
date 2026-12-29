@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.db import Database
 from astrbot.core.star.command_management import (
     list_command_conflicts,
     list_commands,
@@ -19,13 +20,15 @@ class CommandService:
     def __init__(
         self,
         config: AstrBotConfig,
+        db: Database,
         core_lifecycle: AstrBotCoreLifecycle | None = None,
     ) -> None:
         self.config = config
+        self.db = db
         self.core_lifecycle = core_lifecycle
 
     async def list_commands(self, config_id: str = "") -> dict:
-        commands = await list_commands()
+        commands = await list_commands(self.db)
         summary = {
             "total": len(commands),
             "disabled": len([cmd for cmd in commands if not cmd["enabled"]]),
@@ -39,7 +42,7 @@ class CommandService:
         }
 
     async def list_conflicts(self):
-        return await list_command_conflicts()
+        return await list_command_conflicts(self.db)
 
     async def toggle_command(self, handler_full_name: str | None, enabled) -> dict:
         if handler_full_name is None or enabled is None:
@@ -49,7 +52,7 @@ class CommandService:
             enabled = enabled.lower() in ("1", "true", "yes", "on")
 
         try:
-            await toggle_command(handler_full_name, bool(enabled))
+            await toggle_command(self.db, handler_full_name, bool(enabled))
         except ValueError as exc:
             raise CommandServiceError(str(exc)) from exc
 
@@ -65,7 +68,7 @@ class CommandService:
             raise CommandServiceError("handler_full_name 与 new_name 均为必填。")
 
         try:
-            await rename_command(handler_full_name, new_name, aliases=aliases)
+            await rename_command(self.db, handler_full_name, new_name, aliases=aliases)
         except ValueError as exc:
             raise CommandServiceError(str(exc)) from exc
 
@@ -95,9 +98,8 @@ class CommandService:
                 return config_mgr.confs[config_id].get("wake_prefix", wake_prefix)
         return wake_prefix
 
-    @staticmethod
-    async def _get_command_payload(handler_full_name: str) -> dict:
-        commands = await list_commands()
+    async def _get_command_payload(self, handler_full_name: str) -> dict:
+        commands = await list_commands(self.db)
         for cmd in commands:
             if cmd["handler_full_name"] == handler_full_name:
                 return cmd

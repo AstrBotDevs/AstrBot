@@ -4,6 +4,7 @@ import platform
 import socket
 import sys
 import uuid
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
@@ -11,11 +12,13 @@ import aiohttp
 
 from astrbot.core import logger
 from astrbot.core.config import VERSION
-from astrbot.core.storage import db_helper
+
+PlatformRecorder = Callable[[str, str], Awaitable[None]]
 
 
 class Metric:
     _disabled = True
+    _record_platform: PlatformRecorder | None = None
     _iid_cache = None
     _has_uploaded_once = False
     _upload_interval_seconds = 10 * 60
@@ -27,13 +30,17 @@ class Metric:
     _lock_loop: asyncio.AbstractEventLoop | None = None
 
     @classmethod
-    def configure(cls, *, disabled: bool) -> None:
+    def configure(
+        cls, *, disabled: bool, record_platform: PlatformRecorder | None = None
+    ) -> None:
         """Set the upload preference for this application run.
 
         Args:
             disabled: Keep metrics local when true.
+            record_platform: Local counter independent of remote uploads.
         """
         cls._disabled = disabled
+        cls._record_platform = record_platform
 
     @classmethod
     def _is_disabled(cls) -> bool:
@@ -113,14 +120,14 @@ class Metric:
         kwargs: dict[str, Any], adapter_id: str | None
     ) -> None:
         try:
-            if "adapter_name" in kwargs:
+            if "adapter_name" in kwargs and Metric._record_platform is not None:
                 adapter_name = kwargs["adapter_name"]
-                await db_helper.insert_platform_stats(
-                    platform_id=adapter_id or adapter_name,
-                    platform_type=kwargs.get("adapter_type", adapter_name),
+                await Metric._record_platform(
+                    adapter_id or adapter_name,
+                    kwargs.get("adapter_type", adapter_name),
                 )
         except Exception as e:
-            logger.error(f"保存指标到数据库失败: {e}")
+            logger.error("Failed to record platform statistics: %s", e)
 
     @staticmethod
     async def _add_pending_metrics(kwargs: dict[str, Any]) -> None:

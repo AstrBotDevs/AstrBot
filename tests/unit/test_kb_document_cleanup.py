@@ -20,9 +20,12 @@ async def kb_db(tmp_path):
     """Create a real KBSQLiteDatabase backed by a temporary file."""
     db_path = str(tmp_path / "test_kb.db")
     db = KBSQLiteDatabase(db_path)
-    await db.initialize()
-    await db.migrate_to_v1()
-    return db
+    try:
+        await db.initialize()
+        await db.migrate_to_v1()
+        yield db
+    finally:
+        await db.close()
 
 
 @pytest_asyncio.fixture

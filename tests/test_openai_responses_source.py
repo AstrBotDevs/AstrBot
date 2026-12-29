@@ -12,15 +12,6 @@ from astrbot.core.provider.sources.openai_responses_source import (
     ProviderOpenAIResponses,
 )
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
-from astrbot.core.storage import db_helper
-
-
-@pytest.fixture(autouse=True)
-def chat_attempts(monkeypatch):
-    """Capture attempt records without starting background SQLite writes."""
-    attempts = []
-    monkeypatch.setattr(db_helper.chat_usage_writer, "enqueue", attempts.append)
-    return attempts
 
 
 def _make_provider(overrides: dict | None = None) -> ProviderOpenAIResponses:
@@ -455,13 +446,13 @@ async def test_stateless_responses_cache_routing(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("azure_headers", [None, {}, {"api-key": "configured"}])
-async def test_generated_cache_key_fallback_and_retries(
-    monkeypatch, azure_headers, chat_attempts
-):
+async def test_generated_cache_key_fallback_and_retries(monkeypatch, azure_headers):
     config = {"key": ["key-1", "key-2"]}
     if azure_headers is not None:
         config.update(api_version="2025-04-01-preview", custom_headers=azure_headers)
     provider = _make_provider(config)
+    chat_attempts = []
+    provider.record_usage = chat_attempts.append
     calls = []
     detail = {"type": "extra_forbidden", "loc": ["body", "prompt_cache_key"]}
     replies = [

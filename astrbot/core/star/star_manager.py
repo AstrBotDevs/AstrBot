@@ -36,7 +36,7 @@ from astrbot.core.resource_settings import (
     tool_ref,
     write_legacy_setting,
 )
-from astrbot.core.storage import db_helper, sp
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_path,
@@ -1943,11 +1943,12 @@ class PluginManager:
         if _activating and _activating.import_deferred:
             # Restore switches synchronously once decorators or SDK handlers
             # register, before any callback can dispatch the new commands.
-            command_configs = {
-                cfg.handler_full_name: cfg
-                for cfg in await db_helper.get_command_configs()
-                if cfg.module_path == _activating.module_path
-            }
+            async with self.context.get_db().read() as uow:
+                command_configs = {
+                    cfg.handler_full_name: cfg
+                    for cfg in await uow.commands.list_configs()
+                    if cfg.module_path == _activating.module_path
+                }
 
         async def load_one(
             candidate: PluginLoadCandidate,
@@ -2078,7 +2079,7 @@ class PluginManager:
         for handler in logging.root.handlers[:]:
             logging.root.removeHandler(handler)
         try:
-            command_configs = await sync_command_configs()
+            command_configs = await sync_command_configs(self.context.get_db())
         except Exception as e:
             logger.error(f"Failed to synchronize command configuration: {e!s}")
             logger.error(traceback.format_exc())
@@ -2548,16 +2549,17 @@ class PluginManager:
             try:
                 prefix = f"data.plugins.{root_dir_name}"
                 sdk_path = f"{_BRIDGE_MODULE_PREFIX}.{root_dir_name}"
-                handlers = [
-                    cfg.handler_full_name
-                    for cfg in await db_helper.get_command_configs()
-                    if cfg.module_path == sdk_path
-                    or (
-                        not external
-                        and self._is_plugin_module_path(cfg.module_path, prefix)
-                    )
-                ]
-                await db_helper.delete_command_configs(handlers)
+                async with self.context.get_db().write() as uow:
+                    handlers = [
+                        cfg.handler_full_name
+                        for cfg in await uow.commands.list_configs()
+                        if cfg.module_path == sdk_path
+                        or (
+                            not external
+                            and self._is_plugin_module_path(cfg.module_path, prefix)
+                        )
+                    ]
+                    await uow.commands.delete_configs(handlers)
             except Exception as exc:
                 logger.warning(
                     "Failed to delete command settings for %s: %s", plugin_label, exc

@@ -9,7 +9,7 @@ from .context_utils import call_event_hook, call_handler
 
 if TYPE_CHECKING:
     from astrbot.core.agent.runtime import AgentRuntime
-    from astrbot.core.db import BaseDatabase
+    from astrbot.core.db import Database
     from astrbot.core.star import PluginManager
 
 
@@ -21,7 +21,7 @@ class PipelineContext:
         astrbot_config: AstrBotConfig,
         plugin_manager: PluginManager,
         astrbot_config_id: str,
-        db_helper: BaseDatabase | None = None,
+        db_helper: Database | None = None,
         agent_runtimes: dict[str, AgentRuntime] | None = None,
     ) -> None:
         self._base_config = astrbot_config

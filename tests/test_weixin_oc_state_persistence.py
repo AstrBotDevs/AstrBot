@@ -10,14 +10,14 @@ from astrbot.core.platform.sources.weixin_oc.weixin_oc_adapter import WeixinOCAd
 
 @pytest.mark.asyncio
 async def test_save_account_state_uses_async_config_persistence(
-    astrbot_config, temp_config_file, monkeypatch
+    astrbot_config, temp_config_file, monkeypatch, database
 ):
     account = {"id": "weixin-test", "type": "weixin_oc", "enable": True}
     other = {"id": "other", "type": "weixin_oc", "weixin_oc_token": "other-token"}
     astrbot_config["platform"] = [other.copy(), account]
     save = AsyncMock(wraps=astrbot_config.save_config_async)
     monkeypatch.setattr(type(astrbot_config), "save_config_async", save)
-    manager = PlatformManager(astrbot_config, asyncio.Queue())
+    manager = PlatformManager(astrbot_config, asyncio.Queue(), db=database)
     monkeypatch.setattr(manager, "_start_platform_task", lambda *_: None)
     await manager.load_platform(account)
     adapter = manager.get_insts()[0]

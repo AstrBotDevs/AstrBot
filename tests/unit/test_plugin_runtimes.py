@@ -248,19 +248,17 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
 
 @pytest.mark.asyncio
 async def test_background_start_defers_native_consumer_until_sdk_is_ready(
-    manager: PluginManager, monkeypatch, temp_db, resource_preferences
+    manager: PluginManager, monkeypatch, database, resource_preferences
 ):
     """Preserve commands and dependent startup across a provider replacement."""
     from astrbot.core.star import command_management
     from astrbot.core.star.sdk_bridge.venv import ensure_plugin_venv
 
-    await temp_db.initialize()
-    monkeypatch.setattr(command_management, "db_helper", temp_db)
     monkeypatch.setattr(
         "astrbot.core.star.star_manager.sync_command_configs",
         command_management.sync_command_configs,
     )
-    await temp_db.upsert_command_config(
+    await database.upsert_command_config(
         "sdk_bridge.slow_ping", "plugin_slow", "sdk_bridge.slow", "ping", enabled=False
     )
     root = Path(manager.plugin_store_path)

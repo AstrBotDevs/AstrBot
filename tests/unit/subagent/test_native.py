@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from mcp.types import CallToolResult, TextContent
 from PIL import Image as PILImage
+from sqlalchemy.exc import IntegrityError
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState
@@ -65,6 +66,29 @@ async def test_background_tool_result_belongs_only_to_the_woken_turn(environment
     for messages in (contexts, stored.messages):
         assert "Private input" in str(messages)
         assert "parent-only-result" not in str(messages)
+
+
+@pytest.mark.asyncio
+async def test_failed_native_registration_keeps_the_existing_conversation(
+    environment, monkeypatch
+):
+    env = environment
+    history = [{"role": "user", "content": "keep this history"}]
+    main = await env.db.create_conversation(env.scope.umo, "test", content=history)
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.runtime.uuid4",
+        lambda: SimpleNamespace(hex=main.conversation_id),
+    )
+
+    with pytest.raises(IntegrityError):
+        await env.service.spawn(env.root, [{"type": "plain", "text": "Task"}])
+
+    restored = await env.db.get_conversation_by_id(main.conversation_id)
+    assert restored is not None
+    assert restored.content == history
+    assert not env.store.agents
+    async with env.db.read() as uow:
+        assert await uow.preferences.list_entries(scope="subagent_session") == []
 
 
 @pytest.mark.asyncio
@@ -152,7 +176,7 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
     assert any(event.type == "message.appended" for event in events)
 
     # The persisted binding must protect the child before workers are restored.
-    env.context.conversation_manager.db = env.db
+    env.context.conversation_manager.event_store = store
     env.context.agent.subagents = None
     with pytest.raises(ValueError, match="missing or belongs to another UMO"):
         await env.context.agent.open_chat_session(

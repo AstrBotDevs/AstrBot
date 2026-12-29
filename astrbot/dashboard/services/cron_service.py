@@ -129,7 +129,7 @@ class CronService:
             if not isinstance(payload, dict):
                 raise CronServiceError("Invalid payload")
 
-            job = await cron_mgr.db.get_cron_job(job_id)
+            job = await cron_mgr.get_job(job_id)
             if not job:
                 raise CronServiceError("Job not found")
 
@@ -175,7 +175,7 @@ class CronService:
     async def run_job_now(self, job_id: str) -> None:
         try:
             cron_mgr = self._get_cron_manager()
-            job = await cron_mgr.db.get_cron_job(job_id)
+            job = await cron_mgr.get_job(job_id)
             if not job:
                 raise CronServiceError("Job not found")
             task = asyncio.create_task(cron_mgr.run_job_now(job_id))

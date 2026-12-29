@@ -1,12 +1,11 @@
-from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 
+from astrbot.core.db.models import ChatUIProject
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.workspace import (
     default_workspace_root,
@@ -156,12 +155,11 @@ def test_custom_workspace_accepts_absolute_path_outside_workspaces(
 
 
 @pytest.mark.asyncio
-async def test_api_key_project_rejects_custom_workspace(tmp_path):
+async def test_api_key_project_rejects_custom_workspace(tmp_path, database):
     """API key projects must not accept caller-selected workspace roots."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    db = SimpleNamespace(create_chatui_project=AsyncMock())
-    service = ChatUIProjectService(db)
+    service = ChatUIProjectService(database)
 
     with pytest.raises(
         ChatUIProjectServiceError,
@@ -176,14 +174,13 @@ async def test_api_key_project_rejects_custom_workspace(tmp_path):
             },
         )
 
-    db.create_chatui_project.assert_not_awaited()
+    assert await database.get_chatui_projects_by_creator("api_key:key-id") == []
 
 
 @pytest.mark.asyncio
-async def test_api_key_project_rejects_workspace_path_without_custom_type():
+async def test_api_key_project_rejects_workspace_path_without_custom_type(database):
     """API key projects must reject workspace paths for every workspace type."""
-    db = SimpleNamespace(create_chatui_project=AsyncMock())
-    service = ChatUIProjectService(db)
+    service = ChatUIProjectService(database)
 
     with pytest.raises(
         ChatUIProjectServiceError,
@@ -198,26 +195,13 @@ async def test_api_key_project_rejects_workspace_path_without_custom_type():
             },
         )
 
-    db.create_chatui_project.assert_not_awaited()
+    assert await database.get_chatui_projects_by_creator("api_key:key-id") == []
 
 
 @pytest.mark.asyncio
-async def test_api_key_project_defaults_to_managed_project_workspace():
+async def test_api_key_project_defaults_to_managed_project_workspace(database):
     """API key projects should default to a managed per-project workspace."""
-    now = datetime.now(timezone.utc)
-    project = SimpleNamespace(
-        project_id="project-1",
-        title="Managed project",
-        emoji="📁",
-        description=None,
-        creator="api_key:key-id",
-        workspace_type="project",
-        workspace_path=None,
-        created_at=now,
-        updated_at=now,
-    )
-    db = SimpleNamespace(create_chatui_project=AsyncMock(return_value=project))
-    service = ChatUIProjectService(db)
+    service = ChatUIProjectService(database)
 
     result = await service.create_project(
         "api_key:key-id",
@@ -225,30 +209,22 @@ async def test_api_key_project_defaults_to_managed_project_workspace():
     )
 
     assert result["workspace_type"] == "project"
-    db.create_chatui_project.assert_awaited_once_with(
-        creator="api_key:key-id",
-        title="Managed project",
-        emoji="📁",
-        description=None,
-        workspace_type="project",
-        workspace_path=None,
-    )
+    saved = await database.get_chatui_project_by_id(result["project_id"])
+    assert saved.creator == "api_key:key-id"
+    assert saved.title == "Managed project"
+    assert saved.emoji == "📁"
+    assert saved.description is None
+    assert saved.workspace_type == "project"
+    assert saved.workspace_path is None
 
 
 @pytest.mark.asyncio
-async def test_api_key_project_update_rejects_custom_workspace():
+async def test_api_key_project_update_rejects_custom_workspace(database):
     """API key project updates must not accept a custom workspace path."""
-    project = SimpleNamespace(
-        project_id="project-1",
-        creator="api_key:key-id",
-        workspace_type="project",
-        workspace_path=None,
+    project = await database.create_chatui_project(
+        creator="api_key:key-id", title="Original", workspace_type="project"
     )
-    db = SimpleNamespace(
-        get_chatui_project_by_id=AsyncMock(return_value=project),
-        update_chatui_project=AsyncMock(),
-    )
-    service = ChatUIProjectService(db)
+    service = ChatUIProjectService(database)
 
     with pytest.raises(
         ChatUIProjectServiceError,
@@ -257,13 +233,16 @@ async def test_api_key_project_update_rejects_custom_workspace():
         await service.update_project(
             "api_key:key-id",
             {
-                "project_id": "project-1",
+                "project_id": project.project_id,
                 "workspace_type": "custom",
                 "workspace_path": "/etc",
             },
         )
 
-    db.update_chatui_project.assert_not_awaited()
+    saved = await database.get_chatui_project_by_id(project.project_id)
+    assert saved.workspace_type == "project"
+    assert saved.workspace_path is None
+    assert saved.updated_at == project.updated_at
 
 
 def test_dashboard_project_resolves_absolute_custom_workspace(tmp_path, monkeypatch):
@@ -324,6 +303,7 @@ def test_api_key_project_runtime_rejects_root_outside_workspaces(
 
 @pytest.mark.asyncio
 async def test_api_key_custom_workspace_cannot_expose_external_files(
+    database,
     tmp_path,
     monkeypatch,
 ):
@@ -337,19 +317,14 @@ async def test_api_key_custom_workspace_cannot_expose_external_files(
         "astrbot.core.workspace.get_astrbot_workspaces_path",
         lambda: str(workspaces_root),
     )
-    project = SimpleNamespace(
-        project_id="project-1",
+    project = await database.create_chatui_project(
         creator="api_key:key-id",
+        title="Legacy",
         workspace_type="custom",
         workspace_path=str(external_root),
     )
-    db = SimpleNamespace(get_chatui_project_by_id=AsyncMock(return_value=project))
-    service = ChatUIProjectService(db)
-
-    result = await service.list_workspace_files(
-        "api_key:key-id",
-        "project-1",
-    )
+    service = ChatUIProjectService(database)
+    result = await service.list_workspace_files("api_key:key-id", project.project_id)
 
     assert result == {"path": "", "entries": []}
 
@@ -377,29 +352,37 @@ async def test_database_migrates_api_key_custom_workspaces(tmp_path):
         await db.engine.dispose()
 
 
-@pytest.fixture
-def workspace_service(tmp_path, monkeypatch):
+@pytest_asyncio.fixture
+async def workspace_service(tmp_path, monkeypatch):
     """Create a project service backed by a temporary workspace.
 
     Args:
         tmp_path: Temporary workspace root.
         monkeypatch: Pytest monkeypatch fixture.
 
-    Returns:
+    Yields:
         Project service configured with an owned project.
     """
-    project = SimpleNamespace(
-        project_id="project-1",
-        creator="alice",
-        workspace_type="custom",
-        workspace_path=str(tmp_path),
-    )
-    db = SimpleNamespace(get_chatui_project_by_id=AsyncMock(return_value=project))
-    monkeypatch.setattr(
-        "astrbot.dashboard.services.chatui_project_service.resolve_project_workspace_root",
-        lambda _project, *, fallback_umo: tmp_path,
-    )
-    return ChatUIProjectService(db)
+    # Keep the database out of the directory whose exact contents are asserted.
+    database = SQLiteDatabase(":memory:")
+    try:
+        async with database.write_transaction() as session:
+            session.add(
+                ChatUIProject(
+                    project_id="project-1",
+                    title="Workspace",
+                    creator="alice",
+                    workspace_type="custom",
+                    workspace_path=str(tmp_path),
+                )
+            )
+        monkeypatch.setattr(
+            "astrbot.dashboard.services.chatui_project_service.resolve_project_workspace_root",
+            lambda _project, *, fallback_umo: tmp_path,
+        )
+        yield ChatUIProjectService(database)
+    finally:
+        await database.engine.dispose()
 
 
 @pytest_asyncio.fixture

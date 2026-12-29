@@ -7,7 +7,8 @@ import pytest
 from astrbot_plugin.errors import CapabilityDenied, Conflict, InvalidRequest, NotFound
 
 from astrbot.core.conversation_mgr import ConversationManager
-from astrbot.core.db.po import ConversationEvent
+from astrbot.core.db.models import ConversationEvent
+from astrbot.core.db.repositories.conversation_events import ConversationEventRepository
 from astrbot.core.star.sdk_bridge.services.conversation import (
     ConversationReadService,
     ConversationWriteService,
@@ -17,10 +18,7 @@ from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
 @pytest.mark.asyncio
-async def test_bridge_conversation_end_to_end(
-    tmp_path, database, monkeypatch, resource_preferences
-):
-    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", resource_preferences)
+async def test_bridge_conversation_end_to_end(tmp_path, database, resource_preferences):
     root = tmp_path / "conversation_bridge_e2e"
     write_sdk_plugin(
         root,
@@ -80,7 +78,9 @@ class TestPlugin(Star):
         capabilities=[{"id": "conversation.read"}, {"id": "conversation.write"}],
     )
     context = MagicMock()
-    context.conversation_manager = ConversationManager(database)
+    context.conversation_manager = ConversationManager(
+        database, preferences=resource_preferences
+    )
     bridge = SDKTestPlugin(root, context)
     try:
         await bridge.start()
@@ -170,11 +170,13 @@ async def test_conversation_event_storage_and_revision(database):
 async def test_sdk_metadata_skips_history_and_native_reads_keep_it(
     database, monkeypatch, resource_preferences
 ):
-    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", resource_preferences)
-    monkeypatch.setattr("astrbot.core.session_overrides.sp", resource_preferences)
     umo = "webchat:FriendMessage:owner"
     store = database.conversation_store
-    context = SimpleNamespace(conversation_manager=ConversationManager(database))
+    context = SimpleNamespace(
+        conversation_manager=ConversationManager(
+            database, preferences=resource_preferences
+        )
+    )
     writer = ConversationWriteService(context)
     record = await store.create(
         umo=umo, platform_id="webchat", content=[{"role": "user", "content": "hello"}]
@@ -186,8 +188,8 @@ async def test_sdk_metadata_skips_history_and_native_reads_keep_it(
     (listed,) = await context.conversation_manager.get_conversations(umo)
     assert json.loads(native.history) == [{"role": "user", "content": "hello"}]
     assert listed.history == native.history
-    project = AsyncMock(wraps=store.project)
-    monkeypatch.setattr(store, "project", project)
+    project = AsyncMock(spec=ConversationEventRepository.project)
+    monkeypatch.setattr(ConversationEventRepository, "project", project)
     original = await reader.handle("get_conversation", payload)
     (summary,) = await reader.handle("get_conversations", {"unified_msg_origin": umo})
     assert original == summary and not hasattr(summary, "history")
@@ -234,11 +236,10 @@ async def test_sdk_metadata_skips_history_and_native_reads_keep_it(
 
 @pytest.mark.asyncio
 async def test_sdk_create_if_missing_returns_selected_metadata(
-    database, monkeypatch, resource_preferences
+    database, resource_preferences
 ):
-    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", resource_preferences)
     umo = "webchat:FriendMessage:owner"
-    manager = ConversationManager(database)
+    manager = ConversationManager(database, preferences=resource_preferences)
     reader = ConversationReadService(
         SimpleNamespace(conversation_manager=manager), allow_create=True
     )
@@ -344,8 +345,8 @@ async def test_event_pages_cross_hidden_rows_and_concurrent_appends(
             for message in messages
         ],
     )
-    project = AsyncMock(wraps=store.project)
-    monkeypatch.setattr(store, "project", project)
+    project = AsyncMock(spec=ConversationEventRepository.project)
+    monkeypatch.setattr(ConversationEventRepository, "project", project)
     latest = await reader.handle("get_events", query)
     assert [event.seq for event in latest.events] == [5, 7]
     assert latest.events[0].payload["message"]["content"] == [
@@ -434,7 +435,7 @@ async def test_append_rejects_inaccessible_conversations_without_history(
     )
     payload = {"cid": record.conversation_id, "content": "note"}
     monkeypatch.setattr(
-        database.conversation_store,
+        ConversationEventRepository,
         "project",
         lambda *args, **kwargs: pytest.fail("ownership checks must not read messages"),
     )

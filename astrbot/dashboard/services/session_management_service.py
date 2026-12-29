@@ -3,21 +3,18 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, func, select
-
 from astrbot.core import logger
 from astrbot.core.config_bindings import BINDING_KEY
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
-from astrbot.core.db import BaseDatabase
-from astrbot.core.db.po import ConversationV3, Preference, UmoAlias, UmoSender
+from astrbot.core.db import Database
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.session_overrides import (
     OVERRIDE_KEY,
     OVERRIDE_TYPES,
+    override_transaction,
+    patch_overrides,
     update_overrides,
 )
-from astrbot.core.storage import sp
 from astrbot.core.umo_alias import (
     build_umo_alias_map,
     normalize_umo_name,
@@ -36,7 +33,7 @@ class SessionManagementService:
     def __init__(
         self,
         core_lifecycle: AstrBotCoreLifecycle,
-        db_helper: BaseDatabase,
+        db_helper: Database,
     ) -> None:
         self.core_lifecycle = core_lifecycle
         self.db_helper = db_helper
@@ -66,29 +63,12 @@ class SessionManagementService:
             UMOs ordered by the newest conversation, alias or sender update,
             with the raw UMO ascending as a stable tie breaker.
         """
-        sources = (
-            select(
-                col(ConversationV3.umo).label("umo"),
-                col(ConversationV3.updated_at).label("updated_at"),
-            )
-            .union_all(
-                select(UmoSender.umo, UmoSender.updated_at),
-                select(UmoAlias.umo, UmoAlias.updated_at),
-            )
-            .subquery()
-        )
-        async with self.db_helper.get_db() as session:
-            session: AsyncSession
-            result = await session.execute(
-                select(sources.c.umo)
-                .where(sources.c.umo.is_not(None), sources.c.umo != "")
-                .group_by(sources.c.umo)
-                .order_by(func.max(sources.c.updated_at).desc(), sources.c.umo.asc())
-            )
-            return [str(row[0]) for row in result.fetchall()]
+        async with self.db_helper.read() as uow:
+            return await uow.umo.list_known()
 
     async def get_umo_alias_map(self, umos: list[str]) -> dict:
-        return build_umo_alias_map(await self.db_helper.get_umo_aliases(umos))
+        async with self.db_helper.read() as uow:
+            return build_umo_alias_map(await uow.umo.get_aliases(umos))
 
     def build_umo_info(self, umo: str | None, alias_map: dict) -> dict:
         umo_str = umo or ""
@@ -134,9 +114,10 @@ class SessionManagementService:
         Returns:
             Sender suggestions, current page, and whether another page exists.
         """
-        records = await self.db_helper.get_umo_senders(
-            search.strip(), limit + 1, sender_ids, offset=(page - 1) * limit
-        )
+        async with self.db_helper.read() as uow:
+            records = await uow.umo.list_senders(
+                search.strip(), limit + 1, sender_ids, offset=(page - 1) * limit
+            )
         return {
             "page": page,
             "has_more": len(records) > limit,
@@ -192,24 +173,17 @@ class SessionManagementService:
         """
         acm = self.core_lifecycle.astrbot_config_mgr
         umo_rules = {}
-        async with self.db_helper.get_db() as session:
-            session: AsyncSession
-            result = await session.execute(
-                select(Preference).where(
-                    col(Preference.scope) == "umo",
-                    col(Preference.key) == BINDING_KEY,
-                )
-            )
-            prefs = result.scalars().all()
-            for pref in prefs:
-                umo_id = pref.scope_id
-                binding = pref.value["val"]
-                profile_id = binding.get("profile_id")
-                if profile_id is not None and (
-                    not isinstance(profile_id, str) or profile_id not in acm.confs
-                ):
-                    binding = {**binding, "profile_id": None}
-                umo_rules[umo_id] = binding
+        async with self.db_helper.read() as uow:
+            prefs = await uow.preferences.list_entries(scope="umo", key=BINDING_KEY)
+        for pref in prefs:
+            umo_id = pref.scope_id
+            binding = pref.value["val"]
+            profile_id = binding.get("profile_id")
+            if profile_id is not None and (
+                not isinstance(profile_id, str) or profile_id not in acm.confs
+            ):
+                binding = {**binding, "profile_id": None}
+            umo_rules[umo_id] = binding
 
         # Present legacy exact routes as sessions without changing their current resolution.
         for pattern in acm.ucr.umop_to_conf_id:
@@ -356,7 +330,7 @@ class SessionManagementService:
         except Exception as exc:
             raise SessionManagementServiceError("Invalid session origin") from exc
         acm = self.core_lifecycle.astrbot_config_mgr
-        binding = await sp.session_get(umo, BINDING_KEY, {}) or {}
+        binding = await acm.sp.session_get(umo, BINDING_KEY, {}) or {}
         routing_profile = acm.get_conf_info(umo, follow_route=True)
         profiles = acm.get_conf_list()
         profile = acm.get_conf_info(umo)
@@ -407,6 +381,8 @@ class SessionManagementService:
         """
         payload = self._payload(data)
         umo = payload.get("umo")
+        if not isinstance(umo, str):
+            raise SessionManagementServiceError("Invalid session origin")
         if payload.get("rule_key") != OVERRIDE_KEY:
             raise SessionManagementServiceError(
                 "Use config_overrides for session settings"
@@ -421,27 +397,29 @@ class SessionManagementService:
             or profile_id not in self.core_lifecycle.astrbot_config_mgr.confs
         ):
             raise SessionManagementServiceError("Unknown configuration profile")
+        acm = self.core_lifecycle.astrbot_config_mgr
         try:
-            await update_overrides(
-                umo,
-                changes,
-                profile_id=profile_id,
-                update_profile="profile_id" in payload,
-            )
+            async with override_transaction(umo, self.db_helper, acm.sp) as uow:
+                await patch_overrides(
+                    uow.preferences,
+                    umo,
+                    changes,
+                    profile_id=profile_id,
+                    update_profile="profile_id" in payload,
+                )
+                if "user_alias" in payload:
+                    alias = await uow.umo.get_alias(umo)
+                    await uow.umo.upsert_alias(
+                        umo,
+                        alias.creator_sender_id if alias else "",
+                        alias.auto_name if alias else None,
+                        normalize_umo_name(payload["user_alias"]) or None,
+                    )
         except ValueError as exc:
             raise SessionManagementServiceError(str(exc)) from exc
         if "profile_id" in payload:
             # An explicit edit replaces the legacy exact route with the session binding.
-            await self.core_lifecycle.astrbot_config_mgr.ucr.delete_route(umo)
-        if "user_alias" in payload:
-            aliases = await self.db_helper.get_umo_aliases([umo])
-            alias = aliases[0] if aliases else None
-            await self.db_helper.upsert_umo_alias(
-                umo,
-                alias.creator_sender_id if alias else "",
-                alias.auto_name if alias else None,
-                normalize_umo_name(payload["user_alias"]) or None,
-            )
+            await acm.ucr.delete_route(umo)
         return await self.get_session_overrides(umo)
 
     async def delete_session_rule(self, data: object) -> dict:
@@ -458,12 +436,20 @@ class SessionManagementService:
             if rule_key == BINDING_KEY:
                 await self.core_lifecycle.astrbot_config_mgr.ucr.delete_route(umo)
             await update_overrides(
-                umo, {}, clear_overrides=True, update_profile=rule_key == BINDING_KEY
+                umo,
+                {},
+                clear_overrides=True,
+                update_profile=rule_key == BINDING_KEY,
+                preferences=self.core_lifecycle.astrbot_config_mgr.sp,
             )
             return {"message": f"规则 {rule_key} 已删除", "umo": umo}
 
         await update_overrides(
-            umo, {}, clear_overrides=True, update_profile=rule_key == BINDING_KEY
+            umo,
+            {},
+            clear_overrides=True,
+            update_profile=rule_key == BINDING_KEY,
+            preferences=self.core_lifecycle.astrbot_config_mgr.sp,
         )
         return {"message": "所有规则已删除", "umo": umo}
 
@@ -501,6 +487,7 @@ class SessionManagementService:
                     {},
                     clear_overrides=True,
                     update_profile=rule_key == BINDING_KEY,
+                    preferences=self.core_lifecycle.astrbot_config_mgr.sp,
                 )
                 success_count += 1
             except Exception as exc:
@@ -525,7 +512,7 @@ class SessionManagementService:
         return result
 
     async def get_groups(self) -> dict:
-        groups = await sp.get_async(
+        groups = await self.core_lifecycle.astrbot_config_mgr.sp.get_async(
             "unknown",
             "unknown",
             "session_groups",
@@ -534,7 +521,9 @@ class SessionManagementService:
         return groups if groups is not None else {}
 
     async def save_groups(self, groups: dict) -> None:
-        await sp.put_async("unknown", "unknown", "session_groups", groups)
+        await self.core_lifecycle.astrbot_config_mgr.sp.put_async(
+            "unknown", "unknown", "session_groups", groups
+        )
 
     async def list_groups(self) -> dict:
         groups = await self.get_groups()

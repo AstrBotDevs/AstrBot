@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from astrbot import logger
-from astrbot.core.db.po import PlatformMessageHistory
+from astrbot.core.db import Database
+from astrbot.core.db.models import PlatformMessageHistory
 from astrbot.core.message.components import InteractiveView
 from astrbot.core.message.interactive_ui import view_store
 from astrbot.core.message.message_event_result import MessageChain
@@ -18,11 +19,11 @@ from astrbot.core.platform import (
     PlatformMetadata,
 )
 from astrbot.core.platform.astr_message_event import MessageSesion
-from astrbot.core.storage import db_helper
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from ...register import register_platform_adapter
 from .message_parts_helper import (
+    WebChatAttachments,
     message_chain_to_storage_message_parts,
     parse_webchat_message_parts,
 )
@@ -31,11 +32,12 @@ from .webchat_event import WebChatMessageEvent
 from .webchat_queue_mgr import WebChatQueueMgr, webchat_queue_mgr
 
 
-async def _extract_conversation_id(session_id: str) -> str:
+async def _extract_conversation_id(session_id: str, db: Database) -> str:
     """Resolve the conversation in a WebChat session identifier.
 
     Args:
         session_id: Raw conversation ID or a qualified WebChat session ID.
+        db: Database for resolving ambiguous IDs.
 
     Returns:
         The raw conversation ID used for delivery and history.
@@ -49,17 +51,22 @@ async def _extract_conversation_id(session_id: str) -> str:
 
     # Either the account name or the conversation ID can contain the separator.
     candidate = conversation_id
-    while True:
-        session = await db_helper.get_platform_session_by_id(candidate)
-        if session and session.platform_id == "webchat" and session.creator == owner:
-            return candidate
-        thread = await db_helper.get_webchat_thread_by_id(candidate)
-        if thread and thread.creator == owner:
-            return candidate
-        segment, separator, candidate = candidate.partition("!")
-        if not separator:
-            return conversation_id
-        owner = f"{owner}!{segment}"
+    async with db.read(consistent_read=True) as uow:
+        while True:
+            session = await uow.platform_sessions.get(candidate)
+            if (
+                session
+                and session.platform_id == "webchat"
+                and session.creator == owner
+            ):
+                return candidate
+            thread = await uow.webchat_threads.get(candidate)
+            if thread and thread.creator == owner:
+                return candidate
+            segment, separator, candidate = candidate.partition("!")
+            if not separator:
+                return conversation_id
+            owner = f"{owner}!{segment}"
 
 
 class QueueListener:
@@ -89,8 +96,12 @@ class WebChatAdapter(Platform):
         platform_config: dict,
         platform_settings: dict,
         event_queue: asyncio.Queue,
+        *,
+        db: Database,
     ) -> None:
         super().__init__(platform_config, event_queue)
+        self.db = db
+        self.attachments = WebChatAttachments(db)
 
         self.settings = platform_settings
         self.imgs_dir = os.path.join(get_astrbot_data_path(), "webchat", "imgs")
@@ -113,12 +124,12 @@ class WebChatAdapter(Platform):
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        conversation_id = await _extract_conversation_id(session.session_id)
+        conversation_id = await _extract_conversation_id(session.session_id, self.db)
         history_platform_id = "webchat"
-        if any(
-            isinstance(part, InteractiveView) for part in message_chain.chain
-        ) and await db_helper.get_webchat_thread_by_id(conversation_id):
-            history_platform_id = "webchat_thread"
+        if any(isinstance(part, InteractiveView) for part in message_chain.chain):
+            async with self.db.read() as uow:
+                if await uow.webchat_threads.get(conversation_id):
+                    history_platform_id = "webchat_thread"
         active_request_ids = self._webchat_queue_mgr.list_back_request_ids(
             conversation_id
         )
@@ -178,19 +189,20 @@ class WebChatAdapter(Platform):
             message_chain,
             session_id=conversation_id,
             history_platform_id=history_platform_id,
-            insert_attachment=db_helper.insert_attachment,
+            insert_attachment=self.attachments.create,
             attachments_dir=self.attachments_dir,
         )
         if not message_parts:
             return
 
-        record = await db_helper.insert_platform_message_history(
-            platform_id=history_platform_id,
-            user_id=conversation_id,
-            content={"type": "bot", "message": message_parts},
-            sender_id="bot",
-            sender_name="bot",
-        )
+        async with self.db.write() as uow:
+            record = await uow.message_history.add(
+                platform_id=history_platform_id,
+                user_id=conversation_id,
+                content={"type": "bot", "message": message_parts},
+                sender_id="bot",
+                sender_name="bot",
+            )
         for part in message_parts:
             if part["type"] == "view":
                 await asyncio.to_thread(
@@ -205,7 +217,8 @@ class WebChatAdapter(Platform):
     async def _get_message_history(
         self, message_id: int
     ) -> PlatformMessageHistory | None:
-        return await db_helper.get_platform_message_history_by_id(message_id)
+        async with self.db.read() as uow:
+            return await uow.message_history.get(message_id)
 
     async def _parse_message_parts(
         self,
@@ -231,7 +244,11 @@ class WebChatAdapter(Platform):
             if not history or not history.content:
                 return None
 
-            reply_parts = history.content.get("message", [])
+            reply_parts = (
+                history.content
+                if isinstance(history.content, list)
+                else history.content.get("message", [])
+            )
             if not isinstance(reply_parts, list):
                 return None
 

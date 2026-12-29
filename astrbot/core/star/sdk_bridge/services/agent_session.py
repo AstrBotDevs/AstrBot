@@ -190,9 +190,10 @@ class AgentSessionService:
             storage = self._context.conversation_manager if persistent else None
             if storage is not None:
                 try:
-                    await storage.db.conversation_store.create(
-                        cid=session.id, plugin_id=self._plugin_id
-                    )
+                    async with storage.db.write() as uow:
+                        await uow.conversation_events.create(
+                            cid=session.id, plugin_id=self._plugin_id
+                        )
                 except BaseException:
                     await session.close()
                     raise

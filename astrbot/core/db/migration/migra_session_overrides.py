@@ -1,21 +1,23 @@
 """Migrate legacy session preferences to explicit configuration overrides."""
 
+from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.db import Database
 from astrbot.core.session_overrides import (
     PROVIDER_PATHS,
     get_overrides,
     update_overrides,
 )
-from astrbot.core.storage import sp
 from astrbot.core.umo_alias import normalize_umo_name
 
 
-async def migrate_session_overrides(acm, db) -> None:
+async def migrate_session_overrides(acm: AstrBotConfigManager, db: Database) -> None:
     """Move rules and the current conversation persona without deleting other data.
 
     Args:
         acm: Profile manager used to determine persona paths and inherited values.
         db: Main database containing conversations and aliases.
     """
+    sp = acm.sp
     if await sp.global_get("session_overrides_migrated", False):
         return
     keys = [
@@ -38,7 +40,8 @@ async def migrate_session_overrides(acm, db) -> None:
         )
         changes = {}
         if cid := legacy.get("sel_conv_id"):
-            conv = await db.get_conversation_by_id(cid)
+            async with db.read() as uow:
+                conv = await uow.conversations.get(cid, include_history=False)
             if conv and conv.persona_id:
                 changes[persona_path] = conv.persona_id
         service = legacy.get("session_service_config") or {}
@@ -60,15 +63,15 @@ async def migrate_session_overrides(acm, db) -> None:
                 )
             )
         if name := normalize_umo_name(service.get("custom_name")):
-            aliases = await db.get_umo_aliases([umo])
-            alias = aliases[0] if aliases else None
-            if not alias or not normalize_umo_name(alias.user_alias):
-                await db.upsert_umo_alias(
-                    umo,
-                    alias.creator_sender_id if alias else "",
-                    alias.auto_name if alias else None,
-                    name,
-                )
+            async with db.write() as uow:
+                alias = await uow.umo.get_alias(umo)
+                if not alias or not normalize_umo_name(alias.user_alias):
+                    await uow.umo.upsert_alias(
+                        umo,
+                        alias.creator_sender_id if alias else "",
+                        alias.auto_name if alias else None,
+                        name,
+                    )
         plugin = legacy.get("session_plugin_config") or {}
         disabled = plugin.get(umo, plugin).get("disabled_plugins", [])
         if disabled:
@@ -82,9 +85,9 @@ async def migrate_session_overrides(acm, db) -> None:
             changes["kb_names"] = list(kb["kb_ids"])
             changes["kb_final_top_k"] = kb.get("top_k", 5)
         # Existing overrides win on retries after a partially completed migration.
-        existing = await get_overrides(umo)
+        existing = await get_overrides(umo, preferences=sp)
         changes.update(existing)
-        await update_overrides(umo, changes)
+        await update_overrides(umo, changes, preferences=sp)
         for key in keys:
             if key != "sel_conv_id" and key in legacy:
                 await sp.session_remove(umo, key)

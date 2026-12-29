@@ -14,7 +14,7 @@ from astrbot.core.config.default import (
     DEFAULT_SHELL_BLOCKLIST,
     get_local_permission_defaults,
 )
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.utils.astrbot_path import get_astrbot_workspaces_path
 from astrbot.core.workspace import (
     normalize_umo_for_workspace,
@@ -87,7 +87,7 @@ async def workspace_root_for_context(
     """
     umo = context.context.event.unified_msg_origin
     db = getattr(context.context.context, "_db", None)
-    if not isinstance(db, BaseDatabase):
+    if not isinstance(db, Database):
         return workspace_root(umo)
     try:
         return await resolve_workspace_root_for_umo(umo, db)

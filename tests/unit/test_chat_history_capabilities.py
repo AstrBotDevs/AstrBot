@@ -1,21 +1,61 @@
 """History actions depend on their own baseline, not on visible message content."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
 import pytest
 import pytest_asyncio
+from sqlalchemy import event
 
+from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.db.po import ConversationEvent, ConversationV3
-from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.dashboard.services.chat_service import ChatService
 
 
+@pytest.mark.asyncio
+async def test_history_links_to_indexed_legacy_snapshot(database):
+    """Link a late display message without scanning every rebase in the conversation."""
+    store = database.conversation_store
+    conv = await store.create(umo="owner", platform_id="webchat")
+    message = {"role": "user", "content": "hello"}
+    await store.append(
+        conv.conversation_id,
+        [
+            {"event_id": "turn", "type": "turn.started"},
+            {
+                "event_id": "source",
+                "type": "message.appended",
+                "payload": {"turn_id": "turn", "message": message},
+            },
+            {
+                "event_id": "snapshot",
+                "type": "context.rebased",
+                "payload": {
+                    "reason": "snapshot",
+                    "origin": "system",
+                    "source_event_id": "source",
+                    "messages": [{"id": "source", "message": message}],
+                },
+            },
+        ],
+    )
+    plans = []
+
+    @event.listens_for(database.engine.sync_engine, "before_cursor_execute")
+    def capture(conn, _cursor, statement, parameters, _context, _many):
+        if statement.startswith("SELECT"):
+            plans.extend(
+                conn.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)
+            )
+
+    async with database.write() as uow:
+        row = await uow.message_history.add(
+            "webchat", "session", {"type": "user"}, turn_id="turn"
+        )
+    assert row.context_event_id == "snapshot"
+    assert any("ix_context_snapshot_source" in step[3] for step in plans)
+
+
 @pytest_asyncio.fixture
-async def service(tmp_path):
-    db = SQLiteDatabase(str(tmp_path / "capabilities.db"))
-    await db.initialize()
-    async with db.get_db() as session:
+async def service(database):
+    async with database.write_transaction() as session:
         conv = ConversationV3(conversation_id="cid", umo="owner", platform_id="webchat")
         other = ConversationV3(
             conversation_id="foreign", umo="other", platform_id="webchat"
@@ -63,14 +103,11 @@ async def service(tmp_path):
                 for seq, (owner, identity, kind, payload) in enumerate(rows, 1)
             ]
         )
-        await session.commit()
     service = object.__new__(ChatService)
-    service.db = db
-    service.conv_mgr = SimpleNamespace(
-        get_curr_conversation_id=AsyncMock(return_value="cid")
-    )
-    yield service
-    await db.engine.dispose()
+    service.db = database
+    service.conv_mgr = ConversationManager(database)
+    await service.conv_mgr.switch_conversation("owner", "cid")
+    return service
 
 
 @pytest.mark.asyncio

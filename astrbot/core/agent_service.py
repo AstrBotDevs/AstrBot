@@ -569,9 +569,7 @@ class AgentService:
                 if select_current:
                     session_id = await manager.get_curr_conversation_id(umo)
                 record = (
-                    await manager.db.conversation_store.get_metadata(
-                        session_id, main_only=True
-                    )
+                    await manager.event_store.get_metadata(session_id, main_only=True)
                     if session_id is not None
                     else None
                 )

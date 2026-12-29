@@ -77,7 +77,7 @@ async def run_native_chat(
     )
     content = None if use_event_content else input.content
     manager = context.conversation_manager
-    loaded = await manager.db.conversation_store.read_for_execution(session.id)
+    loaded = await manager.event_store.read_for_execution(session.id)
     if loaded is None:
         raise ValueError("The bound agent conversation no longer exists")
     conversation, snapshot = loaded

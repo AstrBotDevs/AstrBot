@@ -7,6 +7,7 @@ from functools import partial
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
+from astrbot.core.db import Database
 from astrbot.core.log import log_context
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.utils.plugin_scope import plugin_scope
@@ -27,7 +28,10 @@ class PlatformTasks:
 
 
 class PlatformManager:
-    def __init__(self, config: AstrBotConfig, event_queue: Queue) -> None:
+    def __init__(
+        self, config: AstrBotConfig, event_queue: Queue, *, db: Database
+    ) -> None:
+        self.db = db
         self.platform_insts: list[Platform] = []
         """Loaded Platform instances."""
 
@@ -122,10 +126,10 @@ class PlatformManager:
             except Exception as e:
                 logger.error(f"Failed to initialize platform adapter {platform}: {e}")
 
-        # 网页聊天
+        # The built-in WebChat adapter is always available.
         if self._shutting_down:
             return
-        webchat_inst = WebChatAdapter({}, self.settings, self.event_queue)
+        webchat_inst = WebChatAdapter({}, self.settings, self.event_queue, db=self.db)
         self.platform_insts.append(webchat_inst)
         self._start_platform_task("webchat", webchat_inst)
 
@@ -264,7 +268,12 @@ class PlatformManager:
             return
         cls_type = platform_cls_map[platform_config["type"]]
         platform_id = platform_config["id"]
-        inst: Platform = cls_type(platform_config, self.settings, self.event_queue)
+        if cls_type is WebChatAdapter:
+            inst: Platform = WebChatAdapter(
+                platform_config, self.settings, self.event_queue, db=self.db
+            )
+        else:
+            inst = cls_type(platform_config, self.settings, self.event_queue)
         if isinstance(inst, StatefulPlatform):
             inst.persist_state = partial(
                 self._persist_platform_state, platform_config, inst.client_self_id

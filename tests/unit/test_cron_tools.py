@@ -101,7 +101,7 @@ async def test_plugin_tasks_use_the_installation_instead_of_the_triggering_user(
     manager = SimpleNamespace(
         add_active_job=AsyncMock(return_value=created),
         get_next_run_time=lambda _: None,
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=original)),
+        get_job=AsyncMock(return_value=original),
         update_job=AsyncMock(return_value=created),
         delete_job=AsyncMock(),
         list_jobs=AsyncMock(return_value=[original, created]),
@@ -117,7 +117,7 @@ async def test_plugin_tasks_use_the_installation_instead_of_the_triggering_user(
     assert "user-job" not in await tool.call(ctx, action="list")
     await tool.call(ctx, action="edit", job_id="user-job", note="changed")
     manager.update_job.assert_not_awaited()
-    manager.db.get_cron_job.return_value = created
+    manager.get_job.return_value = created
     await tool.call(ctx, action="edit", job_id="plugin-job", note="changed")
     manager.update_job.assert_awaited_once()
     ctx.context.permissions = AgentPermissions(
@@ -173,7 +173,7 @@ async def test_future_task_edit_updates_existing_job():
         next_run_time=None,
     )
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         update_job=AsyncMock(return_value=updated_job),
     )
     context = SimpleNamespace(
@@ -216,7 +216,7 @@ async def test_future_task_edit_rejects_same_umo_different_sender():
     tool = FutureTaskTool()
     existing_job = _job("job-1", sender_id="admin-user")
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         update_job=AsyncMock(),
     )
 
@@ -241,7 +241,7 @@ async def test_future_task_delete_rejects_same_umo_different_sender():
     tool = FutureTaskTool()
     existing_job = _job("job-1", sender_id="admin-user")
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         delete_job=AsyncMock(),
     )
 
@@ -265,7 +265,7 @@ async def test_future_task_admin_can_delete_other_members_group_job():
     tool = FutureTaskTool()
     existing_job = _job("job-1", sender_id="user-2")
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         delete_job=AsyncMock(),
     )
 
@@ -285,7 +285,7 @@ async def test_future_task_admin_cannot_delete_job_from_another_session():
     tool = FutureTaskTool()
     existing_job = _job("job-1", umo="test:group:other", sender_id="user-2")
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         delete_job=AsyncMock(),
     )
 
@@ -315,7 +315,7 @@ async def test_future_task_admin_can_edit_group_job_without_changing_creator(cre
         "job-1", payload={"session": "test:group:shared", **creator}
     )
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         update_job=AsyncMock(return_value=existing_job),
     )
 
@@ -344,7 +344,7 @@ async def test_future_task_group_admin_override_requires_a_group_message():
         sender_id="user-2",
     )
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         delete_job=AsyncMock(),
     )
 
@@ -623,7 +623,7 @@ async def test_future_task_edit_reports_foreign_job_from_another_session():
     tool = FutureTaskTool()
     existing_job = _job("job-1", umo="test:group:other", sender_id="user-1")
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        get_job=AsyncMock(return_value=existing_job),
         update_job=AsyncMock(),
     )
 
@@ -749,7 +749,7 @@ async def test_future_task_delete_explains_jobs_without_a_creator():
         payload={"session": "test:group:shared", "origin": "api"},
     )
     cron_mgr = SimpleNamespace(
-        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=orphan_job)),
+        get_job=AsyncMock(return_value=orphan_job),
         delete_job=AsyncMock(),
     )
 

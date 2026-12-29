@@ -11,7 +11,7 @@ from astrbot.core.resource_settings import PersonaSelection
 
 if TYPE_CHECKING:
     from astrbot.core.agent.prompt import PromptSection
-    from astrbot.core.db import BaseDatabase
+    from astrbot.core.db.conversation import ConversationStore
 
 
 @dataclass
@@ -32,9 +32,9 @@ class NativeConversation:
 class DelegatedAgentSession(NativeAgentSession):
     """A private native conversation; scheduling is inherited from AgentSession."""
 
-    def __init__(self, session_id: str, *, db: BaseDatabase) -> None:
-        super().__init__(session_id, db=db)
-        self.store = db.conversation_store
+    def __init__(self, session_id: str, *, store: ConversationStore) -> None:
+        super().__init__(session_id)
+        self.store = store
         self.conversation: NativeConversation | None = None
 
     async def _commit_history(

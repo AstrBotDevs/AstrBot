@@ -42,7 +42,7 @@ def _build_adapter() -> MattermostPlatformAdapter:
 
 @pytest.mark.asyncio
 async def test_mattermost_uses_webhook_settings_from_each_load(
-    astrbot_config, monkeypatch
+    astrbot_config, monkeypatch, database
 ):
     config = {
         "type": "mattermost",
@@ -57,7 +57,7 @@ async def test_mattermost_uses_webhook_settings_from_each_load(
     astrbot_config["callback_api_base"] = "https://bot.example.com/astrbot/"
     monkeypatch.setenv("DASHBOARD_PORT", "7777")
     monkeypatch.setenv("DASHBOARD_SSL_ENABLE", "true")
-    manager = PlatformManager(astrbot_config, asyncio.Queue())
+    manager = PlatformManager(astrbot_config, asyncio.Queue(), db=database)
     monkeypatch.setattr(manager, "_start_platform_task", lambda *_: None)
     monkeypatch.setattr(
         MattermostClient, "get_me", AsyncMock(return_value={"id": "bot"})

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from astrbot import logger
 from astrbot.core.agent.runtime import AgentRuntime, AgentSession
+from astrbot.core.db.conversation import ConversationStore
 
 from .delegated_session import DelegatedAgentSession
 from .session import NativeAgentSession
@@ -120,21 +121,20 @@ class AstrAgentRuntime(AgentRuntime):
                     if not session.closed:
                         return session
                     await session.close()
-                db = (
-                    self.context._db
-                    if profile == "subagent"
-                    else self.context.conversation_manager.db
-                )
-                if await db.conversation_store.get_metadata(session_id) is None:
-                    raise ValueError("Agent conversation is missing")
+            store = (
+                ConversationStore(self.context.get_db())
+                if profile == "subagent"
+                else self.context.conversation_manager.event_store
+            )
+            if session_id is not None and await store.get_metadata(session_id) is None:
+                raise ValueError("Agent conversation is missing")
             if profile == "subagent":
-                session = DelegatedAgentSession(
-                    session_id or uuid4().hex, db=self.context._db
-                )
+                session = DelegatedAgentSession(session_id or uuid4().hex, store=store)
             else:
                 assert session_id is not None
                 session = NativeAgentSession(
-                    session_id, db=self.context.conversation_manager.db
+                    session_id,
+                    load_record=self.context.conversation_manager.get_conversation_record,
                 )
             if self._closed:
                 await session.close()

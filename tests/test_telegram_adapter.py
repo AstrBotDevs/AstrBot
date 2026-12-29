@@ -1639,7 +1639,9 @@ async def test_telegram_partial_init_cleanup_and_fatal_invalid_token(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_telegram_terminate_during_registration_and_forced_shutdown(monkeypatch):
+async def test_telegram_terminate_during_registration_and_forced_shutdown(
+    monkeypatch, temp_db
+):
     from astrbot.core.platform.manager import PlatformManager
 
     # 1. Termination during slow command registration leaks no clients or scheduler.
@@ -1698,7 +1700,9 @@ async def test_telegram_terminate_during_registration_and_forced_shutdown(monkey
     )
     adapter = _make_real_telegram_adapter()
     adapter._SHUTDOWN_BUDGET = 0.25
-    mgr = PlatformManager({"platform": [], "platform_settings": {}}, asyncio.Queue())
+    mgr = PlatformManager(
+        {"platform": [], "platform_settings": {}}, asyncio.Queue(), db=temp_db
+    )
     mgr.platform_insts.append(adapter)
     mgr._start_platform_task("telegram", adapter)
 

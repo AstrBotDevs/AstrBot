@@ -186,6 +186,8 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
     for platform_id, platform_type, count, ts in seed:
         await temp_db.insert_platform_stats(platform_id, platform_type, count, ts)
 
+    # Plugin callers count platform rows independently of provider requests.
+    assert await temp_db.count_platform_stats() == len(seed)
     result = await _make_service(temp_db).get_stat(86400)
 
     # Global total counts every row, including the one outside the window.
@@ -260,7 +262,9 @@ async def test_platform_ranking_uses_the_instance_id_recorded_by_message_events(
 ):
     """Keep same-type instances separate and preserve existing type-level totals."""
     pending_uploads: asyncio.Queue[dict[str, object]] = asyncio.Queue()
-    monkeypatch.setattr(metrics, "db_helper", temp_db)
+    monkeypatch.setattr(
+        metrics.Metric, "_record_platform", temp_db.insert_platform_stats
+    )
     monkeypatch.setattr(metrics.Metric, "_is_disabled", lambda: False)
     monkeypatch.setattr(metrics.Metric, "_add_pending_metrics", pending_uploads.put)
     await temp_db.insert_platform_stats("minecraft", "unknown", 4)

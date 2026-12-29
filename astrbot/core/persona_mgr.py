@@ -1,10 +1,10 @@
 from astrbot import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config.runtime import current_message_config
-from astrbot.core.db import BaseDatabase
-from astrbot.core.db.po import Persona, PersonaFolder, Personality
+from astrbot.core.db import Database
+from astrbot.core.db.models import Persona, PersonaFolder, Personality
 from astrbot.core.platform.message_session import MessageSession
-from astrbot.core.sentinels import NOT_GIVEN
+from astrbot.core.sentinels import NOT_GIVEN, NotGiven
 from astrbot.core.session_overrides import get_overrides
 
 SYSTEM_DEFAULT_PERSONA_ID = "default"
@@ -32,7 +32,7 @@ DEFAULT_PERSONALITY = Personality(
 
 
 class PersonaManager:
-    def __init__(self, db_helper: BaseDatabase, acm: AstrBotConfigManager) -> None:
+    def __init__(self, db_helper: Database, acm: AstrBotConfigManager) -> None:
         self.db = db_helper
         self.acm = acm
         default_runner = acm.default_conf.get("agent", {})
@@ -52,21 +52,22 @@ class PersonaManager:
         self.persona_v3_config: list[dict] = []
 
     async def initialize(self) -> None:
-        self.personas = await self.get_all_personas()
-        if not any(
-            persona.persona_id == SYSTEM_DEFAULT_PERSONA_ID for persona in self.personas
-        ):
-            default_persona = await self.db.insert_persona(
-                persona_id=SYSTEM_DEFAULT_PERSONA_ID,
-                system_prompt=DEFAULT_PERSONALITY["prompt"],
-            )
-            self.personas.append(default_persona)
+        async with self.db.write() as uow:
+            personas = await uow.personas.list_all()
+            if not any(p.persona_id == SYSTEM_DEFAULT_PERSONA_ID for p in personas):
+                default_persona = await uow.personas.create(
+                    persona_id=SYSTEM_DEFAULT_PERSONA_ID,
+                    system_prompt=DEFAULT_PERSONALITY["prompt"],
+                )
+                personas.append(default_persona)
+        self.personas = personas
         self.get_v3_persona_data()
         logger.info("Loaded %s personas.", len(self.personas))
 
     async def get_persona(self, persona_id: str):
         """获取指定 persona 的信息"""
-        persona = await self.db.get_persona_by_id(persona_id)
+        async with self.db.read() as uow:
+            persona = await uow.personas.get(persona_id)
         if not persona:
             raise ValueError(f"Persona with ID {persona_id} does not exist.")
         return persona
@@ -148,7 +149,7 @@ class PersonaManager:
         ):
             overrides = scope.override_paths
         else:
-            overrides = await get_overrides(str(umo))
+            overrides = await get_overrides(str(umo), preferences=self.acm.sp)
         cfg = self.acm.get_conf(umo)
         agent_runner = cfg.get("agent", {})
         runner_config = agent_runner.get("config", {})
@@ -199,9 +200,10 @@ class PersonaManager:
         """删除指定 persona"""
         if persona_id == SYSTEM_DEFAULT_PERSONA_ID:
             raise ValueError("The system default persona cannot be deleted.")
-        if not await self.db.get_persona_by_id(persona_id):
-            raise ValueError(f"Persona with ID {persona_id} does not exist.")
-        await self.db.delete_persona(persona_id)
+        async with self.db.write() as uow:
+            if not await uow.personas.get(persona_id):
+                raise ValueError(f"Persona with ID {persona_id} does not exist.")
+            await uow.personas.delete(persona_id)
         self.personas = [p for p in self.personas if p.persona_id != persona_id]
         self.get_v3_persona_data()
 
@@ -210,28 +212,22 @@ class PersonaManager:
         persona_id: str,
         system_prompt: str | None = None,
         begin_dialogs: list[str] | None = None,
-        tools: list[str | dict] | None | object = NOT_GIVEN,
-        skills: list[str | dict] | None | object = NOT_GIVEN,
-        custom_error_message: str | None | object = NOT_GIVEN,
+        tools: list[str | dict] | None | NotGiven = NOT_GIVEN,
+        skills: list[str | dict] | None | NotGiven = NOT_GIVEN,
+        custom_error_message: str | None | NotGiven = NOT_GIVEN,
     ):
         """更新指定 persona 的信息。tools 参数为 None 时表示使用所有工具，空列表表示不使用任何工具"""
-        existing_persona = await self.db.get_persona_by_id(persona_id)
-        if not existing_persona:
-            raise ValueError(f"Persona with ID {persona_id} does not exist.")
-        update_kwargs = {}
-        if tools is not NOT_GIVEN:
-            update_kwargs["tools"] = tools
-        if skills is not NOT_GIVEN:
-            update_kwargs["skills"] = skills
-        if custom_error_message is not NOT_GIVEN:
-            update_kwargs["custom_error_message"] = custom_error_message
-
-        persona = await self.db.update_persona(
-            persona_id,
-            system_prompt,
-            begin_dialogs,
-            **update_kwargs,
-        )
+        async with self.db.write() as uow:
+            if await uow.personas.get(persona_id) is None:
+                raise ValueError(f"Persona with ID {persona_id} does not exist.")
+            persona = await uow.personas.update(
+                persona_id,
+                system_prompt,
+                begin_dialogs,
+                tools=tools,
+                skills=skills,
+                custom_error_message=custom_error_message,
+            )
         if persona:
             for i, p in enumerate(self.personas):
                 if p.persona_id == persona_id:
@@ -242,7 +238,8 @@ class PersonaManager:
 
     async def get_all_personas(self) -> list[Persona]:
         """获取所有 personas"""
-        return await self.db.get_personas()
+        async with self.db.read() as uow:
+            return await uow.personas.list_all()
 
     async def get_personas_by_folder(
         self, folder_id: str | None = None
@@ -252,7 +249,8 @@ class PersonaManager:
         Args:
             folder_id: 文件夹 ID，None 表示根目录
         """
-        return await self.db.get_personas_by_folder(folder_id)
+        async with self.db.read() as uow:
+            return await uow.personas.list_by_folder(folder_id)
 
     async def move_persona_to_folder(
         self, persona_id: str, folder_id: str | None
@@ -263,7 +261,8 @@ class PersonaManager:
             persona_id: Persona ID
             folder_id: 目标文件夹 ID，None 表示移动到根目录
         """
-        persona = await self.db.move_persona_to_folder(persona_id, folder_id)
+        async with self.db.write() as uow:
+            persona = await uow.personas.move_to_folder(persona_id, folder_id)
         if persona:
             for i, p in enumerate(self.personas):
                 if p.persona_id == persona_id:
@@ -283,16 +282,18 @@ class PersonaManager:
         sort_order: int = 0,
     ) -> PersonaFolder:
         """创建新的文件夹"""
-        return await self.db.insert_persona_folder(
-            name=name,
-            parent_id=parent_id,
-            description=description,
-            sort_order=sort_order,
-        )
+        async with self.db.write() as uow:
+            return await uow.personas.create_folder(
+                name=name,
+                parent_id=parent_id,
+                description=description,
+                sort_order=sort_order,
+            )
 
     async def get_folder(self, folder_id: str) -> PersonaFolder | None:
         """获取指定文件夹"""
-        return await self.db.get_persona_folder_by_id(folder_id)
+        async with self.db.read() as uow:
+            return await uow.personas.get_folder(folder_id)
 
     async def get_folders(self, parent_id: str | None = None) -> list[PersonaFolder]:
         """获取文件夹列表
@@ -300,35 +301,39 @@ class PersonaManager:
         Args:
             parent_id: 父文件夹 ID，None 表示获取根目录下的文件夹
         """
-        return await self.db.get_persona_folders(parent_id)
+        async with self.db.read() as uow:
+            return await uow.personas.list_folders(parent_id)
 
     async def get_all_folders(self) -> list[PersonaFolder]:
         """获取所有文件夹"""
-        return await self.db.get_all_persona_folders()
+        async with self.db.read() as uow:
+            return await uow.personas.list_all_folders()
 
     async def update_folder(
         self,
         folder_id: str,
         name: str | None = None,
-        parent_id: str | None | object = NOT_GIVEN,
-        description: str | None | object = NOT_GIVEN,
+        parent_id: str | None | NotGiven = NOT_GIVEN,
+        description: str | None | NotGiven = NOT_GIVEN,
         sort_order: int | None = None,
     ) -> PersonaFolder | None:
         """更新文件夹信息"""
-        return await self.db.update_persona_folder(
-            folder_id=folder_id,
-            name=name,
-            parent_id=parent_id,
-            description=description,
-            sort_order=sort_order,
-        )
+        async with self.db.write() as uow:
+            return await uow.personas.update_folder(
+                folder_id=folder_id,
+                name=name,
+                parent_id=parent_id,
+                description=description,
+                sort_order=sort_order,
+            )
 
     async def delete_folder(self, folder_id: str) -> None:
         """删除文件夹
 
         Note: 文件夹内的 personas 会被移动到根目录
         """
-        await self.db.delete_persona_folder(folder_id)
+        async with self.db.write() as uow:
+            await uow.personas.delete_folder(folder_id)
 
     async def batch_update_sort_order(self, items: list[dict]) -> None:
         """批量更新 personas 和/或 folders 的排序顺序
@@ -339,7 +344,8 @@ class PersonaManager:
                 - type: "persona" 或 "folder"
                 - sort_order: 新的排序顺序值
         """
-        await self.db.batch_update_sort_order(items)
+        async with self.db.write() as uow:
+            await uow.personas.update_sort_order(items)
         # 刷新缓存
         self.personas = await self.get_all_personas()
         self.get_v3_persona_data()
@@ -409,18 +415,19 @@ class PersonaManager:
             raise ValueError(
                 "Persona ID 'default' is reserved for the system default persona."
             )
-        if await self.db.get_persona_by_id(persona_id):
-            raise ValueError(f"Persona with ID {persona_id} already exists.")
-        new_persona = await self.db.insert_persona(
-            persona_id,
-            system_prompt,
-            begin_dialogs,
-            tools=tools,
-            skills=skills,
-            custom_error_message=custom_error_message,
-            folder_id=folder_id,
-            sort_order=sort_order,
-        )
+        async with self.db.write() as uow:
+            if await uow.personas.get(persona_id):
+                raise ValueError(f"Persona with ID {persona_id} already exists.")
+            new_persona = await uow.personas.create(
+                persona_id,
+                system_prompt,
+                begin_dialogs,
+                tools=tools,
+                skills=skills,
+                custom_error_message=custom_error_message,
+                folder_id=folder_id,
+                sort_order=sort_order,
+            )
         self.personas.append(new_persona)
         self.get_v3_persona_data()
         return new_persona

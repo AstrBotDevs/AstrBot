@@ -6,6 +6,32 @@ from astrbot.core.db.vec_db.faiss_impl.document_storage import DocumentStorage
 
 
 @pytest.mark.asyncio
+async def test_document_metadata_filters_match_for_reads_counts_and_deletes(tmp_path):
+    storage = DocumentStorage(str(tmp_path / "doc.db"))
+    await storage.initialize()
+    try:
+        filters = {"owner's team": "O'Brien", "chunk_index": 0}
+        await storage.insert_documents_batch(
+            doc_ids=["first", "second", "unrelated"],
+            texts=["one", "two", "three"],
+            metadatas=[filters, {**filters, "chunk_index": 1}, {}],
+        )
+
+        assert await storage.count_documents(filters) == 1
+        assert [row["doc_id"] for row in await storage.get_documents(filters)] == [
+            "first"
+        ]
+        await storage.delete_documents(filters)
+        await storage.delete_documents({"missing": None})
+        assert {row["doc_id"] for row in await storage.get_documents({})} == {
+            "second",
+            "unrelated",
+        }
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
 async def test_document_storage_fts_insert_search_and_delete(tmp_path):
     storage = DocumentStorage(str(tmp_path / "doc.db"))
     await storage.initialize()

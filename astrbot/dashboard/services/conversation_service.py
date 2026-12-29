@@ -8,7 +8,7 @@ from io import BytesIO
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.umo_alias import build_umo_alias_map, parse_umo, serialize_umo_alias
 
 
@@ -26,7 +26,7 @@ class ConversationExport:
 class ConversationService:
     def __init__(
         self,
-        db_helper: BaseDatabase,
+        db_helper: Database,
         core_lifecycle: AstrBotCoreLifecycle,
     ) -> None:
         self.db_helper = db_helper
@@ -92,7 +92,8 @@ class ConversationService:
             (total_count + page_size - 1) // page_size if total_count > 0 else 1
         )
         umos = sorted({conv.user_id for conv in conversations if conv.user_id})
-        alias_map = build_umo_alias_map(await self.db_helper.get_umo_aliases(umos))
+        async with self.db_helper.read() as uow:
+            alias_map = build_umo_alias_map(await uow.umo.get_aliases(umos))
         webchat_titles = await self._get_webchat_titles(conversations)
 
         return {
@@ -121,7 +122,8 @@ class ConversationService:
             Robot IDs and adapter types that exist in both configuration and
             conversation history.
         """
-        history_platform_ids = set(await self.db_helper.get_conversation_platform_ids())
+        async with self.db_helper.read() as uow:
+            history_platform_ids = set(await uow.conversations.platform_ids())
         configured_platforms = self.core_lifecycle.astrbot_config.get("platform", [])
         bots = [
             {
@@ -154,7 +156,8 @@ class ConversationService:
             raise ConversationServiceError("对话不存在")
 
         webchat_titles = await self._get_webchat_titles([conversation])
-        alias_map = build_umo_alias_map(await self.db_helper.get_umo_aliases([user_id]))
+        async with self.db_helper.read() as uow:
+            alias_map = build_umo_alias_map(await uow.umo.get_aliases([user_id]))
         return {
             "user_id": user_id,
             "cid": cid,
@@ -373,9 +376,10 @@ class ConversationService:
             return {}
 
         try:
-            sessions = await self.db_helper.get_platform_sessions_by_ids(
-                list(set(session_ids.values())),
-            )
+            async with self.db_helper.read() as uow:
+                sessions = await uow.platform_sessions.get_many(
+                    list(set(session_ids.values())),
+                )
         except Exception as exc:
             logger.warning(f"查询 WebChat 会话标题失败: {exc!s}")
             return {}

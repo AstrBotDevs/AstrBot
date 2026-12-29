@@ -5,7 +5,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from astrbot.core.db import BaseDatabase
+from astrbot.core.db import Database
 from astrbot.core.utils.datetime_utils import normalize_datetime_utc
 
 from .auth_service import (
@@ -22,7 +22,7 @@ class ApiKeyServiceError(Exception):
 
 
 class ApiKeyService:
-    def __init__(self, db: BaseDatabase) -> None:
+    def __init__(self, db: Database) -> None:
         self.db = db
 
     @staticmethod
@@ -105,7 +105,8 @@ class ApiKeyService:
         return datetime.now(UTC) + timedelta(days=expires_in_days_int)
 
     async def list_api_keys(self) -> list[dict]:
-        keys = await self.db.list_api_keys()
+        async with self.db.read() as uow:
+            keys = await uow.api_keys.list_all()
         return [self.serialize_api_key(key) for key in keys]
 
     async def create_api_key(self, payload: dict, *, created_by: str) -> dict:
@@ -114,14 +115,15 @@ class ApiKeyService:
         expires_at = self._resolve_expires_at(payload.get("expires_in_days"))
 
         raw_key = f"abk_{secrets.token_urlsafe(32)}"
-        api_key = await self.db.create_api_key(
-            name=name,
-            key_hash=self.hash_key(raw_key),
-            key_prefix=raw_key[:12],
-            scopes=scopes,  # type: ignore
-            created_by=created_by,
-            expires_at=expires_at,
-        )
+        async with self.db.write() as uow:
+            api_key = await uow.api_keys.create(
+                name=name,
+                key_hash=self.hash_key(raw_key),
+                key_prefix=raw_key[:12],
+                scopes=scopes,
+                created_by=created_by,
+                expires_at=expires_at,
+            )
 
         result = self.serialize_api_key(api_key)
         result["api_key"] = raw_key
@@ -130,9 +132,11 @@ class ApiKeyService:
     async def revoke_api_key(self, key_id: str | None) -> bool:
         if not key_id:
             raise ApiKeyServiceError("Missing key: key_id")
-        return await self.db.revoke_api_key(key_id)
+        async with self.db.write() as uow:
+            return await uow.api_keys.revoke(key_id)
 
     async def delete_api_key(self, key_id: str | None) -> bool:
         if not key_id:
             raise ApiKeyServiceError("Missing key: key_id")
-        return await self.db.delete_api_key(key_id)
+        async with self.db.write() as uow:
+            return await uow.api_keys.delete(key_id)
