@@ -19,14 +19,15 @@ import pytest
 import pytest_asyncio
 from werkzeug.datastructures import FileStorage
 
-from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.log import LogBroker
 from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
-from astrbot.core.star.star import StarMetadata, star_registry
+from astrbot.core.star.runtime.in_process import discover_local_views
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
@@ -119,7 +120,7 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
         lambda: skill_manager,
     )
 
-    result = SkillsService(core_lifecycle).get_skills()
+    result = SkillsService(core_lifecycle, demo_mode=False).get_skills()
 
     assert result["runtime"] == "none"
     skill_manager.list_skills.assert_called_once_with(
@@ -264,6 +265,7 @@ window.renderTabs = renderTabs;
         display_name="Plugin Page Demo",
         root_dir_name=PLUGIN_PAGE_DEMO_NAME,
         activated=True,
+        views=discover_local_views(plugin_root, []),
     )
 
     monkeypatch.setattr(
@@ -284,8 +286,7 @@ async def core_lifecycle_td(tmp_path_factory, dashboard_test_config):
     tmp_db_path = tmp_path_factory.mktemp("data") / "test_data_v3.db"
     db = SQLiteDatabase(str(tmp_db_path))
     log_broker = LogBroker()
-    core_lifecycle = AstrBotCoreLifecycle(log_broker, db)
-    core_lifecycle.astrbot_config = dashboard_test_config
+    core_lifecycle = AstrBotCoreLifecycle(log_broker, db, dashboard_test_config)
     await core_lifecycle.initialize()
     generated_password = getattr(
         core_lifecycle.astrbot_config,
@@ -1965,6 +1966,37 @@ async def test_plugin_get_excludes_scanned_pages(
 
 
 @pytest.mark.asyncio
+async def test_plugin_page_unavailable_runtime_never_serves_stale_files(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    """A valid view token cannot bypass the runtime after a plugin is replaced."""
+    pages = PluginPageService(core_lifecycle_td.plugin_manager)
+    registered_plugin_page.views = [
+        ViewSpec(
+            name=PLUGIN_PAGE_DEMO_PAGE_NAME,
+            icon=f"pages/{PLUGIN_PAGE_DEMO_PAGE_NAME}/images/logo.svg",
+        )
+    ]
+    client = app.test_client()
+    entry = await client.get(
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
+        headers=authenticated_header,
+    )
+    assert entry.status_code == 200
+    view = (await entry.get_json())["data"]
+    assert (await client.get(view["content_path"])).status_code == 200
+    assert (await client.get(view["icon_url"])).status_code == 200
+
+    registered_plugin_page.runtime_kind = PluginRuntimeKind.SDK
+    assert await pages.discover_plugin_pages(registered_plugin_page) == []
+    assert (await client.get(view["content_path"])).status_code == 404
+    assert (await client.get(view["icon_url"])).status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_plugin_view_list_issues_a_scoped_icon_url(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
@@ -3272,7 +3304,8 @@ async def test_do_update(
         mock_update,
     )
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 
@@ -3646,6 +3679,7 @@ async def test_do_update_hides_internal_error_message_in_response_and_progress(
 @pytest.mark.asyncio
 async def test_install_pip_package_returns_generic_error_message(
     app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     monkeypatch,
 ):
@@ -3656,7 +3690,8 @@ async def test_install_pip_package_returns_generic_error_message(
         raise PipInstallError("install failed", code=2)
 
     monkeypatch.setattr(
-        "astrbot.dashboard.services.update_service.pip_installer.install",
+        core_lifecycle_td.pip_installer,
+        "install",
         mock_pip_install,
     )
 

@@ -32,9 +32,14 @@ from astrbot.core.agent.message import (
     TextPart,
 )
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    TokenUsage,
+    ToolCallsResult,
+    parse_tool_call_arguments,
+)
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     resolve_media_ref_to_base64_data,
@@ -624,6 +629,8 @@ class ProviderOpenAIOfficial(Provider):
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
+        *,
+        model: str | None = None,
     ) -> None:
         self._unwrap_nested_extra_body(extra_body)
 
@@ -882,7 +889,10 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -940,12 +950,6 @@ class ProviderOpenAIOfficial(Provider):
 
         # 不在默认参数中的参数放在 extra_body 中
         extra_body = {}
-
-        # 读取并合并 custom_extra_body 配置
-        custom_extra_body = self.provider_config.get("custom_extra_body", {})
-        if isinstance(custom_extra_body, dict):
-            extra_body.update(custom_extra_body)
-
         to_del = []
         for key in payloads:
             if key not in self.default_params:
@@ -953,7 +957,15 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-        self._apply_provider_specific_request_overrides(extra_body)
+
+        # 读取并合并 custom_extra_body 配置
+        custom_extra_body = self.provider_config.get("custom_extra_body", {})
+        if isinstance(custom_extra_body, dict):
+            extra_body.update(custom_extra_body)
+        self._apply_provider_specific_request_overrides(
+            extra_body,
+            model=payloads.get("model"),
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1093,10 +1105,7 @@ class ProviderOpenAIOfficial(Provider):
         try:
             final_completion = state.get_final_completion()
         except (LengthFinishReasonError, ContentFilterFinishReasonError):
-            # SDK refuses parsed output for cut-off finish reasons, but the snapshot
-            # holds the accumulated reply; drop incomplete tool calls.
             final_completion = state.current_completion_snapshot
-            tools = None
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
             return
@@ -1104,6 +1113,16 @@ class ProviderOpenAIOfficial(Provider):
             model=payloads.get("model"),
             extra_body=extra_body,
         )
+        if (
+            tools is not None
+            and final_completion.choices
+            and final_completion.choices[0].message.tool_calls
+            and final_completion.choices[0].finish_reason is None
+        ):
+            raise ToolCallArgumentError(
+                "OpenAI stream ended without finish_reason while emitting tool "
+                "calls; tool execution was skipped."
+            )
         yield await self._parse_openai_completion(
             final_completion,
             tools,
@@ -1298,34 +1317,42 @@ class ProviderOpenAIOfficial(Provider):
         if reasoning_content is not None:
             llm_response.reasoning_content = reasoning_content
 
+        llm_response.finish_reason = choice.finish_reason
+
+        # Content filter takes precedence over tool-call argument validation.
+        if choice.finish_reason == "content_filter":
+            raise Exception(
+                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
+            )
+
         # parse tool calls if any
         if choice.message.tool_calls and tools is not None:
             args_ls = []
             func_name_ls = []
             tool_call_ids = []
             tool_call_extra_content_dict = {}
+            tool_call_errors: dict[str, str] = {}
+            seen_call_ids: set[str] = set()
+            has_ambiguous_ids = False
             for tool_call in choice.message.tool_calls:
                 if isinstance(tool_call, str):
                     # workaround for #1359
                     tool_call = json.loads(tool_call)
-                if tools is None:
-                    # 工具集未提供
-                    # Should be unreachable
-                    raise Exception("工具集未提供")
 
                 if tool_call.type == "function":
                     # workaround for #1454
-                    if isinstance(tool_call.function.arguments, str):
-                        try:
-                            args = json.loads(tool_call.function.arguments)
-                        except json.JSONDecodeError as e:
-                            logger.error(f"解析参数失败: {e}")
-                            args = {}
+                    args, arg_err = parse_tool_call_arguments(
+                        tool_call.function.arguments
+                    )
+                    raw_id = tool_call.id
+                    stripped_id = raw_id.strip() if isinstance(raw_id, str) else ""
+                    if not stripped_id or stripped_id in seen_call_ids:
+                        has_ambiguous_ids = True
                     else:
-                        args = tool_call.function.arguments
-                    # Some API may return None for tools with no parameters
-                    if args is None:
-                        args = {}
+                        seen_call_ids.add(stripped_id)
+                    if arg_err is not None:
+                        error_key = raw_id if isinstance(raw_id, str) else ""
+                        tool_call_errors[error_key] = arg_err
                     args_ls.append(args)
                     func_name_ls.append(tool_call.function.name)
                     tool_call_ids.append(tool_call.id)
@@ -1346,16 +1373,18 @@ class ProviderOpenAIOfficial(Provider):
                             }
                         tool_call_extra_content_dict[tool_call.id] = extra_content
 
+            if (tool_call_errors or llm_response.is_truncated) and has_ambiguous_ids:
+                raise ToolCallArgumentError(
+                    "OpenAI returned truncated or invalid tool calls with empty or "
+                    "duplicate tool call IDs; tool execution was skipped."
+                )
+
             llm_response.role = "tool"
             llm_response.tools_call_args = args_ls
             llm_response.tools_call_name = func_name_ls
             llm_response.tools_call_ids = tool_call_ids
             llm_response.tools_call_extra_content = tool_call_extra_content_dict
-        # specially handle finish reason
-        if choice.finish_reason == "content_filter":
-            raise Exception(
-                "API 返回的 completion 由于内容安全过滤被拒绝(非 AstrBot)。",
-            )
+            llm_response.tools_call_errors = tool_call_errors
         has_text_output = bool((llm_response.completion_text or "").strip())
         has_reasoning_output = bool((llm_response.reasoning_content or "").strip())
         if (
@@ -1571,6 +1600,8 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
+        if isinstance(e, (ToolCallArgumentError, EmptyModelOutputError)):
+            raise e
         # An overflow message can mention tool support or token counts containing "429".
         if "context length" in str(e).lower():
             raise e

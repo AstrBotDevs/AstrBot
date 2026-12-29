@@ -1,11 +1,11 @@
 """Migrate legacy session preferences to explicit configuration overrides."""
 
-from astrbot.core import sp
 from astrbot.core.session_overrides import (
     PROVIDER_PATHS,
     get_overrides,
     update_overrides,
 )
+from astrbot.core.storage import sp
 from astrbot.core.umo_alias import normalize_umo_name
 
 

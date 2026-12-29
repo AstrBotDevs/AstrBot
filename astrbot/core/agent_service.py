@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from weakref import ref
 
 from pydantic import JsonValue
 
@@ -23,6 +26,7 @@ from astrbot.core.agent.runtime import (
     AgentInput,
     AgentPermissions,
     AgentRuntime,
+    AgentSession,
     AgentSessionRef,
     AgentTurn,
     InputReceipt,
@@ -30,6 +34,7 @@ from astrbot.core.agent.runtime import (
     SessionState,
     TurnResult,
 )
+from astrbot.core.agent_chat import ActiveChat, bind_chat_event
 from astrbot.core.agent_input import prepare_agent_input
 from astrbot.core.agent_output import deliver_agent_turn
 from astrbot.core.log import log_context
@@ -42,9 +47,11 @@ from astrbot.core.platform.astr_message_event import (
 )
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.session_lock import SessionLockManager, session_lock_manager
 from astrbot.core.utils.trace import trace_execution
 
 if TYPE_CHECKING:
+    from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
     from astrbot.core.star.context import Context
 
 
@@ -56,6 +63,24 @@ class AgentSessionStatus:
     state: SessionState
     pending_turn_count: int
     active_turn_id: str | None
+
+    @classmethod
+    def from_session(cls, session: AgentSession) -> AgentSessionStatus:
+        """Sample an Agent session without exposing its mutable handle.
+
+        Args:
+            session: The session that owns the requested turn.
+
+        Returns:
+            Current identity, execution state and queue depth.
+        """
+        active_turn = session.active_turn
+        return cls(
+            ref=AgentSessionRef(session.runtime_name, session.id),
+            state=session.state,
+            pending_turn_count=session.pending_turn_count,
+            active_turn_id=active_turn.id if active_turn is not None else None,
+        )
 
     @property
     def id(self) -> str:
@@ -116,14 +141,7 @@ class AgentRun:
         Returns:
             The session identity, execution state, queue size, and active turn.
         """
-        session = self._turn.session
-        active_turn = session.active_turn
-        return AgentSessionStatus(
-            ref=AgentSessionRef(session.runtime_name, session.id),
-            state=session.state,
-            pending_turn_count=session.pending_turn_count,
-            active_turn_id=active_turn.id if active_turn is not None else None,
-        )
+        return AgentSessionStatus.from_session(self._turn.session)
 
     @property
     def done(self) -> bool:
@@ -183,12 +201,14 @@ class AgentRun:
         session = self._turn.session
         if session.closed:
             raise ValueError("Agent session is closed")
-        return await self._service.run_turn(
-            umo=session.umo,
+        return await self._service._run_turn(
+            umo=self._event.unified_msg_origin,
             input_message=input_message,
             send_to_user=self.send_to_user if send_to_user is None else send_to_user,
             source_event=self._event,
             conversation_id=session.id,
+            metadata=None,
+            permissions=self._turn.input.permissions,
         )
 
     async def steer(
@@ -207,9 +227,10 @@ class AgentRun:
         if self._turn.done:
             return None
         event = self._service._make_event(
-            self._turn.session.umo,
+            self._event.unified_msg_origin,
             input_message,
             self._event,
+            self._turn.input.permissions,
         )
         with (
             log_context(event.get_platform_id(), event.get_platform_name()),
@@ -224,14 +245,28 @@ class AgentRun:
             )
             if input is None:
                 return None
-            input.send_to_user = self.send_to_user
-            return self._turn.steer(input)
+            chat = self._service.chat_for(self._turn)
+            if chat is None:
+                return None
+            return chat.steer(input, event, send_to_user=self.send_to_user)
+
+
+@dataclass(frozen=True, slots=True)
+class _SessionBinding:
+    """Keep chat ownership in Core without extending a runtime session's lifetime."""
+
+    umo: str | None
+    handle: ref[AgentSession]
 
 
 class AgentService:
     """Core integration shared by programmatic agent callers."""
 
-    def __init__(self, context: Context, runtimes: dict[str, AgentRuntime]) -> None:
+    def __init__(
+        self,
+        context: Context,
+        runtimes: dict[str, AgentRuntime],
+    ) -> None:
         """Bind plugin-facing agent operations to lifecycle-owned runtime instances.
 
         Args:
@@ -240,6 +275,11 @@ class AgentService:
         """
         self.context = context
         self._runtimes = runtimes
+        self.subagents: SubAgentService | None = None
+        self._opening = SessionLockManager()
+        self._sessions: dict[AgentSessionRef, _SessionBinding] = {}
+        self._external_chats: dict[tuple[str, str], AgentSessionRef] = {}
+        self._active_chats: dict[str, ActiveChat] = {}
         self._runs: set[AgentRun] = set()
         self._closed = False
 
@@ -268,18 +308,312 @@ class AgentService:
             raise TypeError("runtime must implement AgentRuntime")
         self._runtimes[name] = runtime
 
+    async def open_session(
+        self, *, runtime: str, options: dict | None = None
+    ) -> AgentSession:
+        """Create a session on the runtime selected by the caller.
+
+        Args:
+            runtime: Registered runtime name chosen by the host for this call.
+            options: Explicit session settings, without inherited chat state.
+
+        Returns:
+            A new session without a delivery target or ambient user authorization.
+
+        Raises:
+            RuntimeError: If the service or selected runtime is unavailable.
+            ValueError: If the requested settings cannot be honored.
+        """
+        if options and "profile" in options:
+            raise ValueError("Cannot select a chat profile when creating a session")
+        return await asyncio.create_task(
+            self._open_session(runtime, options=options), context=contextvars.Context()
+        )
+
+    async def _open_session(
+        self,
+        runtime_name: str,
+        *,
+        session_id: str | None = None,
+        options: dict | None = None,
+        umo: str | None = None,
+    ) -> AgentSession:
+        """Open a new or already authorized session and track its live handle.
+
+        Args:
+            runtime_name: Registered runtime chosen at the call site.
+            session_id: Exact identity validated by open_chat_session, if any.
+            options: Creation options. Existing sessions keep their settings.
+            umo: Authorized chat origin, if this session has a delivery target.
+
+        Returns:
+            The live session for this identity.
+
+        Raises:
+            RuntimeError: If the service or runtime is unavailable.
+            ValueError: If the runtime changes or reuses a session identity.
+        """
+        runtime = self._runtimes.get(runtime_name)
+        if self._closed or runtime is None:
+            raise RuntimeError(f"Agent runtime unavailable: {runtime_name}")
+        session = await runtime.open_session(
+            session_id=session_id, options=options if session_id is None else None
+        )
+        if self._closed:
+            await session.close()
+            raise RuntimeError("Agent service is unavailable")
+        if not isinstance(session.id, str) or not session.id or session.closed:
+            raise ValueError("Agent runtime returned an invalid session")
+        if session_id is not None and session.id != session_id:
+            raise ValueError("Agent runtime returned a different session")
+
+        address = AgentSessionRef(runtime_name, session.id)
+        previous = self._sessions.get(address)
+        if previous is not None:
+            current = previous.handle()
+            if current is not None and not current.closed:
+                if session_id is None or previous.umo != umo or current is not session:
+                    raise ValueError("Agent runtime reused an existing session")
+                return current
+        if session_id is None:
+            # An external chat keeps its ID even after its live handle is collected.
+            if (
+                not runtime.uses_conversation_store
+                and address in self._external_chats.values()
+            ):
+                raise ValueError("Agent runtime reused an existing chat ID")
+            if umo is not None:
+                self._external_chats[(runtime_name, umo)] = address
+
+        def forget(handle: ref[AgentSession]) -> None:
+            # Collecting an old handle must not evict a reopened session.
+            entry = self._sessions.get(address)
+            if entry is not None and entry.handle is handle:
+                del self._sessions[address]
+
+        session.runtime_name = runtime_name
+        self._sessions[address] = _SessionBinding(umo, ref(session, forget))
+        return session
+
+    def chat_for(self, turn: AgentTurn | None) -> ActiveChat | None:
+        """Find the chat for an executing turn without retaining settled events.
+
+        Args:
+            turn: Exact handle selected by the session scheduler.
+
+        Returns:
+            Core's active chat binding, if this is a running chat turn.
+        """
+        return self._active_chats.get(turn.id) if turn is not None else None
+
+    async def start_chat_turn(
+        self,
+        session: AgentSession,
+        input: AgentInput,
+        event: AstrMessageEvent,
+        *,
+        admit: Callable[[], Awaitable[bool]],
+        send_to_user: bool = True,
+        use_event_content: bool = False,
+        max_pending_turns: int | None = None,
+    ) -> AgentTurn:
+        """Queue one chat request and settle its output under the same lock.
+
+        Args:
+            session: The session already selected and checked by Core.
+            input: Initial content and permissions for this turn.
+            event: Source retained by Core for hooks and presentation.
+            admit: Refresh authorization when the turn reaches the queue head.
+            send_to_user: Whether to deliver the prepared result automatically.
+            use_event_content: Collect the full original message including quotes.
+            max_pending_turns: Optional upper bound on waiting requests.
+
+        Returns:
+            The runtime handle, which has no reference to the source event.
+        """
+        from astrbot.core.astr_agent_runtime.session import NativeAgentSession
+
+        async def dispatch(turn: AgentTurn) -> TurnResult:
+            native = isinstance(session, NativeAgentSession)
+            lock = (
+                session_lock_manager.acquire_lock(event.unified_msg_origin)
+                if native
+                else nullcontext()
+            )
+            async with lock:
+                chat = ActiveChat(turn, event, send_to_user)
+                self._active_chats[turn.id] = chat
+                try:
+                    with bind_chat_event(event):
+                        admitted = await admit()
+                        if turn.cancellation_requested or session.closed:
+                            raise asyncio.CancelledError
+                        if not admitted:
+                            return TurnResult(reason="skipped")
+                        if native:
+                            from astrbot.core.astr_agent_runtime.main_agent.chat import (
+                                run_native_chat,
+                            )
+
+                            result = await run_native_chat(
+                                self.context,
+                                session,
+                                chat,
+                                subagents=self.subagents,
+                                use_event_content=use_event_content,
+                            )
+                        elif self.context is not None:
+                            from astrbot.core.astr_agent_runtime.hooks import (
+                                run_chat_with_hooks,
+                            )
+
+                            result = await run_chat_with_hooks(
+                                chat, self.context, self.subagents
+                            )
+                        else:
+                            result = await chat.execute()
+                    chat.publish_reply(result)
+                    return result
+                finally:
+                    self._active_chats.pop(turn.id, None)
+
+        with bind_chat_event(None):
+            return await session.run_turn(
+                input, dispatch=dispatch, max_pending_turns=max_pending_turns
+            )
+
+    async def find_active_chat(
+        self, event: AstrMessageEvent, runtime_name: str
+    ) -> ActiveChat | None:
+        """Find a live turn of the selected chat without creating a session.
+
+        Args:
+            event: Incoming message that may steer the current turn.
+            runtime_name: Registered runtime selected for this message.
+
+        Returns:
+            The exact active chat turn, if any.
+        """
+        runtime = self._runtimes.get(runtime_name)
+        if self._closed or runtime is None or not self._active_chats:
+            return None
+        umo = event.unified_msg_origin
+        request = event.get_extra("provider_request")
+        if request is not None and request.conversation is not None:
+            session_id = request.conversation.cid
+        elif runtime.uses_conversation_store:
+            session_id = (
+                await self.context.conversation_manager.get_curr_conversation_id(umo)
+            )
+        else:
+            current = self._external_chats.get((runtime_name, umo))
+            session_id = current.session_id if current else None
+        if session_id is None:
+            return None
+        entry = self._sessions.get(AgentSessionRef(runtime_name, session_id))
+        if entry is None or entry.umo != umo:
+            return None
+        session = entry.handle()
+        if session is None or session.closed:
+            return None
+        chat = self.chat_for(session.active_turn)
+        if chat is not None and chat.event.unified_msg_origin == umo:
+            return chat
+        return None
+
+    async def open_chat_session(
+        self,
+        umo: str,
+        runtime_name: str,
+        *,
+        session_id: str | None = None,
+        event: AstrMessageEvent | None = None,
+        options: dict | None = None,
+    ) -> AgentSession:
+        """Resolve and authorize a chat before handing its ID to the runtime.
+
+        Args:
+            umo: Authorized conversation source.
+            runtime_name: Registered runtime selected by the host or an exact target.
+            session_id: Optional pinned session. Missing targets never create chats.
+            event: Live source for request overrides and platform identity.
+            options: Runtime options for a newly created chat.
+
+        Returns:
+            The selected live session, with its registered runtime name.
+
+        Raises:
+            ValueError: If the requested session is missing or belongs elsewhere.
+            RuntimeError: If the service or runtime is unavailable.
+        """
+        runtime = self._runtimes.get(runtime_name)
+        if self._closed or runtime is None:
+            raise RuntimeError(f"Agent runtime unavailable: {runtime_name}")
+        if event is not None:
+            if event.unified_msg_origin != umo:
+                raise ValueError("Agent input belongs to another UMO")
+            request = event.get_extra("provider_request")
+            if (
+                session_id is None
+                and request is not None
+                and request.conversation is not None
+            ):
+                session_id = request.conversation.cid
+        # Serialize selection and first creation per chat, never model execution.
+        async with self._opening.acquire_lock(umo):
+            if self._closed:
+                raise RuntimeError("Agent service is unavailable")
+            if runtime.uses_conversation_store:
+                manager = self.context.conversation_manager
+                select_current = session_id is None
+                if select_current:
+                    session_id = await manager.get_curr_conversation_id(umo)
+                record = (
+                    await manager.db.conversation_store.get_metadata(
+                        session_id, main_only=True
+                    )
+                    if session_id is not None
+                    else None
+                )
+                if select_current and record is None:
+                    session_id = await manager.new_conversation(
+                        umo, platform_id=event.get_platform_id() if event else None
+                    )
+                elif record is None or record.umo != umo:
+                    raise ValueError(
+                        "Agent conversation is missing or belongs to another UMO"
+                    )
+                if not session_id:
+                    raise ValueError("Agent conversation has no identity")
+            else:
+                current = self._external_chats.get((runtime_name, umo))
+                if session_id is not None and (
+                    current is None or current.session_id != session_id
+                ):
+                    raise ValueError(
+                        "Agent conversation is missing or belongs to another UMO"
+                    )
+                session_id = current.session_id if current else None
+
+            with bind_chat_event(None):
+                return await self._open_session(
+                    runtime_name, session_id=session_id, options=options, umo=umo
+                )
+
     def _make_event(
         self,
         umo: str,
         content: Sequence[InputComponent],
         source_event: AstrMessageEvent | None,
+        permissions: AgentPermissions,
     ) -> AgentWakeupEvent:
         """Adapt portable input to plugin event contracts without owning execution.
 
         Args:
             umo: Already resolved target, including conversation isolation.
             content: Ordered immutable plain, image and file components.
-            source_event: Optional trusted source of caller identity.
+            source_event: Optional message context, independent of authorization.
+            permissions: Authority resolved at the caller boundary.
 
         Returns:
             A Core-owned programmatic event with current plugin selection.
@@ -298,11 +632,6 @@ class AgentService:
             raise ValueError(f"Platform adapter {session.platform_id!r} not found")
         if source_event is not None and source_event.unified_msg_origin != umo:
             raise ValueError("Source event belongs to another UMO")
-        permissions = (
-            AgentPermissions.from_event(source_event)
-            if source_event is not None
-            else AgentPermissions()
-        )
         event = AgentWakeupEvent(
             context=self.context,
             session=session,
@@ -310,6 +639,7 @@ class AgentService:
             prompt=format_input_content(content),
             source="plugin",
             role=permissions.role.value,
+            principal=permissions.principal,
         )
         if source_event is not None:
             event.message_obj.sender.user_id = source_event.get_sender_id()
@@ -347,7 +677,7 @@ class AgentService:
         *,
         umo: str,
         input_message: Sequence[InputComponent],
-        send_to_user: bool = True,
+        send_to_user: bool = False,
         source_event: AstrMessageEvent | None = None,
         conversation_id: str | None = None,
         metadata: dict[str, JsonValue] | None = None,
@@ -358,10 +688,11 @@ class AgentService:
         Args:
             umo: Target conversation source, including existing isolation.
             input_message: Portable plain, image and file content.
-            send_to_user: Automatically present runtime output and allow native
-                send_message_to_user delivery. False exposes prepared messages
-                through output.ready events instead. Explicit plugin sends are
-                unaffected. History is saved regardless of this setting.
+            send_to_user: By default, collect prepared messages via output.ready
+                without automatic delivery. True lets Core deliver replies and
+                native tool messages. Once submitted, an auto-delivered turn
+                skips the active source event's default LLM reply while other
+                handlers can still run. Both modes save conversation history.
             source_event: Caller identity; defaults to the active same-UMO event.
             conversation_id: ID of the existing conversation to run in. Omit it
                 to use the current conversation for `umo`.
@@ -381,8 +712,6 @@ class AgentService:
             ValueError: If input or the conversation target is invalid, or if
                 `conversation_id` and the deprecated `session_id` differ.
         """
-        if self._closed:
-            raise RuntimeError("Agent service is unavailable")
         if session_id is not None:
             if conversation_id is not None and conversation_id != session_id:
                 raise ValueError("conversation_id and deprecated session_id must match")
@@ -400,6 +729,34 @@ class AgentService:
                 and current.unified_msg_origin == umo
             ):
                 source_event = current
+        return await self._run_turn(
+            umo=umo,
+            input_message=input_message,
+            send_to_user=send_to_user,
+            source_event=source_event,
+            conversation_id=conversation_id,
+            metadata=metadata,
+            permissions=(
+                AgentPermissions.from_event(source_event)
+                if source_event is not None
+                else AgentPermissions()
+            ),
+        )
+
+    async def _run_turn(
+        self,
+        *,
+        umo: str,
+        input_message: Sequence[InputComponent],
+        send_to_user: bool,
+        source_event: AstrMessageEvent | None,
+        conversation_id: str | None,
+        metadata: dict[str, JsonValue] | None,
+        permissions: AgentPermissions,
+    ) -> AgentRun:
+        """Submit a turn after Core or the SDK host has resolved its authority."""
+        if self._closed:
+            raise RuntimeError("Agent service is unavailable")
         profile_config = self.context.get_config(umo=umo)
         config = profile_config.get("agent", {})
         send_group_error_replies = profile_config.get("platform_settings", {}).get(
@@ -426,7 +783,7 @@ class AgentService:
             else None
         )
         content = tuple(input_message)
-        event = self._make_event(umo, content, source_event)
+        event = self._make_event(umo, content, source_event, permissions)
         event.set_extra(
             "agent_metadata", deepcopy(metadata) if metadata is not None else {}
         )
@@ -460,6 +817,10 @@ class AgentService:
             run._task.cancel()
             await asyncio.gather(run._task, return_exceptions=True)
             raise
+        if send_to_user and source_event is not None and source_event._execution_active:
+            # Delivery uses a separate wakeup event. Suppress only the source
+            # event's fallback reply once the turn has been accepted.
+            source_event.should_call_llm(True)
         return run
 
     async def _execute(
@@ -489,11 +850,10 @@ class AgentService:
                 trace_execution(event.trace),
             ):
                 input = AgentInput(
-                    event=event,
+                    sender_id=event.get_sender_id(),
                     permissions=AgentPermissions.from_event(event),
                     content=run._content,
                     streaming=False,
-                    send_to_user=run.send_to_user,
                 )
 
                 async def admit() -> bool:
@@ -509,24 +869,21 @@ class AgentService:
                         return False
                     input.content = prepared.content
                     input.permissions = prepared.permissions
-                    input.plugin_tools = prepared.plugin_tools
-                    input.plugin_skills = prepared.plugin_skills
+                    input.tools = prepared.tools
+                    input.skills = prepared.skills
                     return True
 
-                runtime = self._runtimes.get(run._runtime_name)
-                if runtime is None:
-                    raise RuntimeError(
-                        f"Agent runtime unavailable: {run._runtime_name}"
-                    )
-                session = await runtime.open_session(
+                session = await self.open_chat_session(
                     event.unified_msg_origin,
+                    run._runtime_name,
                     session_id=session_id,
-                    input=input,
+                    event=event,
                     options=run._options,
                 )
-                session.runtime_name = run._runtime_name
                 event.agent_session = AgentSessionRef(run._runtime_name, session.id)
-                turn = await session.run_turn(input, admit=admit)
+                turn = await self.start_chat_turn(
+                    session, input, event, send_to_user=run.send_to_user, admit=admit
+                )
                 active_event_registry.register_agent_stop_callback(
                     event, turn.request_stop
                 )
@@ -536,6 +893,7 @@ class AgentService:
                         await deliver_agent_turn(
                             self.context,
                             turn,
+                            event,
                             send_group_error_replies=send_group_error_replies,
                         )
                     except Exception:
@@ -557,9 +915,19 @@ class AgentService:
             self._runs.discard(run)
 
     async def close(self) -> None:
-        """Stop accepted SDK calls and output handlers before host shutdown."""
+        """Stop pending calls and close live sessions before host shutdown."""
         self._closed = True
         tasks = [run._task for run in self._runs if run._task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        sessions = [entry.handle() for entry in list(self._sessions.values())]
+        self._sessions.clear()
+        self._external_chats.clear()
+        await asyncio.gather(
+            *(
+                session.close()
+                for session in sessions
+                if session is not None and not session.closed
+            )
+        )

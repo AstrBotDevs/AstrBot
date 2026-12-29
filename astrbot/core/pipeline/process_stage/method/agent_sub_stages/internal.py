@@ -7,7 +7,7 @@ from functools import partial
 
 from astrbot import logger
 from astrbot.core.agent.input import PlainInput
-from astrbot.core.agent.runtime import AgentInput, AgentPermissions, TurnStatus
+from astrbot.core.agent.runtime import TurnStatus
 from astrbot.core.agent_input import (
     admit_agent_input,
     prepare_agent_input,
@@ -97,9 +97,7 @@ class InternalAgentSubStage(Stage):
                 if target is not None
                 else agent_config.get("runtime", "astrbot")
             )
-            runtime = self.ctx.agent_runtimes.get(runtime_name)
-            if runtime is None:
-                raise RuntimeError(f"Agent runtime unavailable: {runtime_name}")
+            service = self.ctx.plugin_manager.context.agent
             if (
                 is_wakeup
                 and active_event_registry.get_background_stop_signal(event).is_set()
@@ -112,24 +110,18 @@ class InternalAgentSubStage(Stage):
             if not has_input and event.get_extra("provider_request") is None:
                 return
             # Wakeups queue their own turns, including when they use the selected session.
-            active = (
-                runtime.active_turn(event.unified_msg_origin)
+            chat = (
+                await service.find_active_chat(event, runtime_name)
                 if not is_wakeup and follow_up_mode != "queue"
                 else None
             )
-            if active is not None:
-                selected = await runtime.open_session(
-                    event.unified_msg_origin,
-                    input=AgentInput(event, AgentPermissions.from_event(event)),
-                )
-                active = selected.active_turn
-            capture = try_capture_follow_up(event, active)
+            capture = try_capture_follow_up(event, chat)
             if capture is not None:
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:
                     follow_up = {"target_run_id": capture.target_run_id}
-                    if active is not None and event.get_platform_name() == "webchat":
-                        target = active.input.event
+                    if chat is not None and event.get_platform_name() == "webchat":
+                        target = chat.event
                         # The WebChat request and agent runtime use different IDs.
                         follow_up["target_run_id"] = str(target.message_obj.message_id)
                         follow_up["_target_turn_id"] = target.get_extra("turn_id")
@@ -162,22 +154,28 @@ class InternalAgentSubStage(Stage):
             show_reasoning = self.show_reasoning
             if event.get_extra("enable_reasoning") is not None:
                 show_reasoning = bool(event.get_extra("enable_reasoning"))
-            session = await runtime.open_session(
+            session = await service.open_chat_session(
                 event.unified_msg_origin,
-                input=input,
+                runtime_name,
+                event=event,
                 session_id=target.session_id if target is not None else None,
                 options={"config": deepcopy(agent_config.get("config", {}))}
                 if target is None
                 else None,
             )
-            session.runtime_name = runtime_name
             request = event.get_extra("provider_request")
             with plugin_scope(getattr(request, "_plugin_id", None)):
                 try:
-                    turn = await session.run_turn(
+                    turn = await service.start_chat_turn(
+                        session,
                         input,
+                        event,
+                        use_event_content=target is None,
                         admit=partial(
-                            admit_agent_input, self.ctx.plugin_manager.context, input
+                            admit_agent_input,
+                            self.ctx.plugin_manager.context,
+                            input,
+                            event,
                         ),
                         max_pending_turns=_MAX_PENDING_QUEUE_TURNS
                         if follow_up_mode == "queue" and not is_wakeup
@@ -193,6 +191,7 @@ class InternalAgentSubStage(Stage):
             )
             chains = present_turn(
                 turn,
+                event=event,
                 streaming=streaming,
                 emit_output=emit_output,
                 stream_to_general=stream_to_general,

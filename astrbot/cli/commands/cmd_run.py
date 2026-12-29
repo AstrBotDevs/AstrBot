@@ -1,29 +1,36 @@
+from __future__ import annotations
+
 import asyncio
 import os
 import sys
 import traceback
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 from filelock import FileLock, Timeout
 
 from ..utils import check_astrbot_root, check_dashboard, get_astrbot_root
 
-DASHBOARD_RESET_PASSWORD_ENV = "ASTRBOT_RESET_DASHBOARD_PASSWORD"
+if TYPE_CHECKING:
+    from astrbot.core.config import AstrBotConfig
 
 
-async def run_astrbot(astrbot_root: Path) -> None:
-    """Run AstrBot"""
-    from astrbot.core import LogBroker, LogManager, db_helper, logger
+async def run_astrbot(astrbot_root: Path, config: AstrBotConfig) -> None:
+    """Run AstrBot with the configuration loaded under the instance lock.
+
+    Args:
+        astrbot_root: Root directory of the current instance.
+        config: Startup configuration, including any initial dashboard password.
+    """
     from astrbot.core.initial_loader import InitialLoader
+    from astrbot.core.log import LogManager
+    from astrbot.core.storage import db_helper
 
+    log_broker = LogManager.initialize(config)
     await check_dashboard(astrbot_root / "data")
 
-    log_broker = LogBroker()
-    LogManager.set_queue_handler(logger, log_broker)
-    db = db_helper
-
-    core_lifecycle = InitialLoader(db, log_broker)
+    core_lifecycle = InitialLoader(db_helper, log_broker, config)
 
     await core_lifecycle.start()
 
@@ -57,13 +64,22 @@ def run(reload: bool, port: str | None, reset_password: bool) -> None:
             click.echo("Plugin auto-reload enabled")
             os.environ["ASTRBOT_RELOAD"] = "1"
 
-        if reset_password:
-            os.environ[DASHBOARD_RESET_PASSWORD_ENV] = "1"
-
         lock_file = astrbot_root / "astrbot.lock"
         lock = FileLock(lock_file, timeout=5)
         with lock.acquire():
-            asyncio.run(run_astrbot(astrbot_root))
+            # Import the core only after selecting the instance root.
+            from astrbot.core.config import AstrBotConfig
+
+            config = AstrBotConfig()
+            reset_env = os.environ.pop("ASTRBOT_RESET_DASHBOARD_PASSWORD", "")
+            if reset_password or reset_env.strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }:
+                config.reset_dashboard_password()
+            asyncio.run(run_astrbot(astrbot_root, config))
     except KeyboardInterrupt:
         click.echo("AstrBot has been shut down.")
     except Timeout:
