@@ -5,6 +5,7 @@ import secrets
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from opentelemetry import context as otel_context
@@ -23,6 +24,7 @@ from astrbot.core.utils.telemetry import (
 from astrbot.core.utils.trace_store import get_trace_store, is_trace_enabled
 
 _cached_log_broker = None
+_skipped_agent_depth = ContextVar("astrbot_skipped_agent_depth", default=0)
 MAX_TRACE_BYTES = 1024 * 1024
 MAX_SPANS = 128
 MAX_EVENTS = 256
@@ -129,7 +131,11 @@ class TraceSpan:
         with otel_trace.use_span(
             self._root, record_exception=False, set_status_on_exception=False
         ):
-            yield
+            token = _skipped_agent_depth.set(0)
+            try:
+                yield
+            finally:
+                _skipped_agent_depth.reset(token)
 
     def _emit(
         self,
@@ -254,6 +260,16 @@ class TraceSpan:
         if root_update:
             return
 
+        # A skipped Agent has no span to shield its parent from child calls
+        # and end events. Track only the nesting depth in this execution context.
+        skipped = _skipped_agent_depth.get()
+        if skipped and action != "pipeline_end":
+            if action == "agent_start":
+                _skipped_agent_depth.set(skipped + 1)
+            elif action == "agent_end":
+                _skipped_agent_depth.set(skipped - 1)
+            return
+
         current = otel_trace.get_current_span()
         if (
             not current.is_recording()
@@ -283,6 +299,8 @@ class TraceSpan:
                 or self._bytes >= MAX_TRACE_BYTES
             ):
                 self._summary["truncated"] = True
+                if action == "agent_start":
+                    _skipped_agent_depth.set(1)
                 return
             call_kind = {
                 "handler_start": "plugin_handler",

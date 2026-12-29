@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 import weakref
+from contextvars import copy_context
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -420,6 +421,43 @@ def test_agent_tool_counts_survive_truncation(persisted, monkeypatch, limit):
         for a in attrs
         if a["astrbot.kind"] == "agent"
     } == {"inner": 2, "outer": 1}
+
+
+def test_skipped_agent_keeps_parent_active_and_counts_separate(capture, monkeypatch):
+    """Keep skipped Agent calls isolated from retained Agents in sibling tasks.
+
+    Args:
+        capture: Immutable trace snapshots.
+        monkeypatch: Pytest patch manager.
+    """
+    monkeypatch.setattr(trace_module, "MAX_SPANS", 2)
+    trace = TraceSpan("message")
+    with trace_execution(trace):
+        trace.record("agent_start")
+        outer = get_current_span()
+        sibling = copy_context()
+        trace.record("agent_start")
+        sibling.run(trace.record, "agent_tool_call", tool_name="sibling")
+        sibling.run(trace.record, "agent_tool_result")
+        trace.record("agent_start")
+        trace.record("agent_tool_call", tool_name="deepest")
+        trace.record("agent_tool_result")
+        trace.record("agent_end")
+        trace.record("agent_tool_call", tool_name="inner")
+        trace.record("agent_tool_result")
+        trace.record("agent_end")
+        assert get_current_span() is outer and outer.is_recording()
+        trace.record("agent_tool_call", tool_name="outer")
+        trace.record("agent_tool_result")
+        trace.record("agent_end")
+    agents = [
+        frame["span"]
+        for frame in capture
+        if frame.get("span", {}).get("end_time_unix_nano")
+        and frame["span"]["attributes"]["astrbot.kind"] == "agent"
+    ]
+    assert len(agents) == 1
+    assert agents[0]["attributes"]["astrbot.tool_call_count"] == 2
 
 
 @pytest.fixture
