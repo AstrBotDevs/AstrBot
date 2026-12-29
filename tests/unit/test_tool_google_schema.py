@@ -259,7 +259,13 @@ def test_google_schema_preserves_alternatives_in_type_arrays():
                 "ids": {
                     "type": ["string", "array", "null"],
                     "items": {"type": "string"},
-                }
+                },
+                "format": {"type": ["string", "integer"], "enum": ["auto", 2]},
+                "target": {
+                    "type": ["string", "object"],
+                    "properties": {"id": {"type": "string"}},
+                    "anyOf": [{"required": ["id"]}],
+                },
             },
         },
     )
@@ -274,4 +280,11 @@ def test_google_schema_preserves_alternatives_in_type_arrays():
             {"type": "null"},
         ]
     }
+    formats = parameters["properties"]["format"]["anyOf"]
+    targets = parameters["properties"]["target"].get("anyOf", [])
+    assert formats[0]["enum"] == ["auto"]
+    assert formats[1]["description"] == "Allowed values: 2"
+    assert [t["type"] for t in targets] == ["string", "object"]
+    assert targets[1]["properties"]["id"] == {"type": "string"}
+    assert "id" in targets[1]["description"]
     genai_types.Tool(function_declarations=schema["function_declarations"])
