@@ -1378,6 +1378,36 @@ async def test_group_mention_preserves_faces_with_quoted_image(harness, tmp_path
     assert event.message_str == text
 
 
+@pytest.mark.parametrize(
+    ("parts", "text", "expected_prefix"),
+    [
+        ([Face(id=201), Face(id=182)], "", "@Bot[表情:201][表情:182]\n\n"),
+        (
+            [Face(id=201), Plain("OK"), Face(id=182)],
+            "OK",
+            "@Bot[表情:201]OK[表情:182]\n\n",
+        ),
+        ([], "", ""),
+    ],
+)
+def test_quoted_follow_up_preserves_faces_but_not_a_bare_mention(
+    parts, text, expected_prefix
+):
+    event = make_event(
+        [
+            Reply(id="quoted", chain=[Plain("Photo"), Image(file="photo.png")]),
+            At(qq="bot", name="Bot"),
+            *parts,
+        ],
+        text=text,
+        session="group",
+        message_type=MessageType.GROUP_MESSAGE,
+    )
+
+    quoted = "<Quoted Message>\nPhoto[Image]\n</Quoted Message>"
+    assert follow_up_text(event)[0] == expected_prefix + quoted
+
+
 @pytest.mark.asyncio
 async def test_quoted_voice_transcription_stays_in_the_reply(harness, tmp_path):
     audio_path = tmp_path / "quoted.wav"

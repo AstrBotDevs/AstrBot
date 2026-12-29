@@ -125,12 +125,17 @@ def follow_up_text(event: AstrMessageEvent) -> tuple[str, str | None]:
         event,
         [str(event.get_extra("_consumed_wake_prefix") or "")],
     )
+    quoted = ReplyChainParser().format_embedded_replies(event)
     if rendered is not None:
         body, self_label = rendered
         if self_label:
             reminder = _self_reminder_text(event, self_label)
-        if message_str.strip() and body:
+        # A quote bypasses the outline that would otherwise preserve faces.
+        if body and (
+            message_str.strip()
+            or (quoted and any(isinstance(part, Face) for part in event.get_messages()))
+        ):
             message_str = body
-    if quoted := ReplyChainParser().format_embedded_replies(event):
+    if quoted:
         message_str = f"{message_str}\n\n{quoted}" if message_str.strip() else quoted
     return message_str or event.get_message_outline(), reminder
