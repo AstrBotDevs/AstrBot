@@ -27,8 +27,10 @@ class Main(Star):
 | `await storage.has(key)` | Returns `True` if the key exists, even when the stored value is `None`. |
 | `await storage.clear()` | Removes all key-value pairs for this plugin across all its sessions. |
 | `await storage.keys()` | Returns a list of strings sorted by key in ascending order. |
-| `await storage.items()` | Returns a list of `(key, value)` tuples sorted by key in ascending order. |
+| `async for key, value in storage.iter_items()` | Iterates over key-value pairs in ascending key order, fetching pages on demand. |
 | `await storage.count()` | Returns the number of key-value pairs. |
+
+For a full list, replace `await storage.items()` with `[item async for item in storage.iter_items()]`.
 
 Plugins share a `Context`. Access `self.context.storage` within your plugin's scope, such as in `initialize()` or a message handler. To use the store in another callback, save `self.storage = self.context.storage` in `initialize()`. The saved handle stays bound to your plugin.
 

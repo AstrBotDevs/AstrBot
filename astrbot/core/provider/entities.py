@@ -4,7 +4,7 @@ import enum
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from deprecated import deprecated
 
@@ -17,6 +17,7 @@ from astrbot.core.agent.message import (
     ToolCall,
     ToolCallMessageSegment,
 )
+from astrbot.core.agent.prompt import PromptSection, SystemPrompt
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.db.po import Conversation
 from astrbot.core.message.message_event_result import MessageChain
@@ -47,11 +48,12 @@ class DecisionChoiceQuestion:
     """A decision question with a fixed set of choices.
 
     Attributes:
-        instructions: The question or instruction evaluated by the model.
+        instructions: The question or instruction evaluated by the model. Providers
+            that support it also accept explicit DecisionInput content.
         criteria: Mapping of option IDs to descriptions. At least two entries are required.
     """
 
-    instructions: str
+    instructions: str | DecisionInput
     criteria: Mapping[str, str]
 
 
@@ -60,11 +62,12 @@ class DecisionBooleanQuestion:
     """A decision question that asks for the probability of a statement being true.
 
     Attributes:
-        instructions: The statement or question evaluated by the model.
+        instructions: The statement or question evaluated by the model. Providers
+            that support it also accept explicit DecisionInput content.
         criteria: Optional descriptions for the "true" and/or "false" outcomes.
     """
 
-    instructions: str
+    instructions: str | DecisionInput
     criteria: Mapping[str, str] | None = None
 
 
@@ -73,18 +76,55 @@ class DecisionScoreQuestion:
     """A decision question scored against ordered levels.
 
     Attributes:
-        instructions: The question or instruction evaluated by the model.
-        criteria: Two to ten level descriptions, ordered from lowest to highest.
+        instructions: The question or instruction evaluated by the model. Providers
+            that support it also accept explicit DecisionInput content.
+        criteria: At least two level descriptions, ordered from lowest to highest.
+            The maximum number of levels depends on the provider.
     """
 
-    instructions: str
+    instructions: str | DecisionInput
     criteria: list[str]
 
 
 DecisionQuestion: TypeAlias = (
     DecisionChoiceQuestion | DecisionBooleanQuestion | DecisionScoreQuestion
 )
-DecisionState: TypeAlias = str | list[Any] | dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionMedia:
+    """Explicit media content for a decision provider that supports it.
+
+    Attributes:
+        type: Media kind. Supported kinds depend on the provider.
+        mime_type: Actual media MIME type, such as image/png or application/pdf.
+        data: Base64-encoded media bytes. Supply exactly one of data or uri.
+        uri: Media URI accepted by the provider, not a local filesystem path.
+        resolution: Optional resolution for images, videos, or PDFs.
+            Only images support ultra_high.
+    """
+
+    type: Literal["image", "audio", "video", "document"]
+    mime_type: str
+    data: str | None = None
+    uri: str | None = None
+    resolution: Literal["low", "medium", "high", "ultra_high"] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionInput:
+    """Explicit text and media input, distinct from ordinary business JSON.
+
+    Attributes:
+        content: Non-empty ordered list of text strings and media blocks.
+            Text separators must be included by the caller. Provider support
+            is required; ordinary dict/list state retains its JSON semantics.
+    """
+
+    content: list[str | DecisionMedia]
+
+
+DecisionState: TypeAlias = str | list[Any] | dict[str, Any] | DecisionInput
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +261,69 @@ class ProviderRequest:
     """附加的上次请求后工具调用的结果。参考: https://platform.openai.com/docs/guides/function-calling#handling-function-calls"""
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
+    provider_id: str | None = field(default=None, init=False, compare=False)
+    """Provider selected for the request hook, before any retries."""
+    _provider_id_override: str | None = field(
+        default=None, init=False, compare=False, repr=False
+    )
+    """Explicit SDK selection. Legacy writes to provider_id remain informational."""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
+    _prompt: SystemPrompt = field(
+        default=SystemPrompt(), init=False, repr=False, compare=False
+    )
+
+    @property
+    def system_sections(self) -> tuple[PromptSection, ...]:
+        """Return the ordered declarations without temporary string writes."""
+        return self._prompt.sections
+
+    @property
+    def prompt_blocks(self) -> tuple[PromptSection, ...]:
+        """Return the current working blocks for the SDK request hook."""
+        return self._prompt.visible(self.system_prompt or "")
+
+    def _adopt_prompt(self, candidate: ProviderRequest) -> None:
+        """Commit a validated batch of SDK section edits."""
+        self._prompt = candidate._prompt
+        self.system_prompt = candidate.system_prompt
+
+    def _set_core_section(self, name: str, text: str, *, prepend: bool = False) -> None:
+        """Add instructions from the agent builder, independent of plugin scope."""
+        if text:
+            self._prompt = self._prompt.edit(
+                self.system_prompt or "", name, text, core=True, prepend=prepend
+            )
+            self.system_prompt = self._prompt.text
+
+    def set_system_section(self, name: str, text: str) -> None:
+        """Declare a system section or replace it in its original position.
+
+        Args:
+            name: Plugin-local name of up to 64 ASCII letters, digits, underscores
+                or hyphens.
+            text: Nonblank instructions of at most 64 KiB in UTF-8.
+
+        Raises:
+            RuntimeError: The caller has no active plugin identity.
+            ValueError: The section name or text is invalid.
+        """
+        if text is None:
+            raise ValueError("Invalid system section text")
+        self._prompt = self._prompt.edit(self.system_prompt or "", name, text)
+        self.system_prompt = self._prompt.text
+
+    def remove_system_section(self, name: str) -> None:
+        """Remove a contribution owned by the current plugin if present.
+
+        Args:
+            name: Plugin-local section name.
+
+        Raises:
+            RuntimeError: The caller has no active plugin identity.
+            ValueError: The section name is invalid.
+        """
+        self._prompt = self._prompt.edit(self.system_prompt or "", name, None)
+        self.system_prompt = self._prompt.text
 
     def __repr__(self) -> str:
         return (
@@ -453,6 +555,44 @@ class TokenUsage:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class LLMChunk:
+    """A read-only increment of the model's output.
+
+    Attributes:
+        delta: New response text, empty for a reasoning-only chunk.
+        reasoning_delta: New reasoning text when exposed by the model.
+    """
+
+    delta: str
+    reasoning_delta: str | None = None
+
+
+def parse_tool_call_arguments(raw_args: Any) -> tuple[dict[str, Any], str | None]:
+    """Parse tool-call arguments into a dict and an optional safe error message.
+
+    Omits raw argument text so sensitive payloads cannot leak into user-facing errors.
+    """
+    if isinstance(raw_args, str):
+        if not raw_args.strip():
+            return {}, None
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            return {}, f"Invalid JSON arguments ({exc.msg} at pos {exc.pos})."
+    else:
+        parsed = raw_args
+
+    if parsed is None:
+        return {}, None
+    if not isinstance(parsed, dict):
+        return (
+            {},
+            f"Arguments must be a JSON object (got {type(parsed).__name__}).",
+        )
+    return parsed, None
+
+
 @dataclass
 class LLMResponse:
     role: str
@@ -467,6 +607,10 @@ class LLMResponse:
     """Tool call IDs."""
     tools_call_extra_content: dict[str, dict[str, Any]] = field(default_factory=dict)
     """Tool call extra content. tool_call_id -> extra_content dict"""
+    tools_call_errors: dict[str, str] = field(default_factory=dict)
+    """Tool call argument errors. tool_call_id -> error description."""
+    finish_reason: str | None = None
+    """Provider finish/stop reason; token-limit reasons normalized to 'length'."""
     reasoning_content: str | None = None
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
@@ -512,6 +656,8 @@ class LLMResponse:
         id: str | None = None,
         usage: TokenUsage | None = None,
         replay_origin: str | None = None,
+        tools_call_errors: dict[str, str] | None = None,
+        finish_reason: str | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -532,6 +678,8 @@ class LLMResponse:
             tools_call_ids = []
         if tools_call_extra_content is None:
             tools_call_extra_content = {}
+        if tools_call_errors is None:
+            tools_call_errors = {}
 
         self.role = role
         self.completion_text = completion_text
@@ -540,6 +688,8 @@ class LLMResponse:
         self.tools_call_name = tools_call_name
         self.tools_call_ids = tools_call_ids
         self.tools_call_extra_content = tools_call_extra_content
+        self.tools_call_errors = tools_call_errors
+        self.finish_reason = finish_reason
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
         self.replay_origin = replay_origin
@@ -550,6 +700,11 @@ class LLMResponse:
             self.id = id
         if usage is not None:
             self.usage = usage
+
+    @property
+    def is_truncated(self) -> bool:
+        """Whether the response stopped due to an output token limit."""
+        return self.finish_reason in {"length", "max_tokens"}
 
     @property
     def completion_text(self):

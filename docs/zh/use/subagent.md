@@ -19,6 +19,8 @@
 
 只勾选了一个可用的 Agent 时，省略 `config_id` 会自动选中它，回执中会带上实际使用的 ID。勾选多个时必须指定 ID。没有可用的 Agent 时无法新建任务。已有的通用子代理仍可查看和取消，但不能再追加指令。
 
+降级前请备份配置文件。旧版本保存配置时可能会丢掉这个开关，再次升级后请检查它是否仍然关闭。
+
 ![子代理管理页面](images/subagent-create-zh.png)
 
 ![新建 Agent 表单](images/subagent-edit-zh.png)

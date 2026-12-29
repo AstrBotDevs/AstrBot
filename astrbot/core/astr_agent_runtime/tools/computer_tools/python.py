@@ -179,7 +179,11 @@ class LocalPythonTool(FunctionTool):
             if sandboxed and local_policy.filesystem_scope == "workspace":
                 umo = context.context.event.unified_msg_origin
                 sandbox_roots = {
-                    "readable_roots": _read_allowed_roots(umo, current_workspace_root),
+                    "readable_roots": _read_allowed_roots(
+                        umo,
+                        current_workspace_root,
+                        getattr(context.context, "plugin_skills", None),
+                    ),
                     "writable_roots": _write_allowed_roots(
                         umo,
                         current_workspace_root,

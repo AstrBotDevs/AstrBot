@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from binascii import Error as BinasciiError
 from typing import cast
@@ -22,6 +23,8 @@ _SIGNATURE_HEADER = "X-Signature-Ed25519"
 _SIGNATURE_TIMESTAMP_HEADER = "X-Signature-Timestamp"
 _ED25519_SEED_SIZE = 32
 _ED25519_SIGNATURE_SIZE = 64
+_VALIDATION_EVENT_TS_RE = re.compile(r"[0-9]{1,16}")
+_VALIDATION_PLAIN_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 def _build_ed25519_seed(secret: str) -> bytes:
@@ -137,26 +140,40 @@ class QQOfficialWebhook:
             api=self.api,
         )
 
-    async def repeat_seed(self, bot_secret: str, target_size: int = 32) -> bytes:
-        seed = bot_secret
-        while len(seed) < target_size:
-            seed *= 2
-        return seed[:target_size].encode("utf-8")
+    async def webhook_validation(self, validation_payload: object) -> dict[str, str]:
+        """Validate and sign a QQ webhook callback validation challenge.
 
-    async def webhook_validation(self, validation_payload: dict):
-        seed = await self.repeat_seed(self.secret)
-        private_key = ed25519.Ed25519PrivateKey.from_private_bytes(seed)
-        msg = validation_payload.get("event_ts", "") + validation_payload.get(
-            "plain_token",
-            "",
+        Args:
+            validation_payload: The ``d`` object from an ``op == 13`` request.
+
+        Returns:
+            A dict containing ``plain_token`` and its hex-encoded Ed25519 signature.
+
+        Raises:
+            ValueError: If the payload fields are missing or fail format checks.
+        """
+        if not isinstance(validation_payload, dict):
+            raise ValueError("Invalid QQ webhook validation payload.")
+
+        event_ts = validation_payload.get("event_ts")
+        plain_token = validation_payload.get("plain_token")
+        if (
+            not isinstance(event_ts, str)
+            or not isinstance(plain_token, str)
+            or not _VALIDATION_EVENT_TS_RE.fullmatch(event_ts)
+            or not _VALIDATION_PLAIN_TOKEN_RE.fullmatch(plain_token)
+        ):
+            raise ValueError("Invalid QQ webhook validation payload.")
+
+        signature = _sign_qq_webhook_payload(
+            self.secret,
+            event_ts,
+            plain_token.encode("utf-8"),
         )
-        # sign
-        signature = private_key.sign(msg.encode()).hex()
-        response = {
-            "plain_token": validation_payload.get("plain_token"),
+        return {
+            "plain_token": plain_token,
             "signature": signature,
         }
-        return response
 
     def pop_extra_data(self, message_id: str) -> dict:
         """Pop and return extra fields cached from the raw webhook payload for a given message ID."""
@@ -178,23 +195,27 @@ class QQOfficialWebhook:
         body = await request.get_data()
         try:
             msg = json.loads(body.decode("utf-8"))
-        except json.JSONDecodeError:
+        except (UnicodeDecodeError, json.JSONDecodeError):
             logger.warning("qq_official_webhook callback body is not valid JSON.")
             return {"error": "Invalid JSON"}, 400
         if not isinstance(msg, dict):
             return {"error": "Invalid JSON"}, 400
 
-        logger.debug(f"收到 qq_official_webhook 回调: {msg}")
-
         event = msg.get("t")
         opcode = msg.get("op")
         data = msg.get("d")
+        logger.debug(
+            "Received qq_official_webhook callback: op=%r, event=%r",
+            opcode,
+            event,
+        )
 
-        if opcode == 13:
-            # validation
-            signed = await self.webhook_validation(cast(dict, data))
-            logger.debug(f"webhook validation response: {signed}")
-            return signed
+        if type(opcode) is int and opcode == 13:
+            try:
+                return await self.webhook_validation(data)
+            except ValueError:
+                logger.warning("qq_official_webhook validation payload is invalid.")
+                return {"error": "Invalid validation payload"}, 400
 
         if not _verify_qq_webhook_signature(
             self.secret,

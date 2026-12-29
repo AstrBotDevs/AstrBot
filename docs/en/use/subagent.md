@@ -19,6 +19,8 @@ To delegate only to the agents you selected, turn off **Allow Generic Subagents*
 
 If you select just one agent and it is available, omitting `config_id` selects it automatically. The response includes its ID. Selecting multiple agents makes the ID mandatory. If none are available, no new task can start. You can still inspect or cancel existing generic sessions, but you cannot send them follow-ups.
 
+Back up the profile before downgrading. Saving it in an older version can remove this setting. Check the switch again after upgrading.
+
 ![Subagent management](images/subagent-create-en.png)
 
 ![Create Agent form](images/subagent-edit-en.png)

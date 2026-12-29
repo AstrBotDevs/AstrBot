@@ -31,12 +31,14 @@ def test_generic_worker_policy_survives_profile_normalization():
 
 def test_spawn_schema_tracks_the_current_profile():
     restricted = SpawnAgentTool(allow_generic=False, require_config_id=True)
-    assert "config_id" in restricted.parameters["required"]
+    assert restricted.parameters["required"] == ["messages", "config_id"]
     assert "generic" not in restricted.description
     single = SpawnAgentTool(allow_generic=False)
-    assert "config_id" not in single.parameters["required"]
+    assert single.parameters["required"] == ["messages"]
     assert "generic" not in single.description
-    assert "generic" in SpawnAgentTool().description
+    generic = SpawnAgentTool()
+    assert generic.parameters["required"] == ["messages"]
+    assert "generic" in generic.description
 
 
 @pytest.mark.asyncio
@@ -94,33 +96,33 @@ async def test_profile_selection_is_enforced_in_prompt_and_spawn(environment):
     other = await env.save_agent("Unselected", runtime="memory")
     env.config["config_ids"] = [chosen.config_id]
     request = ProviderRequest(conversation=env.conversation)
-    await apply_subagents(request, env.context, env.event, runtime=env.native)
+    await apply_subagents(request, env.context, env.event, service=env.service)
     tool_schema = request.func_tool.openai_schema()
     assert chosen.config_id in request.system_prompt
     assert other.config_id not in request.system_prompt
     registered = env.runtimes.pop("memory")
     unavailable = ProviderRequest(conversation=env.conversation)
     assert await apply_subagents(
-        unavailable, env.context, env.event, runtime=env.native
+        unavailable, env.context, env.event, service=env.service
     )
     assert chosen.config_id not in unavailable.system_prompt
     env.runtimes["memory"] = registered
     with pytest.raises(ValueError, match="not selected"):
-        await env.native.spawn_agent(
+        await env.service.spawn_configured(
             env.root, [{"type": "plain", "text": "Task"}], config_id=other.config_id
         )
     chosen.enabled = False
     await env.agent_configs.save(chosen)
     updated = ProviderRequest(conversation=env.conversation)
-    await apply_subagents(updated, env.context, env.event, runtime=env.native)
+    await apply_subagents(updated, env.context, env.event, service=env.service)
     assert chosen.config_id not in updated.system_prompt
     assert updated.func_tool.openai_schema() == tool_schema
     with pytest.raises(ValueError, match="disabled"):
-        await env.native.spawn_agent(
+        await env.service.spawn_configured(
             env.root, [{"type": "plain", "text": "Task"}], config_id=chosen.config_id
         )
     env.config["config_ids"] = []
-    generic = await env.native.spawn_agent(
+    generic = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Task"}]
     )
     await env.service.wait(env.root, [generic["agent_id"]], 2000, "all")
@@ -142,7 +144,7 @@ async def test_different_profiles_resolve_their_own_selection(environment):
 
     env.context.get_config = get_config
     with pytest.raises(ValueError, match="not selected"):
-        await env.native.spawn_agent(
+        await env.service.spawn_configured(
             env.root, [{"type": "plain", "text": "Task"}], config_id=chosen.config_id
         )
     assert requested_umos == [env.scope.umo]
@@ -322,11 +324,11 @@ async def test_native_workers_inherit_main_execution_settings(
     selected = await env.save_agent(
         "Specialist", persona_id="specialist", provider_id="alternate"
     )
-    from astrbot.core.astr_agent_runtime import delegated_session
+    from astrbot.core.astr_agent_runtime.subagents import native as delegated_session
 
     create_runner = AsyncMock(wraps=delegated_session.create_native_runner)
     monkeypatch.setattr(delegated_session, "create_native_runner", create_runner)
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root,
         [{"type": "plain", "text": "Task"}],
         config_id=selected.config_id if specialized else None,

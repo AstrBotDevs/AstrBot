@@ -4,8 +4,9 @@ import sqlite3
 import threading
 import typing as T
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 
 from deprecated import deprecated
@@ -14,7 +15,7 @@ from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
 from astrbot.core.db import BaseDatabase
@@ -30,6 +31,8 @@ from astrbot.core.db.po import (
     CommandConfig,
     CommandConflict,
     ConversationEvent,
+    ConversationRead,
+    ConversationRevision,
     ConversationV3,
     CronJob,
     Persona,
@@ -52,9 +55,12 @@ from astrbot.core.db.po import (
     Stats as DeprecatedStats,
 )
 from astrbot.core.sentinels import NOT_GIVEN
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
+_PREFERENCE_PAGE_ROWS = 1024
+_PREFERENCE_PAGE_BYTES = 1024 * 1024
 SQLITE_WRITE_TIMEOUT = 30.0
 SQLITE_BUSY_TIMEOUT_MS = 30_000
 WRITE_TIMEOUT_MESSAGE = "Timed out acquiring the SQLite write transaction"
@@ -147,14 +153,27 @@ def _conversation_content_match(keyword: str):
 
 
 class SQLiteDatabase(BaseDatabase):
-    def __init__(self, db_path: str) -> None:
-        self.db_path = db_path
-        self.DATABASE_URL = f"sqlite+aiosqlite:///{db_path}"
+    def __init__(self, db_path: str | None = None) -> None:
+        self._db_path = db_path
         self.inited = False
         self._write_lock = asyncio.Lock()
         super().__init__()
 
-        @event.listens_for(self.engine.sync_engine, "connect")
+    @cached_property
+    def db_path(self) -> str:
+        """Resolve the default path once for both synchronous and async access."""
+        return self._db_path if self._db_path is not None else get_astrbot_db_path()
+
+    @property
+    def DATABASE_URL(self) -> str:
+        return f"sqlite+aiosqlite:///{self.db_path}"
+
+    def _create_engine(self) -> AsyncEngine:
+        if self._db_path is None:
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        engine = super()._create_engine()
+
+        @event.listens_for(engine.sync_engine, "connect")
         def configure_sqlite_connection(connection, _record):
             """Apply per-connection SQLite integrity, durability, and memory PRAGMAs."""
             cursor = connection.cursor()
@@ -169,6 +188,8 @@ class SQLiteDatabase(BaseDatabase):
                 cursor.execute("PRAGMA mmap_size=0")
             finally:
                 cursor.close()
+
+        return engine
 
     async def initialize(self) -> None:
         """Serialize schema migration before allowing application traffic."""
@@ -549,7 +570,9 @@ class SQLiteDatabase(BaseDatabase):
     # Conversation Management
     # ====
 
-    async def get_conversations(self, user_id=None, platform_id=None):
+    async def get_conversations(
+        self, user_id=None, platform_id=None, *, include_history: bool = True
+    ):
         async with self.get_db(consistent_read=True) as session:
             session: AsyncSession
             query = select(ConversationV3).where(main_conversation_filter())
@@ -563,10 +586,26 @@ class SQLiteDatabase(BaseDatabase):
             result = await session.execute(query)
 
             return await self.conversation_store.read_results(
-                session, result.scalars().all()
+                session, result.scalars().all(), include_history=include_history
             )
 
-    async def get_conversation_by_id(self, cid):
+    async def get_main_conversation_owner(self, cid: str) -> str | None:
+        """Look up the owner without loading the conversation's message history.
+
+        Args:
+            cid: Public conversation ID.
+
+        Returns:
+            The UMO, or None for a missing or native subagent conversation.
+        """
+        async with self.get_db() as session:
+            return await session.scalar(
+                select(ConversationV3.umo).where(
+                    ConversationV3.conversation_id == cid, main_conversation_filter()
+                )
+            )
+
+    async def get_conversation_by_id(self, cid, *, include_history: bool = True):
         async with self.get_db(consistent_read=True) as session:
             session: AsyncSession
             query = select(ConversationV3).where(
@@ -575,7 +614,9 @@ class SQLiteDatabase(BaseDatabase):
             result = await session.execute(query)
             conv = result.scalar_one_or_none()
             return (
-                await self.conversation_store.read_result(session, conv)
+                await self.conversation_store.read_result(
+                    session, conv, include_history=include_history
+                )
                 if conv
                 else None
             )
@@ -828,8 +869,16 @@ class SQLiteDatabase(BaseDatabase):
             return await self.conversation_store.read_result(session, conv)
 
     async def update_conversation(
-        self, cid, title=None, persona_id=None, content=None, token_usage=None
-    ):
+        self,
+        cid,
+        title=None,
+        persona_id=None,
+        content=None,
+        token_usage=None,
+        *,
+        expected_revision: ConversationRevision | None = None,
+        return_result: bool = True,
+    ) -> ConversationRead | None:
         async with self.get_db() as session:
             row = (
                 await session.execute(
@@ -853,13 +902,21 @@ class SQLiteDatabase(BaseDatabase):
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
+        if expected_revision is not None:
+            expected_head = expected_revision.head_seq
+            expected_leaf = expected_revision.leaf_event_id
+        else:
+            # Only a non-empty history depends on the previously selected leaf.
+            expected_head = NOT_GIVEN
+            expected_leaf = leaf_event_id if content else NOT_GIVEN
         await self.conversation_store.append(
             cid,
             drafts,
             history=content,
-            expected_leaf=leaf_event_id if content else NOT_GIVEN,
+            expected_head=expected_head,
+            expected_leaf=expected_leaf,
         )
-        return await self.get_conversation_by_id(cid)
+        return await self.get_conversation_by_id(cid) if return_result else None
 
     async def delete_conversation(self, cid) -> None:
         async with self.get_db() as session:
@@ -1943,6 +2000,50 @@ class SQLiteDatabase(BaseDatabase):
                 query = query.where(Preference.key == key)
             result = await session.execute(query)
             return result.scalars().all()
+
+    async def get_preferences_page(
+        self, scope: str, scope_id: str, after: str | None
+    ) -> tuple[list[tuple[str, T.Any]], bool]:
+        """Read a bounded page in one worker call without per-row async I/O.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            after: Exclusive lower bound, or None for the first page.
+
+        Returns:
+            Key-value pairs in ascending key order and whether another row exists.
+        """
+        if not self.inited:
+            await self.initialize()
+        # Fetch bytes so measuring a large value does not require re-encoding it.
+        query = (
+            "SELECT key, CAST(value AS BLOB) FROM preferences "
+            "WHERE scope = ? AND scope_id = ?"
+        )
+        params = [scope, scope_id]
+        if after is not None:
+            query += " AND key > ?"
+            params.append(after)
+        query += " ORDER BY key LIMIT ?"
+
+        def read_page() -> tuple[list[tuple[str, T.Any]], bool]:
+            page = []
+            size = 0
+            with closing(sqlite3.connect(Path(self.db_path), timeout=30)) as conn:
+                rows = conn.execute(query, (*params, _PREFERENCE_PAGE_ROWS + 1))
+                for key, raw in rows:
+                    size += len(json.dumps(key)) + len(raw)
+                    # A single large entry must always advance the cursor.
+                    if page and (
+                        size > _PREFERENCE_PAGE_BYTES
+                        or len(page) == _PREFERENCE_PAGE_ROWS
+                    ):
+                        return page, True
+                    page.append((key, json.loads(raw)["val"]))
+            return page, False
+
+        return await asyncio.to_thread(read_page)
 
     async def remove_preference(self, scope, scope_id, key) -> None:
         """Remove a preference by scope ID and key."""

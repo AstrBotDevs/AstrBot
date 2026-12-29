@@ -6,6 +6,7 @@ import json
 from html import escape
 from typing import TYPE_CHECKING
 
+from astrbot.core.agent.runtime import AgentPermissions, get_agent_permissions
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
@@ -25,7 +26,6 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 if TYPE_CHECKING:
     from astrbot.core.agent.run_context import ContextWrapper
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.provider.entities import ProviderRequest
     from astrbot.core.star.context import Context
@@ -36,7 +36,7 @@ async def apply_subagents(
     context: Context,
     event: AstrMessageEvent,
     *,
-    runtime: AstrAgentRuntime | None = None,
+    service: SubAgentService | None = None,
 ) -> bool:
     """Validate worker wakeups and add native delegation tools to main.
 
@@ -44,12 +44,11 @@ async def apply_subagents(
         req: Main request after persona and capability selection.
         context: Application services supplying profile configuration and plugin tools.
         event: Incoming message or programmatic wakeup.
-        runtime: Native owner supplying configuration storage and delegation services.
+        service: Host service supplying delegation policy and configuration.
 
     Returns:
         Whether main-agent construction may continue.
     """
-    service = runtime.subagents if runtime is not None else None
     config = (
         context.get_config(umo=event.unified_msg_origin)
         .get("agent", {})
@@ -65,6 +64,7 @@ async def apply_subagents(
         scope = AgentScope(
             event.unified_msg_origin,
             req.conversation.cid,
+            AgentPermissions.from_event(event).scope_principal,
         )
         from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 
@@ -90,11 +90,11 @@ async def apply_subagents(
         req.func_tool = ToolSet()
     for name in SUBAGENT_TOOL_NAMES:
         req.func_tool.remove_tool(name)
-    if not enabled or req.conversation is None or runtime is None:
+    if not enabled or req.conversation is None or service is None:
         return True
     allow_generic = config.get("allow_generic", True)
     selection = config.get("config_ids", [])
-    agents = await runtime.available_subagents(selection)
+    agents = await service.available_subagents(selection)
     if allow_generic or agents:
         spawn = SpawnAgentTool(
             allow_generic=allow_generic,
@@ -103,7 +103,9 @@ async def apply_subagents(
         if spawn.active:
             req.func_tool.add_tool(spawn)
     else:
-        req.system_prompt += "\nNo specialized agents are available for this profile.\n"
+        req._set_core_section(
+            "subagents", "\nNo specialized agents are available for this profile.\n"
+        )
     for tool_type in (
         ListAgentsTool,
         WaitAgentTool,
@@ -131,13 +133,14 @@ async def apply_subagents(
             instruction += ", or omit config_id for a generic native worker"
         elif len(selection) == 1:
             instruction += ". Omitting config_id selects the only configured agent"
-        req.system_prompt += (
+        req._set_core_section(
+            "subagents",
             "\n<subagent_instructions>\n"
             "Delegate self-contained tasks with spawn_agent. Workers do not inherit "
             f"your chat history. {instruction}. "
             "Each agent configuration selects its own runtime and configuration.\n"
             f"<agent_configs>\n{escape(json.dumps(configurations, ensure_ascii=False), quote=False)}\n"
-            "</agent_configs>\n</subagent_instructions>\n"
+            "</agent_configs>\n</subagent_instructions>\n",
         )
 
     return True
@@ -159,12 +162,8 @@ async def begin_main_agent(
     original = run_context.context
     if isinstance(original, SubAgentContext) and original.is_subagent:
         return
-    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
 
-    runtime = original._runtime
-    if not isinstance(runtime, AstrAgentRuntime):
-        return
-    service = runtime.subagents
+    service = original._subagents
     if not isinstance(service, SubAgentService):
         return
     if (
@@ -177,7 +176,11 @@ async def begin_main_agent(
         return
     if conversation_id is None or original.agent_session is None:
         return
-    scope = AgentScope(original.event.unified_msg_origin, conversation_id)
+    scope = AgentScope(
+        original.event.unified_msg_origin,
+        conversation_id,
+        get_agent_permissions(run_context).scope_principal,
+    )
     parent = SubAgentContext(
         context=original.context,
         event=original.event,
@@ -186,10 +189,10 @@ async def begin_main_agent(
         plugin_tools=original.plugin_tools,
         plugin_skills=original.plugin_skills,
         agent_session=original.agent_session,
-        _runtime=runtime,
+        _subagents=service,
         subagent_scope=scope,
         send_to_user=original.send_to_user,
-        _output_turn=original._output_turn,
+        _output_chat=original._output_chat,
         delegable_tools=ToolSet(
             tools=[tool for tool in tools.tools if tool.name not in SUBAGENT_TOOL_NAMES]
         )

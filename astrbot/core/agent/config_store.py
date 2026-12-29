@@ -21,21 +21,25 @@ class AgentConfigStore:
         self.db = db
         self.lock = asyncio.Lock()
 
-    async def list(self) -> list[StoredAgentConfig]:
+    async def list(
+        self, *, config_ids: list[str] | None = None
+    ) -> list[StoredAgentConfig]:
         """Return reusable configurations in creation order.
+
+        Args:
+            config_ids: Limit the query to these configurations. None selects all.
 
         Returns:
             Detached portable records.
         """
+        query = select(AgentConfigRecord).order_by(
+            col(AgentConfigRecord.created_at),
+            col(AgentConfigRecord.config_id),
+        )
+        if config_ids is not None:
+            query = query.where(col(AgentConfigRecord.config_id).in_(config_ids))
         async with self.db.get_db() as session:
-            rows = (
-                await session.execute(
-                    select(AgentConfigRecord).order_by(
-                        col(AgentConfigRecord.created_at),
-                        col(AgentConfigRecord.config_id),
-                    )
-                )
-            ).scalars()
+            rows = (await session.execute(query)).scalars()
             return [
                 StoredAgentConfig.model_validate(
                     row.model_dump(include=set(StoredAgentConfig.model_fields))
