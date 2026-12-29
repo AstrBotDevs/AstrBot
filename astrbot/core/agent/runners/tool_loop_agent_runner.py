@@ -1809,10 +1809,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         cached_images = []
         inline_result = ""
         result_parts: list[str] = []
-        if not result.content:
-            result_parts.append(
-                json.dumps(result.structuredContent, ensure_ascii=False)
-            )
         for index, content_item in enumerate(result.content):
             if isinstance(content_item, TextContent):
                 result_parts.append(content_item.text)
@@ -1860,6 +1856,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     result_parts.append(
                         "The tool has returned a data type that is not supported."
                     )
+        # Empty text blocks can accompany a structured result.
+        if not result.content or (result_parts and not any(result_parts)):
+            if result.structuredContent is None:
+                return "", cached_images
+            result_parts = [json.dumps(result.structuredContent, ensure_ascii=False)]
         if result_parts:
             inline_result = "\n\n".join(result_parts)
             inline_result = await self._materialize_large_tool_result(
@@ -2206,6 +2207,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     func_tool, str(func_tool_id), valid_params
                 )
 
+                empty_text_error: bool | None = None
                 _final_resp: CallToolResult | None = None
                 async for resp in executor:
                     if isinstance(resp, CallToolResult):
@@ -2216,6 +2218,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             tool_call_id=func_tool_id,
                             tool_name=func_tool_name,
                         )
+                        if not inline_result and all(
+                            isinstance(part, TextContent) for part in res.content
+                        ):
+                            empty_text_error = empty_text_error or res.isError
                         if cached_images:
                             image_parts: list[ContentPart] = []
                             remaining_image_bytes -= (
@@ -2276,6 +2282,25 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                 except Exception as e:
                     logger.error(f"Error in on_tool_end hook: {e}", exc_info=True)
+
+                # Empty chunks can precede real output. Use the status captured
+                # before the hook and add a notice only if this call has no reply.
+                if (
+                    empty_text_error is not None
+                    and len(tool_call_result_blocks) == tool_result_blocks_start
+                ):
+                    message = (
+                        "error: The tool failed without returning any content."
+                        if empty_text_error
+                        else "The tool returned no content."
+                    )
+                    _append_tool_call_result(
+                        func_tool_id,
+                        message
+                        + self._build_repeated_tool_call_guidance(
+                            func_tool_name, tool_call_streak
+                        ),
+                    )
             except Exception as e:
                 if isinstance(e, _ToolExecutionInterrupted):
                     raise

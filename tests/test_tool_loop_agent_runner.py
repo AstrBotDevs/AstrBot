@@ -733,20 +733,39 @@ async def test_max_step_final_request_includes_limit_prompt(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("structured", [None, {"total": 3}, {}])
+@pytest.mark.parametrize(
+    ("structured", "empty_text"),
+    [
+        (None, False),
+        ({"total": 3}, False),
+        ({}, False),
+        (None, True),
+        ({"total": 3}, True),
+    ],
+)
 async def test_tool_loop_next_request_includes_tool_result(
-    runner, provider_request, mock_tool_executor, mock_hooks, structured
-):
+    runner: ToolLoopAgentRunner,
+    provider_request: ProviderRequest,
+    mock_tool_executor: Any,
+    mock_hooks: MockHooks,
+    structured: dict[str, int] | None,
+    empty_text: bool,
+) -> None:
     """Tool-loop provider contexts keep the result and its call ID."""
     provider = CapturingToolLoopProvider("test_tool")
-    if structured is not None:
-        from mcp.types import CallToolResult
+    if structured is not None or empty_text:
+        from collections.abc import AsyncIterator
 
-        class StructuredExecutor:
-            async def execute(self, tool, run_context, **tool_args):
-                yield CallToolResult(content=[], structuredContent=structured)
+        from mcp.types import CallToolResult, TextContent
 
-        mock_tool_executor = StructuredExecutor()
+        class ResultExecutor:
+            async def execute(self, **kwargs: Any) -> AsyncIterator[CallToolResult]:
+                yield CallToolResult(
+                    content=[TextContent(type="text", text="")] if empty_text else [],
+                    structuredContent=structured,
+                )
+
+        mock_tool_executor = ResultExecutor()
 
     await runner.reset(
         provider=provider,
@@ -770,7 +789,9 @@ async def test_tool_loop_next_request_includes_tool_result(
     tool_messages = [msg for msg in second_contexts if msg.role == "tool"]
     assert len(tool_messages) == 1
     assert tool_messages[0].tool_call_id == "call_context_refresh"
-    if structured is None:
+    if empty_text and structured is None:
+        assert tool_messages[0].content == "The tool returned no content."
+    elif structured is None:
         assert tool_messages[0].content == "工具执行结果"
     else:
         import json
