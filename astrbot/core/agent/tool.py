@@ -363,8 +363,24 @@ class ToolSet:
 
             # Compatibility fix: Gemini API expects 'type' to be a string (enum),
             # but standard JSON Schema (MCP) allows lists (e.g. ["string", "null"]).
-            # We fallback to the first non-null type.
             if isinstance(origin_type, list):
+                # Keep the compact nullable form for a single non-null type.
+                # Other unions need a separate Gemini schema for each option.
+                if sum(t != "null" for t in origin_type) > 1 and "anyOf" not in schema:
+                    alternatives = []
+                    for kind in origin_type:
+                        branch = {**schema, "type": kind}
+                        if kind != "object":
+                            branch.pop("properties", None)
+                            branch.pop("required", None)
+                        if kind != "array":
+                            branch.pop("minItems", None)
+                            branch.pop("maxItems", None)
+                        if kind not in ("integer", "number"):
+                            branch.pop("minimum", None)
+                            branch.pop("maximum", None)
+                        alternatives.append(convert_schema(branch))
+                    return {"anyOf": alternatives}
                 target_type = next((t for t in origin_type if t != "null"), "null")
             elif target_type is None and is_object_node:
                 target_type = "object"
