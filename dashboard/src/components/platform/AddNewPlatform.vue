@@ -37,8 +37,8 @@
               <div v-if="!updatingMode">
                 <v-select
                   v-model="selectedPlatformType"
-                  :items="Object.keys(platformTemplates)"
-                  item-title="name"
+                  :items="platformTypeOptions"
+                  item-title="title"
                   item-value="name"
                   :label="tm('createDialog.platformTypeLabel')"
                   variant="outlined"
@@ -51,9 +51,7 @@
                     <v-list-item v-bind="itemProps">
                       <template v-slot:prepend>
                         <img
-                          :src="
-                            getPlatformIcon(platformTemplates[item.raw].type)
-                          "
+                          :src="getPlatformIcon(item.raw.type)"
                           style="
                             width: 32px;
                             height: 32px;
@@ -69,12 +67,12 @@
                             'qq_official_webhook',
                             'aiocqhttp',
                             'weixin_oc',
-                          ].includes(platformTemplates[item.raw].type)
+                          ].includes(item.raw.type)
                         "
                         activator="parent"
                         :text="
                           tm(
-                            `createDialog.platformTooltips.${platformTemplates[item.raw].type}`,
+                            `createDialog.platformTooltips.${item.raw.type}`,
                           )
                         "
                         location="end"
@@ -782,7 +780,7 @@
 
 <script>
 import { botApi, configProfileApi, configRouteApi, fileApi } from "@/api/v1";
-import { useModuleI18n } from "@/i18n/composables";
+import { useI18n, useModuleI18n } from "@/i18n/composables";
 import {
   getPlatformIcon,
   getPlatformDescription,
@@ -886,7 +884,8 @@ export default {
   },
   setup() {
     const { tm } = useModuleI18n("features/platform");
-    return { tm };
+    const { locale } = useI18n();
+    return { tm, locale };
   },
   computed: {
     showDialog: {
@@ -902,6 +901,30 @@ export default {
         this.metadata["platform_group"]?.metadata?.platform?.config_template ||
         {}
       );
+    },
+    platformTypeOptions() {
+      const displayNames =
+        this.metadata["platform_group"]?.metadata?.platform?.display_names || {};
+      const locale = (this.locale || "").toLowerCase();
+      return Object.keys(this.platformTemplates).map((name) => {
+        const entry = displayNames[name] || {};
+        const translations = Object.entries(entry.i18n || {}).filter(
+          ([, value]) => typeof value === "string" && value.trim(),
+        );
+        const localized = [locale, locale.split("-")[0]]
+          .map((tag) => translations.find(([key]) => key.toLowerCase() === tag))
+          .find(Boolean);
+        return {
+          name,
+          type: this.platformTemplates[name].type,
+          title:
+            localized?.[1].trim() ||
+            (typeof entry.display_name === "string"
+              ? entry.display_name.trim()
+              : "") ||
+            name,
+        };
+      });
     },
     platformLogoTokens() {
       return (

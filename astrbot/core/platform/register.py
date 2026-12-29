@@ -18,6 +18,7 @@ def register_platform_adapter(
     i18n_resources: dict[str, dict] | None = None,
     config_metadata: dict | None = None,
     support_ui_interaction: bool = False,
+    i18n_display_names: dict[str, str] | None = None,
 ):
     """Register a platform adapter and its metadata.
 
@@ -32,6 +33,9 @@ def register_platform_adapter(
         config_metadata: Schema used to render dashboard configuration fields.
         support_ui_interaction: Whether the adapter supports UI views and their
             interaction callbacks. Event metadata must declare it too.
+        i18n_display_names: Display names keyed by locale, e.g.
+            {"zh-CN": "微信个人号"}. The dashboard prefers the entry for its
+            active locale, then adapter_display_name, then adapter_name.
 
     Returns:
         A decorator that registers and returns the adapter class.
@@ -67,6 +71,7 @@ def register_platform_adapter(
             i18n_resources=i18n_resources,
             config_metadata=config_metadata,
             support_ui_interaction=support_ui_interaction,
+            i18n_display_names=i18n_display_names,
         )
         platform_registry.append(pm)
         platform_cls_map[adapter_name] = cls
