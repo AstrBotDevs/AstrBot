@@ -122,6 +122,34 @@ def test_google_schema_keeps_enums_only_on_string_fields():
     genai_types.Tool(function_declarations=schema["function_declarations"])
 
 
+def test_google_schema_preserves_typed_scalar_constants():
+    tool_module = load_tool_module()
+    tool = tool_module.FunctionTool(
+        name="quote",
+        description="Get a quote.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "currency": {"type": "string", "const": "CNY"},
+                "lots": {"type": "integer", "const": 1},
+                "delayed": {"type": "boolean", "const": False},
+            },
+        },
+    )
+
+    schema = tool_module.ToolSet([tool]).google_schema()
+    declaration = genai_types.Tool(**schema).function_declarations[0]
+    properties = declaration.parameters.properties
+
+    assert properties["currency"].enum == ["CNY"]
+    assert properties["lots"].description == "Allowed values: 1"
+    assert properties["delayed"].description == "Allowed values: false"
+    assert tool.parameters["properties"]["currency"] == {
+        "type": "string",
+        "const": "CNY",
+    }
+
+
 def test_openai_schema_sorts_tools_by_name_without_mutating_toolset_order():
     tool_module = load_tool_module()
     FunctionTool = tool_module.FunctionTool

@@ -394,6 +394,16 @@ class ToolSet:
             if is_nullable_type_list:
                 result["nullable"] = True
 
+            # Pydantic emits const for a single Literal. Use the same Gemini
+            # representation as an equivalent one-value enum.
+            if "const" in schema and origin_type in (
+                "string",
+                "integer",
+                "number",
+                "boolean",
+            ):
+                result["enum"] = [schema["const"]]
+
             # Gemini only accepts string enums ("enum: only allowed for STRING
             # type"). Other fields keep their type, so the model still sends
             # e.g. an integer, and list the allowed values in the description.
