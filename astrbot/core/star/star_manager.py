@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import contextvars
+import inspect
 import json
 import keyword
 import logging
@@ -10,14 +12,14 @@ import shutil
 import stat
 import tempfile
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 import yaml
@@ -37,6 +39,7 @@ from astrbot.core.resource_settings import (
     write_legacy_setting,
 )
 from astrbot.core.storage import db_helper, sp
+from astrbot.core.utils import requirements_utils
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_path,
@@ -153,6 +156,135 @@ class ImportDependencyRecoveryState:
 PLUGIN_TOOL_STATE_MIGRATION_KEY = "inactivated_llm_tools_plugin_state_migrated_v1"
 DISABLED_PLUGIN_OWNERS = "inactivated_plugin_owners"
 
+_DEFAULT_PLAN_MISSING_REQUIREMENTS_INSTALL = plan_missing_requirements_install
+
+
+class _InstalledDistributionSnapshotCache:
+    """Per-pass snapshot cache of installed distributions keyed by search paths."""
+
+    def __init__(self) -> None:
+        self._paths_key: tuple[str, ...] | None = None
+        self._versions: dict[str, str] | None = None
+        self._generation = 0
+        self._lock = asyncio.Lock()
+
+    def peek(self, paths: Sequence[str]) -> dict[str, str] | None:
+        if self._versions is not None and self._paths_key == tuple(paths):
+            return self._versions
+        return None
+
+    async def get(self) -> dict[str, str] | None:
+        paths = requirements_utils.get_requirement_check_paths()
+        cached = self.peek(paths)
+        if cached is not None:
+            return cached
+
+        async with self._lock:
+            while True:
+                paths = requirements_utils.get_requirement_check_paths()
+                cached = self.peek(paths)
+                if cached is not None:
+                    return cached
+                generation = self._generation
+                versions = await asyncio.to_thread(
+                    requirements_utils.collect_installed_distribution_versions,
+                    paths,
+                )
+                if self._generation != generation:
+                    continue
+                if versions is None:
+                    self._paths_key = None
+                    self._versions = None
+                    return None
+                self._paths_key = tuple(paths)
+                self._versions = versions
+                return versions
+
+    def invalidate(self) -> None:
+        self._generation += 1
+        self._paths_key = None
+        self._versions = None
+
+
+_ACTIVE_DIST_SNAPSHOT_CACHE: contextvars.ContextVar[
+    _InstalledDistributionSnapshotCache | None
+] = contextvars.ContextVar("_active_dist_snapshot_cache", default=None)
+
+
+@contextlib.contextmanager
+def _use_dist_snapshot_cache(
+    cache: _InstalledDistributionSnapshotCache | None,
+) -> Iterator[None]:
+    token = _ACTIVE_DIST_SNAPSHOT_CACHE.set(cache)
+    try:
+        yield
+    finally:
+        _ACTIVE_DIST_SNAPSHOT_CACHE.reset(token)
+
+
+def _supports_installed_versions_arg(func: Callable[..., Any]) -> bool:
+    if func is _DEFAULT_PLAN_MISSING_REQUIREMENTS_INSTALL:
+        return True
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    return "installed_versions" in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
+async def _plan_missing_requirements_install_async(
+    requirements_path: str,
+    *,
+    dist_cache: _InstalledDistributionSnapshotCache | None = None,
+) -> MissingRequirementsPlan | None:
+    if not _supports_installed_versions_arg(plan_missing_requirements_install):
+        return plan_missing_requirements_install(requirements_path)
+
+    if dist_cache is None:
+        return await asyncio.to_thread(
+            plan_missing_requirements_install, requirements_path
+        )
+
+    if plan_missing_requirements_install is _DEFAULT_PLAN_MISSING_REQUIREMENTS_INSTALL:
+        can_precheck, requirement_lines = (
+            requirements_utils._load_requirement_lines_for_precheck(requirements_path)
+        )
+        if not can_precheck or requirement_lines is None:
+            return None
+        if not any(requirements_utils.iter_requirements(lines=requirement_lines)):
+            analysis = requirements_utils.MissingRequirementsAnalysis(
+                missing_names=frozenset()
+            )
+            return requirements_utils._build_missing_requirements_plan(
+                requirements_path,
+                requirement_lines,
+                analysis,
+            )
+        installed_versions = await dist_cache.get()
+        if installed_versions is None:
+            return None
+        analysis = requirements_utils.classify_missing_requirements_from_lines(
+            requirement_lines,
+            installed_versions=installed_versions,
+        )
+        if analysis is None:
+            return None
+        return requirements_utils._build_missing_requirements_plan(
+            requirements_path,
+            requirement_lines,
+            analysis,
+        )
+
+    installed_versions = await dist_cache.get()
+    if installed_versions is None:
+        return None
+    return plan_missing_requirements_install(
+        requirements_path,
+        installed_versions=installed_versions,
+    )
+
 
 @contextlib.contextmanager
 def _temporary_filtered_requirements_file(
@@ -193,54 +325,65 @@ async def _install_requirements_with_precheck(
     *,
     plugin_label: str,
     requirements_path: str,
+    dist_cache: _InstalledDistributionSnapshotCache | None = None,
 ) -> None:
-    install_plan = plan_missing_requirements_install(requirements_path)
+    active_cache = (
+        dist_cache if dist_cache is not None else _ACTIVE_DIST_SNAPSHOT_CACHE.get()
+    )
+    install_plan = await _plan_missing_requirements_install_async(
+        requirements_path,
+        dist_cache=active_cache,
+    )
 
-    if install_plan is None:
-        logger.info(
-            f"Installing dependencies for plugin {plugin_label}; the missing-"
-            "dependency precheck could not safely reduce the requirements, so "
-            "the complete requirements file will be installed: "
-            f"{requirements_path}"
-        )
-        await pip_installer.install(requirements_path=requirements_path)
-        return
-
-    if not install_plan.missing_names:
+    if install_plan is not None and not install_plan.missing_names:
         logger.info(
             f"Dependencies for plugin {plugin_label} are already satisfied; "
             "skipping installation."
         )
         return
 
-    if not install_plan.install_lines:
-        fallback_reason = install_plan.fallback_reason or "unknown reason"
+    try:
+        if install_plan is None:
+            logger.info(
+                f"Installing dependencies for plugin {plugin_label}; the missing-"
+                "dependency precheck could not safely reduce the requirements, so "
+                "the complete requirements file will be installed: "
+                f"{requirements_path}"
+            )
+            await pip_installer.install(requirements_path=requirements_path)
+            return
+
+        if not install_plan.install_lines:
+            fallback_reason = install_plan.fallback_reason or "unknown reason"
+            logger.info(
+                "Plugin %s has missing dependencies, but its requirements could not "
+                "be safely reduced; installing the complete requirements file: %s (%s)",
+                plugin_label,
+                requirements_path,
+                fallback_reason,
+            )
+            await pip_installer.install(
+                requirements_path=requirements_path,
+                allow_target_upgrade=bool(install_plan.version_mismatch_names),
+            )
+            return
+
         logger.info(
-            "Plugin %s has missing dependencies, but its requirements could not "
-            "be safely reduced; installing the complete requirements file: %s (%s)",
-            plugin_label,
-            requirements_path,
-            fallback_reason,
+            f"Plugin {plugin_label} has missing dependencies; installing them from "
+            "requirements.txt: "
+            f"{requirements_path} -> {sorted(install_plan.missing_names)}"
         )
-        await pip_installer.install(
-            requirements_path=requirements_path,
-            allow_target_upgrade=bool(install_plan.version_mismatch_names),
-        )
-        return
 
-    logger.info(
-        f"Plugin {plugin_label} has missing dependencies; installing them from "
-        "requirements.txt: "
-        f"{requirements_path} -> {sorted(install_plan.missing_names)}"
-    )
-
-    with _temporary_filtered_requirements_file(
-        install_lines=install_plan.install_lines,
-    ) as filtered_requirements_path:
-        await pip_installer.install(
-            requirements_path=filtered_requirements_path,
-            allow_target_upgrade=bool(install_plan.version_mismatch_names),
-        )
+        with _temporary_filtered_requirements_file(
+            install_lines=install_plan.install_lines,
+        ) as filtered_requirements_path:
+            await pip_installer.install(
+                requirements_path=filtered_requirements_path,
+                allow_target_upgrade=bool(install_plan.version_mismatch_names),
+            )
+    finally:
+        if active_cache is not None:
+            active_cache.invalidate()
 
 
 class PluginManager:
@@ -749,9 +892,23 @@ class PluginManager:
         else:
             for p in self.context.get_all_stars():
                 to_update.append(p.root_dir_name)
-        for p in to_update:
-            plugin_path = os.path.join(plugin_dir, p)
-            await self._ensure_plugin_requirements(plugin_path, p)
+        batch_cache = (
+            _InstalledDistributionSnapshotCache()
+            if len(to_update) > 1 and _ACTIVE_DIST_SNAPSHOT_CACHE.get() is None
+            else None
+        )
+        with (
+            _use_dist_snapshot_cache(batch_cache)
+            if batch_cache is not None
+            else contextlib.nullcontext()
+        ):
+            try:
+                for p in to_update:
+                    plugin_path = os.path.join(plugin_dir, p)
+                    await self._ensure_plugin_requirements(plugin_path, p)
+            finally:
+                if batch_cache is not None:
+                    batch_cache.invalidate()
         return True
 
     async def _ensure_plugin_requirements(
@@ -787,15 +944,9 @@ class PluginManager:
             raise dependency_error from e
 
     @staticmethod
-    def _resolve_import_dependency_recovery_state(
-        requirements_path: str,
-        *,
-        reserved: bool,
+    def _build_import_dependency_recovery_state(
+        install_plan: MissingRequirementsPlan | None,
     ) -> ImportDependencyRecoveryState:
-        if reserved or not os.path.exists(requirements_path):
-            return ImportDependencyRecoveryState(ImportDependencyRecoveryMode.DISABLED)
-
-        install_plan = plan_missing_requirements_install(requirements_path)
         if install_plan is None:
             return ImportDependencyRecoveryState(
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE
@@ -810,6 +961,45 @@ class PluginManager:
             ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
             install_plan=install_plan,
         )
+
+    @classmethod
+    def _resolve_import_dependency_recovery_state(
+        cls,
+        requirements_path: str,
+        *,
+        reserved: bool,
+        installed_versions: Mapping[str, str] | None = None,
+    ) -> ImportDependencyRecoveryState:
+        if reserved or not os.path.exists(requirements_path):
+            return ImportDependencyRecoveryState(ImportDependencyRecoveryMode.DISABLED)
+
+        if installed_versions is None or not _supports_installed_versions_arg(
+            plan_missing_requirements_install
+        ):
+            install_plan = plan_missing_requirements_install(requirements_path)
+        else:
+            install_plan = plan_missing_requirements_install(
+                requirements_path,
+                installed_versions=installed_versions,
+            )
+        return cls._build_import_dependency_recovery_state(install_plan)
+
+    @classmethod
+    async def _resolve_import_dependency_recovery_state_async(
+        cls,
+        requirements_path: str,
+        *,
+        reserved: bool,
+        dist_cache: _InstalledDistributionSnapshotCache | None = None,
+    ) -> ImportDependencyRecoveryState:
+        if reserved or not os.path.exists(requirements_path):
+            return ImportDependencyRecoveryState(ImportDependencyRecoveryMode.DISABLED)
+
+        install_plan = await _plan_missing_requirements_install_async(
+            requirements_path,
+            dist_cache=dist_cache,
+        )
+        return cls._build_import_dependency_recovery_state(install_plan)
 
     def _try_import_from_installed_dependencies(
         self,
@@ -849,68 +1039,84 @@ class PluginManager:
         *,
         reserved: bool = False,
     ) -> ModuleType:
-        recovery_state = self._resolve_import_dependency_recovery_state(
-            requirements_path,
-            reserved=reserved,
-        )
+        dist_cache = _ACTIVE_DIST_SNAPSHOT_CACHE.get()
+        with _use_dist_snapshot_cache(None):
+            recovery_state = await self._resolve_import_dependency_recovery_state_async(
+                requirements_path,
+                reserved=reserved,
+                dist_cache=dist_cache,
+            )
 
-        if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
+            if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
+                try:
+                    async with self.pip_installer.install_import_guard():
+                        self.pip_installer.prefer_installed_dependencies(
+                            requirements_path=requirements_path
+                        )
+                except Exception as preload_exc:
+                    logger.info(
+                        f"Plugin {root_dir_name} could not preload installed "
+                        f"dependencies; continuing with a normal import: {preload_exc!s}"
+                    )
+
             try:
                 async with self.pip_installer.install_import_guard():
-                    self.pip_installer.prefer_installed_dependencies(
-                        requirements_path=requirements_path
-                    )
-            except Exception as preload_exc:
-                logger.info(
-                    f"Plugin {root_dir_name} could not preload installed "
-                    f"dependencies; continuing with a normal import: {preload_exc!s}"
-                )
-
-        try:
-            async with self.pip_installer.install_import_guard():
-                module = __import__(path, fromlist=[module_str])
-            if (
-                recovery_state.install_plan is not None
-                and recovery_state.install_plan.missing_names
-            ):
-                logger.error(
-                    "Plugin %s loaded, but some dependencies declared in %s are "
-                    "missing or mismatched (%s) and were not automatically installed "
-                    "because importing did not raise ModuleNotFoundError.",
-                    root_dir_name,
-                    requirements_path,
-                    sorted(recovery_state.install_plan.missing_names),
-                )
-            return module
-        except ModuleNotFoundError as import_exc:
-            if recovery_state.mode in {
-                ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
-                ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
-            }:
-                async with self.pip_installer.install_import_guard():
-                    recovered_module = self._try_import_from_installed_dependencies(
-                        path,
-                        module_str,
+                    module = __import__(path, fromlist=[module_str])
+                if (
+                    recovery_state.install_plan is not None
+                    and recovery_state.install_plan.missing_names
+                ):
+                    logger.error(
+                        "Plugin %s loaded, but some dependencies declared in %s are "
+                        "missing or mismatched (%s) and were not automatically installed "
+                        "because importing did not raise ModuleNotFoundError.",
                         root_dir_name,
                         requirements_path,
-                        import_exc,
+                        sorted(recovery_state.install_plan.missing_names),
                     )
-                if recovered_module is not None:
-                    return recovered_module
-            elif (
-                recovery_state.mode is ImportDependencyRecoveryMode.REINSTALL_ON_FAILURE
-            ):
-                assert recovery_state.install_plan is not None
-                logger.info(
-                    "The precheck for plugin %s found version mismatches; skipping "
-                    "recovery from installed dependencies: %s",
-                    root_dir_name,
-                    sorted(recovery_state.install_plan.version_mismatch_names),
-                )
+                return module
+            except ModuleNotFoundError as import_exc:
+                if recovery_state.mode in {
+                    ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
+                    ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
+                }:
+                    async with self.pip_installer.install_import_guard():
+                        recovered_module = self._try_import_from_installed_dependencies(
+                            path,
+                            module_str,
+                            root_dir_name,
+                            requirements_path,
+                            import_exc,
+                        )
+                    if recovered_module is not None:
+                        return recovered_module
+                elif (
+                    recovery_state.mode
+                    is ImportDependencyRecoveryMode.REINSTALL_ON_FAILURE
+                ):
+                    assert recovery_state.install_plan is not None
+                    logger.info(
+                        "The precheck for plugin %s found version mismatches; skipping "
+                        "recovery from installed dependencies: %s",
+                        root_dir_name,
+                        sorted(recovery_state.install_plan.version_mismatch_names),
+                    )
 
-            await self._check_plugin_dept_update(target_plugin=root_dir_name)
-            async with self.pip_installer.install_import_guard():
-                return __import__(path, fromlist=[module_str])
+                if dist_cache is not None and (
+                    recovery_state.install_plan is None
+                    or not recovery_state.install_plan.missing_names
+                ):
+                    dist_cache.invalidate()
+                try:
+                    with _use_dist_snapshot_cache(dist_cache):
+                        await self._check_plugin_dept_update(
+                            target_plugin=root_dir_name
+                        )
+                finally:
+                    if dist_cache is not None:
+                        dist_cache.invalidate()
+                async with self.pip_installer.install_import_guard():
+                    return __import__(path, fromlist=[module_str])
 
     @staticmethod
     def _load_plugin_metadata(
@@ -1952,12 +2158,15 @@ class PluginManager:
         async def load_one(
             candidate: PluginLoadCandidate,
             dependencies: dict[asyncio.Task[bool], str],
+            *,
+            dist_cache: _InstalledDistributionSnapshotCache | None = None,
         ) -> bool:
             """Start one installation once its providers have finished loading.
 
             Args:
                 candidate: Installation in the dependency plan.
                 dependencies: Pending provider tasks and their installation paths.
+                dist_cache: Optional per-pass installed distribution snapshot cache.
 
             Returns:
                 True if the installation loaded without an error.
@@ -1980,6 +2189,7 @@ class PluginManager:
                     settings=settings,
                     command_configs=command_configs,
                     runner_plan=runner_plan,
+                    _dist_cache=None if deferred_start else dist_cache,
                 )
                 record = self.failed_plugin_dict.get(name)
                 if (
@@ -2022,46 +2232,54 @@ class PluginManager:
                 if runner_plan is not None:
                     runner_plan.discard(candidate.directory)
 
-        for candidate in candidates:
-            path = candidate.module_path
-            if (
-                path in self._runtimes
-                or path in self._pending_starts
-                or (
-                    candidate.runtime_kind is PluginRuntimeKind.SDK and path in star_map
-                )
-            ):
-                continue
-            manifest = candidate.manifest
-            if manifest and not candidate.error and manifest.activated:
-                # Only the startup plan can defer dependents. A targeted directory
-                # install must report its actual outcome to the rollback transaction.
-                waiting = (
-                    not specified_dir_name
-                    and not _activating
-                    and not pending_ids.isdisjoint(manifest.dependencies)
-                )
+        dist_cache = _InstalledDistributionSnapshotCache()
+        try:
+            for candidate in candidates:
+                path = candidate.module_path
                 if (
-                    waiting
-                    or candidate.external is not None
-                    or (background and candidate.runtime_kind is PluginRuntimeKind.SDK)
-                ):
-                    if path in star_map:
-                        # A disabled native installation may retain its decorators.
-                        await self._unbind_plugin(candidate.root_dir_name, path)
-                    manifest.module_path = path
-                    manifest.root_dir_name = candidate.root_dir_name
-                    manifest.reserved = candidate.reserved
-                    manifest.startup_state = (
-                        "waiting_dependency" if waiting else "starting"
+                    path in self._runtimes
+                    or path in self._pending_starts
+                    or (
+                        candidate.runtime_kind is PluginRuntimeKind.SDK
+                        and path in star_map
                     )
-                    star_map[path] = manifest
-                    star_registry.append(manifest)
-                    pending_ids.add(manifest.plugin_id)
-                    deferred.append(candidate)
+                ):
                     continue
-            if not await load_one(candidate, {}):
-                has_load_error = True
+                manifest = candidate.manifest
+                if manifest and not candidate.error and manifest.activated:
+                    # Only the startup plan can defer dependents. A targeted directory
+                    # install must report its actual outcome to the rollback transaction.
+                    waiting = (
+                        not specified_dir_name
+                        and not _activating
+                        and not pending_ids.isdisjoint(manifest.dependencies)
+                    )
+                    if (
+                        waiting
+                        or candidate.external is not None
+                        or (
+                            background
+                            and candidate.runtime_kind is PluginRuntimeKind.SDK
+                        )
+                    ):
+                        if path in star_map:
+                            # A disabled native installation may retain its decorators.
+                            await self._unbind_plugin(candidate.root_dir_name, path)
+                        manifest.module_path = path
+                        manifest.root_dir_name = candidate.root_dir_name
+                        manifest.reserved = candidate.reserved
+                        manifest.startup_state = (
+                            "waiting_dependency" if waiting else "starting"
+                        )
+                        star_map[path] = manifest
+                        star_registry.append(manifest)
+                        pending_ids.add(manifest.plugin_id)
+                        deferred.append(candidate)
+                        continue
+                if not await load_one(candidate, {}, dist_cache=dist_cache):
+                    has_load_error = True
+        finally:
+            dist_cache.invalidate()
 
         if full_load or (
             _activating and _activating.import_deferred and not has_load_error
@@ -2214,6 +2432,7 @@ class PluginManager:
         command_configs: dict | None = None,
         runner_plan: "RunnerPlan | None" = None,
         ignore_version_check: bool = False,
+        _dist_cache: _InstalledDistributionSnapshotCache | None = None,
     ) -> PluginRuntime | None:
         """Apply common policy and run one installation from the dependency plan.
 
@@ -2252,9 +2471,12 @@ class PluginManager:
             or metadata.activated
             or (previous is not None and not previous.import_deferred)
         ):
-            runtime = await InProcessPluginRuntime.prepare(
-                self.context, candidate, self._import_plugin_with_dependency_recovery
-            )
+            with _use_dist_snapshot_cache(_dist_cache):
+                runtime = await InProcessPluginRuntime.prepare(
+                    self.context,
+                    candidate,
+                    self._import_plugin_with_dependency_recovery,
+                )
             metadata = runtime.metadata
             metadata.activated = (
                 candidate.manifest.activated

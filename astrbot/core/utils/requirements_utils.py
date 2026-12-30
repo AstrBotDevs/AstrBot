@@ -4,7 +4,7 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from packaging.requirements import InvalidRequirement, Requirement
@@ -333,10 +333,13 @@ def _canonical_distribution_identity(distribution) -> tuple[str | None, str | No
     return canonicalize_distribution_name(distribution_name), distribution.version
 
 
-def collect_installed_distribution_versions(paths: list[str]) -> dict[str, str] | None:
+def collect_installed_distribution_versions(
+    paths: Sequence[str],
+) -> dict[str, str] | None:
     installed: dict[str, str] = {}
     try:
-        for distribution in importlib_metadata.distributions(path=paths):
+        search_paths = paths if isinstance(paths, list) else list(paths)
+        for distribution in importlib_metadata.distributions(path=search_paths):
             distribution_name, version = _canonical_distribution_identity(distribution)
             if not distribution_name or not version:
                 continue
@@ -410,12 +413,17 @@ def find_missing_requirements_from_lines(
 
 def classify_missing_requirements_from_lines(
     requirement_lines: Sequence[str],
+    installed_versions: Mapping[str, str] | None = None,
 ) -> MissingRequirementsAnalysis | None:
     required = list(iter_requirements(lines=requirement_lines))
     if not required:
         return MissingRequirementsAnalysis(missing_names=frozenset())
 
-    installed = collect_installed_distribution_versions(get_requirement_check_paths())
+    installed = (
+        installed_versions
+        if installed_versions is not None
+        else collect_installed_distribution_versions(get_requirement_check_paths())
+    )
     if installed is None:
         return None
 
@@ -462,18 +470,11 @@ def build_missing_requirements_install_lines(
     return tuple(install_lines)
 
 
-def plan_missing_requirements_install(
+def _build_missing_requirements_plan(
     requirements_path: str,
+    requirement_lines: Sequence[str],
+    analysis: MissingRequirementsAnalysis,
 ) -> MissingRequirementsPlan | None:
-    can_precheck, requirement_lines = _load_requirement_lines_for_precheck(
-        requirements_path
-    )
-    if not can_precheck or requirement_lines is None:
-        return None
-
-    analysis = classify_missing_requirements_from_lines(requirement_lines)
-    if analysis is None:
-        return None
     missing = analysis.missing_names
     version_mismatch_names = analysis.version_mismatch_names
 
@@ -501,6 +502,33 @@ def plan_missing_requirements_install(
         missing_names=frozenset(missing),
         version_mismatch_names=frozenset(version_mismatch_names),
         install_lines=install_lines,
+    )
+
+
+def plan_missing_requirements_install(
+    requirements_path: str,
+    installed_versions: Mapping[str, str] | None = None,
+) -> MissingRequirementsPlan | None:
+    can_precheck, requirement_lines = _load_requirement_lines_for_precheck(
+        requirements_path
+    )
+    if not can_precheck or requirement_lines is None:
+        return None
+
+    if installed_versions is None:
+        analysis = classify_missing_requirements_from_lines(requirement_lines)
+    else:
+        analysis = classify_missing_requirements_from_lines(
+            requirement_lines,
+            installed_versions=installed_versions,
+        )
+    if analysis is None:
+        return None
+
+    return _build_missing_requirements_plan(
+        requirements_path,
+        requirement_lines,
+        analysis,
     )
 
 
