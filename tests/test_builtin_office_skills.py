@@ -5,9 +5,11 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 from docx import Document
+from lxml import etree
 from openpyxl import Workbook, load_workbook
 
 BUILTIN_SKILLS_DIR = (
@@ -173,3 +175,33 @@ def test_document_skill_inspects_validates_scrubs_and_extracts_table(
             ["项目", "状态"],
             ["DOCX Skill", "完成"],
         ]
+
+
+def test_document_skill_scrubbed_package_stays_readable_in_word(tmp_path: Path) -> None:
+    source = tmp_path / "source.docx"
+    sanitized = tmp_path / "sanitized.docx"
+    document = Document()
+    document.element.body.insert(0, etree.Comment("drafted by Jane Miller"))
+    document.save(str(source))
+
+    scrubbed = _run_script(DOCUMENT_SCRIPTS / "privacy_scrub.py", source, sanitized)
+
+    assert scrubbed.returncode == 0, scrubbed.stderr
+    ignorable = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Ignorable"
+    with zipfile.ZipFile(sanitized) as package:
+        parts = {
+            name: etree.fromstring(package.read(name))
+            for name in package.namelist()
+            if name.endswith(".xml")
+        }
+    assert not list(parts["word/document.xml"].iter(etree.Comment))
+    # Word rejects a part that ignores an undeclared prefix.
+    assert parts["word/document.xml"].get(ignorable)
+    for name, root in parts.items():
+        assert set(root.get(ignorable, "").split()) <= set(root.nsmap), name
+    # Word also rejects empty dates, so the elements must be gone.
+    core_tags = {
+        element.tag.rsplit("}", 1)[-1] for element in parts["docProps/core.xml"]
+    }
+    assert "creator" in core_tags
+    assert core_tags.isdisjoint({"created", "modified", "lastPrinted"})
