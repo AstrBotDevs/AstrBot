@@ -1113,8 +1113,11 @@ export const useExtensionPage = (initialTab = "installed") => {
     installReview.value = null;
     if (review && !installSubmitting.value) {
       // A pending decision also expires on the host if the page goes offline.
-      void pluginApi.install(review.token, false).catch((error) => {
-        console.debug("Failed to discard the staged plugin:", error);
+      const decide = uploadTab.value === "remote"
+        ? pluginApi.decideRemote
+        : pluginApi.install;
+      void decide(review.token, false).catch(() => {
+        console.debug("Failed to discard the staged plugin");
       });
     }
   };
@@ -1947,10 +1950,21 @@ export const useExtensionPage = (initialTab = "installed") => {
     if (!review || installSubmitting.value) return;
     installSubmitting.value = true;
     try {
-      const res = await pluginApi.install(review.token, true);
+      const remote = uploadTab.value === "remote";
+      const res = remote
+        ? await pluginApi.decideRemote(review.token, true)
+        : await pluginApi.install(review.token, true);
       if (res.data.status !== "ok") {
         toast(res.data.message, "error");
         await refreshExtensionsAfterInstallFailure();
+        return;
+      }
+      if (remote) {
+        toast(tm("dialogs.remote.installed"), "success");
+        closeInstallDialog();
+        await getExtensions();
+        checkAlreadyInstalled();
+        await checkAndPromptConflicts();
         return;
       }
       await finalizeSuccessfulInstall(res.data);

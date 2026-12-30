@@ -7,6 +7,7 @@ const props = defineProps<{
   review: PluginPermissionReview;
   submitting?: boolean;
   installStep?: boolean;
+  remote?: boolean;
 }>();
 const emit = defineEmits<{ decide: [approved: boolean]; back: [] }>();
 const { tm, getRaw } = useModuleI18n("features/extension");
@@ -170,9 +171,11 @@ const groups = computed(() => {
         <v-icon icon="mdi-information-outline" size="18" />
         {{
           tm(
-            inProcess
-              ? "dialogs.permissions.inProcessNotice"
-              : "dialogs.permissions.notice",
+            remote
+              ? "dialogs.remote.notice"
+              : inProcess
+                ? "dialogs.permissions.inProcessNotice"
+                : "dialogs.permissions.notice",
           )
         }}
       </div>

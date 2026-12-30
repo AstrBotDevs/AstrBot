@@ -98,7 +98,7 @@ For authors, **Submit My Extension** at the bottom of the market opens the [Astr
 
 ## Install from a repository or file
 
-You can manually install a plugin that is not listed in the market, or a specific package supplied by its author. Click the **Install (+)** button in the lower-right corner of the installed plugins or market page.
+You can manually install a plugin that is not listed in the market, or a specific package supplied by its author. Click the **Install Plugin (+)** button in the lower-right corner of the installed plugins or market page.
 
 The WebUI blocks installation when the plugin's declared AstrBot version range excludes your current version. The market card shows **Incompatible version** in place of **Install**. For repository links and ZIP uploads, the WebUI shows the required version after reading the plugin metadata.
 
@@ -117,6 +117,38 @@ Use the code repository URL, rather than a tutorial, a WebUI address, or an arbi
 3. Check that it loads, then configure and use it as documented.
 
 The archive must contain a complete AstrBot plugin. A standalone Python file, MCP configuration, or Skills archive is not a plugin installation package. Installing from a file also does not guarantee offline operation: installing dependencies or accessing external services may still require network access.
+
+## Connect a remote plugin {#remote-plugin}
+
+A remote plugin runs in its own process or container, on the same host as AstrBot or elsewhere. Install the plugin's dependencies and a version of `astrbot-plugin-sdk` that supports the `describe` handshake in the Runner's Python environment. Existing reverse connections configured manually can keep using older Runners.
+
+Go to **Extensions → Plugins** and open **Installed** or **AstrBot Plugin Market**. Click **Install Plugin (+)** in the lower-right corner, then select **Remote Plugin**. Choose the direction based on which side can accept WebSocket connections. The examples use two processes on the same host. For separate hosts or containers, use a reachable address and protect the connection with an SSH tunnel or a `wss://` proxy.
+
+### Forward (default)
+
+AstrBot connects to the SDK Runner. From the plugin directory, start the Runner.
+
+```bash
+python -m astrbot_plugin.runtime --ws-listen 127.0.0.1:6196 --plugin-root .
+```
+
+Select **Forward**, enter `ws://127.0.0.1:6196`, and click **Connect**. If you set `ASTRBOT_RUNNER_TOKEN` in the Runner's environment, enter the same token before connecting. The Python Runner requires a token when listening outside the loopback interface.
+
+### Reverse
+
+The SDK Runner connects to AstrBot. Select **Reverse** and click **Generate token**. You have **five minutes** to connect the Runner and review the permissions. Copy the token into the Runner's `ASTRBOT_RUNNER_TOKEN` environment variable and keep the dialog open. From the plugin directory, run the following command, adjusting the URL to match the listener shown in the dialog.
+
+```bash
+python -m astrbot_plugin.runtime --ws ws://127.0.0.1:6195 --plugin-root .
+```
+
+AstrBot saves the token for future connections only after approval. If the request expires, generate a new token and restart the Runner with it.
+
+### Review and manage the plugin
+
+AstrBot discovers the plugin ID, version and requested permissions during the handshake. Check the name, author and permissions, then click **Install** if you trust the plugin. Check **Installed → plugin card → Info → Runtime** to verify the connection.
+
+Manage the plugin's code and dependencies on the Runner host. Deleting it in AstrBot removes the registration and leaves the remote files in place.
 
 ## Configuration and management
 

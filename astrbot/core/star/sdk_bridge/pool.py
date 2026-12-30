@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ..runtime.base import PluginLoadCandidate
+    from .runners import ExternalRunner
     from .supervisor import RunnerSupervisor
     from .ws_listener import ExternalRunnerListener
 
@@ -119,6 +120,7 @@ class RunnerPool:
 
     def __init__(self) -> None:
         self.listeners: dict[tuple[str, int], ExternalRunnerListener] = {}
+        self.prepared: dict[str, ExternalRunner] = {}
         self._local_starts = asyncio.Semaphore(4)
 
     def dedicated(self) -> RunnerSupervisor:
@@ -144,12 +146,15 @@ class RunnerPool:
         from .supervisor import RunnerSupervisor
 
         if candidate.external is not None:
-            assert candidate.listen
-            return RunnerSupervisor(
-                ExternalRunner(
-                    self.listeners, candidate.listen, candidate.external["token"]
+            runner = self.prepared.pop(candidate.root_dir_name, None)
+            if runner is None:
+                runner = ExternalRunner(
+                    self.listeners,
+                    candidate.listen or "",
+                    candidate.external.get("token", ""),
+                    url=candidate.external.get("url"),
                 )
-            )
+            return RunnerSupervisor(runner)
         root = candidate.directory
         if plan is not None and (group := await plan.for_plugin(root)):
             roots, python = group

@@ -185,7 +185,7 @@ Select `Extensions` in the sidebar. The top tabs are `Plugins`, `Skills`, `MCP S
 
 In **Installed**, use the pin and switch at the top right of each card to pin or toggle the plugin. The installed version appears at the bottom. Click the card and select **Info** to see the category, tags, supported platforms, and AstrBot version requirements supplied by the plugin.
 
-On either plugin list, you can also click `Install Plugin` (+) in the bottom right corner to manually install plugins via URL or file upload.
+On either plugin list, click **Install Plugin (+)** in the lower-right corner to install from a file or URL. To connect a [Remote Plugin](./plugin.md#remote-plugin) over WebSocket, select **Forward** to let AstrBot connect to the SDK Runner or **Reverse** to let the Runner connect to AstrBot. Review the detected plugin and its permissions before installing.
 
 > Due to the plugin update mechanism, the AstrBot Team cannot fully guarantee the security of plugins in the plugin market. Please carefully verify them. The AstrBot Team is not responsible for any losses caused by plugins.
 

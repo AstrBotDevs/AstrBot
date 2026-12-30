@@ -5,14 +5,23 @@ import json
 import logging
 import shutil
 import sys
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
+import websockets
 import yaml
 from astrbot_plugin import __version__ as sdk_version
+from astrbot_plugin.protocol import (
+    RequestFrame,
+    ResponseFrame,
+    decode_frame,
+    encode_frame,
+)
+from astrbot_plugin.runtime import PluginServer, WebSocketTransport, read_metadata
 from packaging.specifiers import SpecifierSet
 
 from astrbot.core.pipeline.context import PipelineContext
@@ -527,6 +536,165 @@ def test_legacy_data_requires_proven_ownership_and_a_missing_destination(
     assert not current.exists()
     prepare_plugin_data(root, "alice/weather")
     assert not legacy.exists() and (current / "file").read_text() == "old"
+
+
+@pytest.fixture
+def remote_plugin(manager, tmp_path):
+    root = tmp_path / "Remote"
+    write_sdk_plugin(
+        root,
+        "from astrbot_plugin import Star\nclass TestPlugin(Star): pass\n",
+        capabilities=[{"id": "message.receive"}],
+    )
+    config = Path(manager.plugin_config_path) / "sdk_bridge_external.json"
+    original = {
+        "listen": "127.0.0.1:0",
+        "plugins": [{"name": "old", "plugin_id": "test/existing", "token": "private"}],
+    }
+    config.write_text(json.dumps(original), encoding="utf-8")
+    return root, config, original
+
+
+@asynccontextmanager
+async def _remote_review(manager, manifest, mode="reverse"):
+    """Exchange just the pre-initialization frame absent from the pinned SDK."""
+    async with asyncio.timeout(10), AsyncExitStack() as stack:
+        if mode == "reverse":
+            pairing = await manager.begin_remote_plugin(mode)
+            assert await manager.remote_plugin_status(pairing["ticket"]) == {}
+            token = pairing["token"]
+            socket = await stack.enter_async_context(
+                websockets.connect(
+                    f"ws://{pairing['listen']}",
+                    additional_headers={"Authorization": f"Bearer {token}"},
+                    proxy=None,
+                )
+            )
+        else:
+            peers = asyncio.Queue()
+
+            async def accept(socket):
+                peers.put_nowait(socket)
+                await socket.wait_closed()
+
+            server = await stack.enter_async_context(
+                websockets.serve(accept, "127.0.0.1", 0)
+            )
+            url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            token = "forward-secret"
+            pairing = await manager.begin_remote_plugin(mode, url, token)
+            assert set(pairing) == {"ticket"}
+            socket = await peers.get()
+            assert socket.request.headers["Authorization"] == f"Bearer {token}"
+        stack.push_async_callback(manager.cancel_pending_starts)
+        ticket = pairing["ticket"]
+        request = decode_frame(await socket.recv())
+        assert isinstance(request, RequestFrame)
+        assert request.method == "describe" and not request.params
+        await socket.send(encode_frame(ResponseFrame(request.id, manifest)))
+        await asyncio.wait([manager._remote_plugins[ticket].task])
+        status = await manager.remote_plugin_status(ticket)
+        assert token not in json.dumps(status) and "private" not in json.dumps(status)
+        yield socket, ticket, status["permission_review"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["forward", "reverse"])
+async def test_register_remote_plugin(manager, remote_plugin, mode):
+    """Initialize only the reviewed peer and preserve unrelated installations."""
+    root, config, original = remote_plugin
+    manifest = dict(read_metadata(root))
+    manifest["capabilities"]["optional"] = [{"id": "plugin.reload"}]
+    manifest.update(token="untrusted", config_schema_path="private.json")
+    async with _remote_review(manager, manifest, mode) as (socket, ticket, review):
+        assert not star_registry and json.loads(config.read_text()) == original
+        assert review["name"] == "plugin_Remote"
+        grants = {entry["id"]: entry["granted"] for entry in review["capabilities"]}
+        assert grants["message.receive"] and grants["storage.kv"]
+        assert not grants["plugin.reload"]
+        runner = PluginServer(
+            root, transport=WebSocketTransport(socket), data_dir=root / "data"
+        )
+        async with asyncio.TaskGroup() as group:
+            group.create_task(runner.serve())
+            await manager.decide_remote_plugin(ticket, True)
+            (plugin,) = star_registry
+            assert plugin.initialized and plugin.name == "plugin_remote"
+            slot = json.loads(config.read_text())["plugins"][-1]
+            assert slot["plugin_id"] == "astrbot/plugin_remote"
+            assert slot["capabilities"] == ["message.receive"]
+            assert ("url" in slot) == (mode == "forward")
+            assert slot["token"] != "untrusted" and "config_schema_path" not in slot
+            await manager.uninstall_plugin(plugin.name)
+        assert json.loads(config.read_text()) == original
+        assert not manager._runner_pool.listeners
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect", [True, False])
+async def test_remote_review_abandoned(manager, remote_plugin, disconnect):
+    """A cancelled or disconnected review must not initialize or keep its token."""
+    root, config, original = remote_plugin
+    async with _remote_review(manager, read_metadata(root)) as (socket, ticket, _):
+        if disconnect:
+            await socket.close()
+            with pytest.raises(PluginInstallError, match="disconnected"):
+                await manager.decide_remote_plugin(ticket, True)
+        else:
+            await manager.decide_remote_plugin(ticket, False)
+        assert not [frame async for frame in socket]
+        with pytest.raises(PluginInstallError, match="expired"):
+            await manager.decide_remote_plugin(ticket, True)
+        assert not manager._runner_pool.listeners
+        assert not star_registry and json.loads(config.read_text()) == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "permission", "error"),
+    [
+        ("plugin_remote", "plugin.reload", "required"),
+        ("existing", "message.receive", "already installed"),
+        ("saved", "message.receive", "existing configuration"),
+        ("../escape", "message.receive", "metadata"),
+    ],
+)
+async def test_remote_registration_rejects_unsafe_declarations(
+    manager, remote_plugin, name, permission, error
+):
+    """Never forward an old installation's credentials or grant special access."""
+    root, config, original = remote_plugin
+    (config.parent / "saved_config.json").write_text(
+        '{"secret":true}', encoding="utf-8"
+    )
+    manifest = dict(
+        read_metadata(root), name=name, capabilities={"required": [{"id": permission}]}
+    )
+    with pytest.raises(PluginInstallError, match=error):
+        async with _remote_review(manager, manifest) as (_, ticket, _):
+            await manager.decide_remote_plugin(ticket, True)
+    assert not star_registry and json.loads(config.read_text()) == original
+    assert not manager._runner_pool.listeners
+
+
+@pytest.mark.asyncio
+async def test_remote_registration_rolls_back_failed_load(manager, remote_plugin):
+    """A failed initialize must revoke both the staged config and the live socket."""
+    root, config, original = remote_plugin
+    (root / "main.py").write_text(
+        "raise RuntimeError('failed import')\n", encoding="utf-8"
+    )
+    async with _remote_review(manager, read_metadata(root)) as (socket, ticket, _):
+        runner = PluginServer(
+            root, transport=WebSocketTransport(socket), data_dir=root / "data"
+        )
+        async with asyncio.TaskGroup() as group:
+            group.create_task(runner.serve())
+            with pytest.raises(PluginInstallError):
+                await manager.decide_remote_plugin(ticket, True)
+        assert json.loads(config.read_text()) == original
+        assert not star_registry and not star_map and not manager.failed_plugin_dict
+        assert not manager._runner_pool.listeners and not manager._runner_pool.prepared
 
 
 @pytest.mark.asyncio

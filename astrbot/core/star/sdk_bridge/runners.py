@@ -4,14 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
+from urllib.parse import urlsplit
+from uuid import uuid4
 
-from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.errors import HostUnavailable, InvalidRequest
+from astrbot_plugin.protocol import (
+    MAX_FRAME_BYTES,
+    ErrorFrame,
+    RequestFrame,
+    ResponseFrame,
+    decode_frame,
+    encode_frame,
+)
 from astrbot_plugin.runtime import PluginClient, StdioRunner, WebSocketTransport
+from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus, WebSocketException
 
 from astrbot.core import logger
 from astrbot.core.star.plugin_data import plugin_data_dir
@@ -164,8 +177,16 @@ class LocalRunner:
                 self._exchange = None
 
 
+class _RunnerConnect(connect):
+    """Never replay a Runner's bearer token at a redirect target."""
+
+    def process_redirect(self, exc: Exception) -> Exception:
+        """Pass the original upgrade failure back to the caller."""
+        return exc
+
+
 class ExternalRunner:
-    """Accept one authenticated connection per generation on a shared listener."""
+    """Connect to a Runner endpoint or accept its connection on a shared listener."""
 
     transfer_dir = None
     transport = "websocket"
@@ -177,47 +198,204 @@ class ExternalRunner:
         listeners: dict[tuple[str, int], ExternalRunnerListener],
         listen: str,
         token: str,
+        *,
+        url: str | None = None,
     ) -> None:
         """Describe a slot. The external operator owns the process.
 
         Args:
             listeners: Sockets shared by this manager's external installations.
             listen: Host and port of the configured listener.
-            token: Bearer token identifying this slot.
+            token: Bearer token identifying this slot, optional when dialing out.
+            url: Runner endpoint for outbound connections.
+
+        Raises:
+            InvalidRequest: The address or credentials cannot be used safely.
         """
-        if not isinstance(token, str) or not token:
+        if not isinstance(token, str) or (url is None and not token):
             raise InvalidRequest("An external Runner requires a non-empty token")
+        if url is not None:
+            try:
+                if not isinstance(url, str):
+                    raise ValueError
+                parsed = urlsplit(url)
+                if (
+                    parsed.scheme not in {"ws", "wss"}
+                    or not parsed.hostname
+                    or parsed.port == 0
+                    or parsed.username is not None
+                    or "#" in url
+                    or "\\" in url
+                    or not url.isprintable()
+                    or any(char.isspace() for char in url)
+                ):
+                    raise ValueError
+            except ValueError:
+                raise InvalidRequest(
+                    "Use a ws:// or wss:// Runner URL without credentials or a fragment."
+                ) from None
+            if not token.isascii() or not token.isprintable() or " " in token:
+                raise InvalidRequest("Invalid Runner bearer token.")
+        self._url = url
         address, _, port = listen.rpartition(":")
-        self._key = (address or "127.0.0.1", int(port or "6195"))
+        self._key = (address.strip("[]") or "127.0.0.1", int(port or "6195"))
         self._listeners = listeners
         self._token = token
         self._claims: asyncio.Queue[WebSocketTransport] | None = None
         self._connection: WebSocketTransport | None = None
 
-    async def open(self, roots: tuple[Path, ...]) -> None:
+    @property
+    def connected(self) -> bool:
+        """Whether the current WebSocket can be handed to a plugin session."""
+        return self._connection is not None and not self._connection.closed
+
+    async def listen(self) -> str:
+        """Reserve the reverse connection before presenting pairing instructions.
+
+        Returns:
+            The actual bound host and port, including an assigned ephemeral port.
+
+        Raises:
+            InvalidRequest: This Runner uses an outbound connection.
+            HostUnavailable: The listener could not bind the configured address.
+        """
+        if self._url is not None:
+            raise InvalidRequest("An outbound Runner has no local listener.")
+        # Reserve the socket and token before yielding to another installation.
+        listener = self._listeners.get(self._key)
+        if listener is None:
+            listener = ExternalRunnerListener(*self._key)
+            self._listeners[self._key] = listener
+        if self._claims is None:
+            self._claims = listener.register(self._token)
+        try:
+            await listener.start()
+        except BaseException as exc:
+            # A cancelled request may not yet own a pending installation ticket.
+            await self.close(final=True)
+            if not isinstance(exc, OSError):
+                raise
+            raise HostUnavailable(
+                "Cannot bind the Runner listener. Check the address and port."
+            ) from None
+        host = f"[{listener.host}]" if ":" in listener.host else listener.host
+        return f"{host}:{listener.port}"
+
+    async def open(self, roots: tuple[Path, ...] | None = None) -> None:
         """Reserve the slot once and wait for an initial connection or redial.
 
         Args:
-            roots: The single installation assigned to this token.
+            roots: One installation, or None during initial discovery.
 
         Raises:
             InvalidRequest: More than one plugin tried to use the same slot.
+            HostUnavailable: The outbound connection failed or the reviewed peer left.
         """
-        if len(roots) != 1:
+        if roots is not None and len(roots) != 1:
             raise InvalidRequest("An external slot requires one plugin")
+        if self._connection is not None:
+            # Pairing and initialization must use the very same connection.
+            if not self.connected:
+                raise HostUnavailable("The Runner disconnected before initialization.")
+            return
+        if self._url is not None:
+            try:
+                socket = await _RunnerConnect(
+                    self._url,
+                    additional_headers={"Authorization": f"Bearer {self._token}"}
+                    if self._token
+                    else None,
+                    max_size=MAX_FRAME_BYTES + 1,
+                    proxy=None,
+                    open_timeout=10,
+                    # The WebSocket debug trace includes Authorization headers.
+                    logger=logging.Logger("astrbot.runner.websocket", logging.WARNING),
+                )
+            except InvalidStatus as exc:
+                status = exc.response.status_code
+                if 300 <= status < 400:
+                    raise HostUnavailable(
+                        "Runner redirects are disabled. Use the final WebSocket URL."
+                    ) from None
+                if status in {401, 403}:
+                    raise HostUnavailable(
+                        "The Runner rejected authentication. Check its bearer token."
+                    ) from None
+                raise HostUnavailable(
+                    f"Runner rejected the WebSocket upgrade (HTTP {status})."
+                ) from None
+            except TimeoutError:
+                raise HostUnavailable(
+                    "Runner connection timed out after 10 seconds."
+                ) from None
+            except (OSError, WebSocketException, ValueError):
+                raise HostUnavailable(
+                    "Cannot connect to the Runner. Check its URL, network and TLS settings."
+                ) from None
+            self._connection = WebSocketTransport(socket)
+            return
         if self._claims is None:
-            # Reserve the socket and token before yielding to another installation.
-            listener = self._listeners.get(self._key)
-            if listener is None:
-                listener = ExternalRunnerListener(*self._key)
-                self._listeners[self._key] = listener
-            self._claims = listener.register(self._token)
-            await listener.start()
+            await self.listen()
+        assert self._claims is not None
         while True:
             connection = await self._claims.get()
             if not connection.closed:
                 self._connection = connection
                 return
+
+    async def describe(self) -> dict:
+        """Request the SDK manifest before granting access or starting a client.
+
+        Returns:
+            The Runner's raw schema v2 declaration for host-side review.
+
+        Raises:
+            HostUnavailable: The peer disconnected or the request timed out.
+            InvalidRequest: The Runner lacks describe support or sent invalid metadata.
+        """
+        connection = self._connection
+        if connection is None:
+            raise HostUnavailable("The Runner is not connected.")
+        request = RequestFrame(id=f"host:{uuid4().hex}", method="describe")
+        try:
+            async with asyncio.timeout(10):
+                await connection.write(encode_frame(request))
+                data = await connection.read()
+        except TimeoutError:
+            raise HostUnavailable(
+                "Runner metadata request timed out. Check the Runner SDK version."
+            ) from None
+        except (OSError, WebSocketException, HostUnavailable):
+            raise HostUnavailable(
+                "The Runner disconnected while sending metadata."
+            ) from None
+        if data is None:
+            raise HostUnavailable("The Runner disconnected while sending metadata.")
+        try:
+            frame = decode_frame(data)
+        except (InvalidRequest, ValueError, RecursionError):
+            raise InvalidRequest("The Runner sent an invalid metadata frame.") from None
+        if frame.id != request.id:
+            raise InvalidRequest(
+                "The Runner response did not match the metadata request."
+            )
+        if isinstance(frame, ErrorFrame):
+            if frame.code == InvalidRequest.code:
+                raise InvalidRequest(
+                    "The Runner rejected describe. Upgrade its plugin SDK to a version with metadata support."
+                )
+            raise InvalidRequest(
+                "The Runner could not read its plugin metadata. Check metadata.yaml."
+            )
+        if (
+            not isinstance(frame, ResponseFrame)
+            or not isinstance(frame.result, dict)
+            or frame.result.get("schema_version") != 2
+        ):
+            raise InvalidRequest(
+                "Expected an SDK schema v2 plugin manifest from the Runner."
+            )
+        return frame.result
 
     def client(
         self, root: Path, dispatch: HostCapabilityHandler, start_timeout: float

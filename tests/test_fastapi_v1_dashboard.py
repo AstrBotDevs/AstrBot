@@ -833,6 +833,12 @@ async def test_dashboard_demo_mode_applies_to_all_mutation_guards(
     assert account.status == "error" and "demo mode" in account.message
     with pytest.raises(PluginServiceError, match="demo mode"):
         await services.plugins.set_plugin_enabled({"name": "demo"}, enabled=False)
+    with pytest.raises(PluginServiceError, match="demo mode"):
+        await services.plugins.begin_remote_plugin("reverse")
+    with pytest.raises(PluginServiceError, match="demo mode"):
+        await services.plugins.remote_plugin_status("pending")
+    with pytest.raises(PluginServiceError, match="demo mode"):
+        await services.plugins.decide_remote_plugin("pending", True)
     with pytest.raises(SkillsServiceError, match="demo mode"):
         await services.skills.upload_skill(None)
     with pytest.raises(stat_service.StatServiceError, match="demo mode"):
@@ -2451,6 +2457,63 @@ async def test_v1_plugins_accept_api_key(
 
 
 @pytest.mark.asyncio
+async def test_remote_plugin_handshake_protects_credentials_and_permissions(
+    asgi_client, asgi_app, fake_db, tmp_path, monkeypatch
+):
+    """Require plugin scope and never echo credentials or trust caller-supplied grants."""
+    from astrbot.core.star.star_tools import StarTools
+
+    endpoint = "/api/v1/plugins/install/remote"
+    fake_db.add_api_key("reader", scopes=["bot"])
+    fake_db.add_api_key("operator", scopes=["plugin"])
+    headers = {"X-API-Key": "operator"}
+    for suffix, body in (
+        ("", {"mode": "reverse"}),
+        ("/status", {"ticket": "private-ticket"}),
+        ("/decision", {"ticket": "private-ticket", "approve": True}),
+    ):
+        denied = await asgi_client.post(
+            endpoint + suffix, headers={"X-API-Key": "reader"}, json=body
+        )
+        assert denied.status_code == 403
+
+    for suffix, invalid in (
+        ("", {"mode": "reverse", "capabilities": ["message.send"]}),
+        ("", {"token": "private-token"}),
+        ("/status", {"ticket": ["private-ticket"]}),
+        ("/decision", {"ticket": "private-ticket", "approve": "true"}),
+    ):
+        rejected = await asgi_client.post(
+            endpoint + suffix, headers=headers, json=invalid
+        )
+        assert rejected.status_code == 422
+        assert "private-" not in rejected.text
+
+    monkeypatch.setattr(StarTools, "_context", None)
+    manager = PluginManager(SimpleNamespace(), {}, PipInstaller(""))
+    manager.plugin_config_path = str(tmp_path)
+    (tmp_path / "sdk_bridge_external.json").write_text(
+        json.dumps({"listen": "127.0.0.1:0"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(asgi_app.state.services.plugins, "plugin_manager", manager)
+    started = await asgi_client.post(
+        endpoint, headers=headers, json={"mode": "reverse"}
+    )
+    ticket = {"ticket": started.json()["data"]["ticket"]}
+    pending = await asgi_client.post(endpoint + "/status", headers=headers, json=ticket)
+    cancelled = await asgi_client.post(
+        endpoint + "/decision", headers=headers, json={**ticket, "approve": False}
+    )
+    for response in (started, pending, cancelled):
+        assert response.json()["status"] == "ok"
+        assert response.headers["Cache-Control"] == "no-store"
+    assert started.json()["data"]["token"]
+    assert pending.json()["data"] == cancelled.json()["data"] == {}
+    replay = await asgi_client.post(endpoint + "/status", headers=headers, json=ticket)
+    assert replay.json()["status"] == "error"
+
+
+@pytest.mark.asyncio
 async def test_v1_plugin_enabled_patch_calls_service(
     asgi_client: httpx.AsyncClient,
     fake_core_lifecycle,
@@ -3101,7 +3164,7 @@ async def test_plugin_service_bind_market_source_validates_and_persists(
     monkeypatch: pytest.MonkeyPatch,
 ):
     plugin_service = asgi_app.state.services.plugins
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="astrbot_plugin_demo",
         root_dir_name="astrbot_plugin_demo",
         repo="https://github.com/AstrBotDevs/astrbot-plugin-demo",
@@ -3169,7 +3232,7 @@ async def test_plugin_service_bind_repo_source_persists_github_method(
     monkeypatch: pytest.MonkeyPatch,
 ):
     plugin_service = asgi_app.state.services.plugins
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="astrbot_plugin_demo",
         root_dir_name="astrbot_plugin_demo",
         repo="https://github.com/AstrBotDevs/astrbot-plugin-demo",
@@ -3216,7 +3279,7 @@ async def test_plugin_service_bind_market_source_rejects_repo_mismatch(
     monkeypatch: pytest.MonkeyPatch,
 ):
     plugin_service = asgi_app.state.services.plugins
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="astrbot_plugin_demo",
         root_dir_name="astrbot_plugin_demo",
         repo="https://github.com/AstrBotDevs/astrbot-plugin-demo",
@@ -3364,7 +3427,7 @@ def test_plugin_service_missing_install_source_is_implicit_for_display(
     asgi_app: FastAPI,
 ):
     plugin_service = asgi_app.state.services.plugins
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="astrbot_plugin_demo",
         root_dir_name="astrbot_plugin_demo",
         repo="https://github.com/AstrBotDevs/astrbot-plugin-demo",
@@ -3381,6 +3444,15 @@ def test_plugin_service_missing_install_source_is_implicit_for_display(
     assert record["name"] == "astrbot_plugin_demo"
     assert record["marketplace_name"] == "astrbot-plugin-demo"
 
+    plugin._external = True
+    assert plugin_service.resolve_effective_plugin_install_source(plugin, {}) is None
+    assert (
+        plugin_service.resolve_effective_plugin_install_source(
+            plugin, {plugin.name: record}
+        )
+        is None
+    )
+
 
 @pytest.mark.asyncio
 async def test_plugin_service_update_missing_source_requires_selection(
@@ -3388,7 +3460,7 @@ async def test_plugin_service_update_missing_source_requires_selection(
     monkeypatch: pytest.MonkeyPatch,
 ):
     plugin_service = asgi_app.state.services.plugins
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="astrbot_plugin_demo",
         root_dir_name="astrbot_plugin_demo",
         repo="https://github.com/AstrBotDevs/astrbot-plugin-demo",
@@ -3417,7 +3489,7 @@ async def test_plugin_service_update_github_source_uses_plugin_repo(
     monkeypatch: pytest.MonkeyPatch,
 ):
     plugin_service = asgi_app.state.services.plugins
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="astrbot_plugin_demo",
         root_dir_name="astrbot_plugin_demo",
         repo="https://github.com/AstrBotDevs/astrbot-plugin-demo",

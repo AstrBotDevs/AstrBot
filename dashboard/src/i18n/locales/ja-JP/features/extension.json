@@ -289,6 +289,24 @@
       "downloadSource": "次の場所からプラグインパッケージをインストールします：",
       "repositorySecurityWarning": "AstrBot は、コードリポジトリからダウンロードしたプラグインの安全性を保証できません。信頼できる配布元であることを確認してからインストールしてください。"
     },
+    "remote": {
+      "title": "リモートプラグイン",
+      "forward": "順方向接続",
+      "reverse": "逆方向接続",
+      "forwardHint": "SDK Runner の URL を入力してください。AstrBot が接続し、プラグインが要求する権限を表示します。",
+      "reverseHint": "SDK Runner から AstrBot に接続します。トークンを生成して Runner に設定し、起動後にこの画面で権限を確認してください。",
+      "invalidUrl": "ws:// または wss:// の URL を入力し、トークンは別に指定してください。",
+      "token": "トークン（任意）",
+      "connect": "接続",
+      "generate": "トークンを生成",
+      "connecting": "接続してプラグイン情報を取得中…",
+      "waiting": "Runner の接続を待っています。5 分以内に承認してください。",
+      "tokenHint": "トークンを保存し、Runner 側で次の環境変数に設定してください。",
+      "start": "プラグインのディレクトリで Runner を起動し、AstrBot の待ち受けアドレス {listen} に接続してください。",
+      "failed": "リモートプラグインに接続できませんでした。",
+      "notice": "これらの権限によりリモート Runner は AstrBot のデータにアクセスできます。プラグインとサーバーの両方を信頼できる場合のみ承認してください。",
+      "installed": "リモートプラグインをインストールしました。"
+    },
     "update": {
       "title": "プラグインを更新",
       "sectionTitle": "更新",

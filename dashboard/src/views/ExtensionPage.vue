@@ -4,6 +4,7 @@ import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
 import UninstallConfirmDialog from "@/components/shared/UninstallConfirmDialog.vue";
 import PluginInstallReview from "@/components/extension/PluginInstallReview.vue";
+import RemotePluginInstall from "@/components/extension/RemotePluginInstall.vue";
 import PluginUpdateChangelog from "./extension/PluginUpdateChangelog.vue";
 import { useExtensionPage } from "./extension/useExtensionPage";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
@@ -28,6 +29,7 @@ const PluginDetailPage = defineAsyncComponent(
 );
 
 const pageState = useExtensionPage(props.initialTab);
+const remoteInstall = ref(null);
 const { pluginName, pluginDesc } = usePluginI18n();
 
 const {
@@ -689,11 +691,12 @@ const updateDialogPluginLogo = computed(() => {
       :review="installReview"
       :submitting="installSubmitting"
       install-step
+      :remote="uploadTab === 'remote'"
       @back="discardInstallReview"
       @decide="$event ? confirmInstall() : closeInstallDialog()"
     />
     <v-card v-else>
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6">
+      <v-card-title class="text-h3 pa-4 pb-0 pl-6 text-wrap">
         <span id="install-title">
           {{ tm(marketInstallLink?.needsSource ? "market.addSource" : "dialogs.install.title") }}
         </span>
@@ -847,12 +850,18 @@ const updateDialogPluginLogo = computed(() => {
         </div>
 
         <template v-else>
-          <v-tabs v-model="uploadTab" color="primary" :disabled="installSubmitting">
+          <v-tabs
+            v-model="uploadTab"
+            color="primary"
+            class="install-tabs"
+            :disabled="installSubmitting"
+          >
             <v-tab value="file">{{ tm("dialogs.install.fromFile") }}</v-tab>
             <v-tab value="url">{{ tm("dialogs.install.fromUrl") }}</v-tab>
+            <v-tab value="remote">{{ tm("dialogs.remote.title") }}</v-tab>
           </v-tabs>
 
-          <v-window v-model="uploadTab" class="mt-4">
+          <v-window v-model="uploadTab" class="mt-4" :disabled="installSubmitting">
             <v-window-item value="file">
               <div class="d-flex flex-column align-center justify-center pa-4">
                 <v-file-input
@@ -996,6 +1005,14 @@ const updateDialogPluginLogo = computed(() => {
                 ></ProxySelector>
               </div>
             </v-window-item>
+            <v-window-item value="remote">
+              <RemotePluginInstall
+                v-if="dialog && uploadTab === 'remote'"
+                ref="remoteInstall"
+                v-model:submitting="installSubmitting"
+                @review="installReview = $event"
+              />
+            </v-window-item>
           </v-window>
         </template>
       </v-card-text>
@@ -1007,9 +1024,23 @@ const updateDialogPluginLogo = computed(() => {
           variant="text"
           :disabled="installSubmitting || marketInstallLink?.saving"
           @click="closeInstallDialog"
-        >{{ tm("buttons.cancel") }}</v-btn>
+        >
+          {{ tm("buttons.cancel") }}
+        </v-btn>
         <v-btn
-          v-if="marketInstallLink && !selectedMarketInstallPlugin"
+          v-if="uploadTab === 'remote'"
+          v-show="!remoteInstall?.pending"
+          type="submit"
+          form="connect-remote-plugin"
+          color="primary"
+          variant="tonal"
+          :loading="installSubmitting"
+          :disabled="!remoteInstall?.canConnect"
+        >
+          {{ tm(remoteInstall?.mode === "reverse" ? "dialogs.remote.generate" : "dialogs.remote.connect") }}
+        </v-btn>
+        <v-btn
+          v-else-if="marketInstallLink && !selectedMarketInstallPlugin"
           v-show="!marketInstallLink.loading && (marketInstallLink.needsSource || marketInstallLink.error)"
           color="primary"
           variant="tonal"
@@ -1355,6 +1386,30 @@ const updateDialogPluginLogo = computed(() => {
 <style scoped>
 #install-title {
   font-size: 1.0625rem;
+}
+
+.install-tabs :deep(.v-slide-group__content) {
+  flex-basis: 100%;
+}
+
+.install-tabs .v-tab {
+  flex-shrink: 1;
+  min-width: 0;
+  padding-inline: 10px;
+}
+
+.install-tabs :deep(.v-btn__content) {
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.25;
+}
+
+@media (max-width: 500px) {
+  .install-tabs .v-tab {
+    font-size: 0.75rem;
+    padding-inline: 5px;
+    flex-grow: 1;
+  }
 }
 
 .plugin-config-form {

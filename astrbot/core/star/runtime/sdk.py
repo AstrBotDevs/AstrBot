@@ -131,7 +131,8 @@ class SDKPluginRuntime:
                 raise InvalidRequest(
                     f"Unexpected Runner identity for {self.host.plugin_id}"
                 )
-            self.metadata.name = current.name
+            # Keep the host's registered name stable for clients that listed
+            # this plugin before the external Runner connected.
             self.metadata.version = current.version
         elif self._handshake != current:
             raise InvalidRequest(
