@@ -541,7 +541,11 @@ async def test_closing_consumed_wakeup_does_not_duplicate_next_delivery(environm
 
 
 @pytest.mark.asyncio
-async def test_dropped_wakeup_retries_only_when_a_new_result_arrived(environment):
+@pytest.mark.parametrize("shutdown", [False, True])
+async def test_dropped_wakeup_retries_new_results_unless_shutting_down(
+    environment, shutdown
+):
+    from astrbot.core.event_bus import EventBus
     from astrbot.core.pipeline.scheduler import send_closing_frame
 
     env = environment
@@ -555,6 +559,13 @@ async def test_dropped_wakeup_retries_only_when_a_new_result_arrived(environment
     )
     await env.service._workers[agent["agent_id"]]
     assert queue.empty()
+
+    if shutdown:
+        queue.put_nowait(first)
+        await EventBus(queue, {}, env.context.astrbot_config_mgr).close()
+        await asyncio.gather(*list(env.service.delivery._notifications.values()))
+        assert queue.empty()
+        return
 
     await send_closing_frame(first, unwinding=True)
     second = await asyncio.wait_for(queue.get(), 3)

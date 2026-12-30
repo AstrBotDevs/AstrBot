@@ -271,6 +271,9 @@ class AgentResultDelivery:
             if self._notifications.get(key) is not owner:
                 return
             self._notifications.pop(key)
+            if event.get_extra("_dispatch_cancelled"):
+                # The bus is draining this platform or shutting down.
+                return
             # A later result may have missed its scheduling pass while we held
             # the slot. Never retry just because this same batch was dropped.
             if any(

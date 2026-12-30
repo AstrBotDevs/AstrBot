@@ -66,6 +66,7 @@ class EventBus:
                     getattr(event, "targetless", False) is not True
                     and event.get_platform_id() in self.stopped_platforms
                 ):
+                    event.set_extra("_dispatch_cancelled", True)
                     event.trace.record("pipeline_end", status="cancelled")
                     continue
                 original_umo = event.unified_msg_origin
@@ -116,10 +117,12 @@ class EventBus:
         dropped: list[AstrMessageEvent] = []
         while not self.event_queue.empty():
             event = self.event_queue.get_nowait()
+            event.set_extra("_dispatch_cancelled", True)
             event.trace.record("pipeline_end", status="cancelled")
             dropped.append(event)
         pending = list(self._pending_tasks.items())
-        for task, _ in pending:
+        for task, event in pending:
+            event.set_extra("_dispatch_cancelled", True)
             task.cancel()
         try:
             await asyncio.gather(*(task for task, _ in pending), return_exceptions=True)
@@ -146,6 +149,7 @@ class EventBus:
                 getattr(event, "targetless", False) is not True
                 and event.get_platform_id() == platform_id
             ):
+                event.set_extra("_dispatch_cancelled", True)
                 event.trace.record("pipeline_end", status="cancelled")
                 dropped.append(event)
             else:
@@ -158,7 +162,8 @@ class EventBus:
             if getattr(event, "targetless", False) is not True
             and event.get_platform_id() == platform_id
         ]
-        for task, _ in pending:
+        for task, event in pending:
+            event.set_extra("_dispatch_cancelled", True)
             if not task.done():
                 task.cancel()
         try:
