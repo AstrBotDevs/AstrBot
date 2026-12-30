@@ -178,7 +178,7 @@ The page title and section navigation stay fixed while only the settings pane on
 
 Blue dots mark edited fields. The floating bar at the bottom counts unsaved changes across General, Network, and Security. Switch between sections and select **Save changes** or press `Ctrl+S` (`⌘+S` on macOS) to save them together. **Discard changes** restores the last saved values across all sections. When you leave the settings page, you can save, discard, or keep editing.
 
-Appearance preferences and the GitHub proxy address take effect immediately in the current browser. Restart AstrBot if prompted after saving.
+Appearance preferences and the GitHub proxy address take effect immediately in the current browser. Restart AstrBot if prompted after saving. The reminder stays visible when you return or refresh until AstrBot restarts or you save the original values again.
 
 Backups under `Maintenance` include session aliases, model usage statistics, OpenAPI access keys, and MCP server configuration. Workspace files require a separate backup. TOTP trusted devices are excluded; replacing data from a backup clears existing device trust and requires device verification again. Older backups cannot recover data they did not include: export a new backup from the original instance before migrating. If a backup has no MCP configuration, the target instance's MCP configuration is kept.
 

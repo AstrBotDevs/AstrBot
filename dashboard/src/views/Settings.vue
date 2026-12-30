@@ -932,6 +932,15 @@ const formatDate = (value) => {
     return dt.toLocaleString();
 };
 
+const updateServerClock = (data) => {
+    const parsedServerTime = Date.parse(data.server_utc_time);
+    const parsedUtcOffset = Number(data.server_utc_offset_minutes);
+    serverUtcEpochMs.value = Number.isNaN(parsedServerTime) ? null : parsedServerTime;
+    serverUtcOffsetMinutes.value = Number.isFinite(parsedUtcOffset) ? parsedUtcOffset : null;
+    serverClockAnchorMs.value = serverUtcEpochMs.value === null ? null : performance.now();
+    serverClockTickMs.value = serverClockAnchorMs.value;
+};
+
 const loadSystemConfig = async () => {
     systemConfigLoading.value = true;
     try {
@@ -940,14 +949,10 @@ const loadSystemConfig = async () => {
             showToast(res.data.message || tm('systemConfig.messages.loadFailed'), 'error');
             return;
         }
-        settingsDraft.load(res.data.data?.config || {});
-        systemConfigMetadata.value = res.data.data?.metadata || {};
-        const parsedServerTime = Date.parse(res.data.data?.server_utc_time || '');
-        const parsedUtcOffset = Number(res.data.data?.server_utc_offset_minutes);
-        serverUtcEpochMs.value = Number.isNaN(parsedServerTime) ? null : parsedServerTime;
-        serverUtcOffsetMinutes.value = Number.isFinite(parsedUtcOffset) ? parsedUtcOffset : null;
-        serverClockAnchorMs.value = serverUtcEpochMs.value === null ? null : performance.now();
-        serverClockTickMs.value = serverClockAnchorMs.value;
+        const data = res.data.data;
+        settingsDraft.load(data.config, data.restart_required);
+        systemConfigMetadata.value = data.metadata;
+        updateServerClock(data);
     } catch (error) {
         showToast(error?.response?.data?.message || tm('systemConfig.messages.loadFailed'), 'error');
     } finally {
@@ -982,11 +987,22 @@ const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPro
         }
         const requestConfig = {
             headers,
-            validateStatus: (status) => (status >= 200 && status < 300) || status === 401
+            validateStatus: status => (status >= 200 && status < 300) || status === 401
         };
-        const res = await systemConfigApi.update(configPayload, requestConfig);
+        let res;
+        try {
+            res = await systemConfigApi.update(configPayload, requestConfig);
+        } catch (error) {
+            if (error?.response && error.response.status < 500) throw error;
+            // A dropped response can hide a committed write. Never replay it blindly.
+            const check = await systemConfigApi.get();
+            if (check.data.status !== 'ok') throw error;
+            if (!settingsDraft.wasApplied(configPayload, check.data.data.config)) throw error;
+            res = check;
+        }
 
         if (res.status === 401 && res.data?.data?.totp_required) {
+            if (!systemConfigHasChanges.value) return;
             if (allow2faPrompt && !headers['X-2FA-Code']) {
                 configSavePendingData.value = configPayload;
                 configSave2faError.value = '';
@@ -1007,27 +1023,10 @@ const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPro
         configSavePendingData.value = null;
         configSave2faDialogVisible.value = false;
         configSave2faError.value = '';
-        const timezoneChanged = settingsDraft.saved.value.timezone !== configPayload.timezone;
-        settingsDraft.markSaved(configPayload);
-        // The API appends connectivity warnings to the success message.
+        settingsDraft.markSaved(configPayload, res.data.data.restart_required);
+        updateServerClock(res.data.data);
         const warning = res.data.message?.match(/⚠[\s\S]*/u);
         if (warning) showToast(warning[0], 'warning');
-        if (timezoneChanged) {
-            serverUtcEpochMs.value = null;
-            try {
-                const timeRes = await systemConfigApi.get();
-                if (timeRes.data.status === 'ok') {
-                    const parsedServerTime = Date.parse(timeRes.data.data?.server_utc_time || '');
-                    const parsedUtcOffset = Number(timeRes.data.data?.server_utc_offset_minutes);
-                    serverUtcEpochMs.value = Number.isNaN(parsedServerTime) ? null : parsedServerTime;
-                    serverUtcOffsetMinutes.value = Number.isFinite(parsedUtcOffset) ? parsedUtcOffset : null;
-                    serverClockAnchorMs.value = serverUtcEpochMs.value === null ? null : performance.now();
-                    serverClockTickMs.value = serverClockAnchorMs.value;
-                }
-            } catch {
-                // Keep the preview hidden until the backend time can be confirmed.
-            }
-        }
         if (!systemConfigHasChanges.value) {
             clearTimeout(savedTimer);
             recentlySaved.value = true;
@@ -1063,9 +1062,11 @@ const finishLeave = (allow) => {
 };
 
 onBeforeRouteLeave(() => {
-    if (systemConfigSaving.value || configSave2faDialogVisible.value || resolveLeave) return false;
-    if (!systemConfigHasChanges.value) return true;
-    leaveDialogOpen.value = true;
+    if (configSave2faDialogVisible.value) return false;
+    if (!systemConfigSaving.value && !systemConfigHasChanges.value) return true;
+    // A second navigation supersedes the first while a save is in flight.
+    resolveLeave?.(false);
+    leaveDialogOpen.value = !systemConfigSaving.value;
     return new Promise(resolve => { resolveLeave = resolve; });
 });
 
