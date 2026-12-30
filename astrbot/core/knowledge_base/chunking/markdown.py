@@ -19,13 +19,14 @@ class _Section:
     heading_path: list[str]
     text: str
     has_body: bool
+    title: str = ""
 
 
 class MarkdownChunker(BaseChunker):
     """Markdown 感知分块器
 
     按照 Markdown 标题层级切分文档，每个章节作为独立的 chunk。
-    超长章节中的表格按完整数据行分块，每块保留表头和分隔行。
+    超长章节中的表格优先按完整数据行分块，预算允许时重复表头和分隔行。
     子章节可选继承父级标题作为上下文前缀。
     """
 
@@ -122,6 +123,8 @@ class MarkdownChunker(BaseChunker):
     ) -> list[tuple[str, bool, list[str], bool]]:
         """Convert parsed sections to (content, has_body, heading_path, is_continuation)."""
         raw_chunks: list[tuple[str, bool, list[str], bool]] = []
+        # Reserve at least a quarter of each chunk for new content.
+        min_content_size = (chunk_size + 3) // 4
 
         for section in sections:
             section_text = section.text
@@ -129,47 +132,54 @@ class MarkdownChunker(BaseChunker):
             has_body = section.has_body
 
             if (
-                len(self._build_context_prefix(heading_path) + section_text)
+                len(self._build_context_prefix(heading_path)) + len(section_text)
                 <= chunk_size
             ):
                 raw_chunks.append((section_text.strip(), has_body, heading_path, False))
                 continue
 
-            # Split oversized sections after reserving room for the heading prefix.
-            available_size = chunk_size - self._estimate_prefix_length(heading_path)
-            effective_chunk_size = max(1, chunk_size // 4, available_size)
-            effective_overlap = (
-                min(
-                    (chunk_overlap * effective_chunk_size) // chunk_size,
-                    effective_chunk_size - 1,
-                )
-                if effective_chunk_size < chunk_size
-                else chunk_overlap
-            )
+            prose_size = chunk_size - self._estimate_prefix_length(heading_path)
+            if prose_size < min_content_size:
+                heading_path = []
+                prose_size = chunk_size
+            prose_overlap = chunk_overlap * prose_size // chunk_size
+
+            # Unlike prose, a table continuation has no heading line of its own.
+            table_path = [*heading_path, section.title] if section.title else []
+            table_size = chunk_size - self._estimate_prefix_length(table_path)
+            mark_continuation = table_size >= min_content_size
+            if not mark_continuation:
+                # Keep the current title in preference to ancestors and the marker.
+                title = section.title[: max(0, chunk_size - min_content_size - 2)]
+                table_path = [title] if title else []
+                table_size = chunk_size - len(self._build_context_prefix(table_path))
 
             continuation = False
-            for block, is_table in self._iter_blocks(section_text, available_size):
-                path = heading_path
+            for block, is_table in self._iter_blocks(
+                section_text, table_size, min_content_size
+            ):
                 if is_table:
-                    # Omit optional context if even one row cannot fit alongside it.
-                    if len(block) > available_size:
-                        path = []
-                    sub_chunks = [block]
-                else:
-                    sub_chunks = await self._fallback_chunker.chunk(
-                        block,
-                        chunk_size=effective_chunk_size,
-                        chunk_overlap=effective_overlap,
+                    raw_chunks.append(
+                        (block, True, table_path, continuation and mark_continuation)
                     )
+                    continuation = True
+                    continue
 
+                sub_chunks = await self._fallback_chunker.chunk(
+                    block,
+                    chunk_size=prose_size,
+                    chunk_overlap=prose_overlap,
+                )
                 for sub_chunk in sub_chunks:
-                    raw_chunks.append((sub_chunk, True, path, continuation))
+                    raw_chunks.append((sub_chunk, True, heading_path, continuation))
                     continuation = True
 
         return raw_chunks
 
-    def _iter_blocks(self, text: str, table_size: int) -> Iterator[tuple[str, bool]]:
-        """Yield prose for recursive splitting and complete table chunks."""
+    def _iter_blocks(
+        self, text: str, table_size: int, min_content_size: int
+    ) -> Iterator[tuple[str, bool]]:
+        """Yield prose for recursive splitting and size-bounded table chunks."""
         start = 0
         for table_start, table_end in self._find_table_ranges(text):
             prose = text[start:table_start].strip("\r\n")
@@ -177,19 +187,32 @@ class MarkdownChunker(BaseChunker):
                 yield prose, False
 
             header, separator, *rows = text[table_start:table_end].splitlines()
-            # Only the header and separator overlap between table chunks.
-            prefix = f"{header}\n{separator}"
-            block = [prefix]
-            length = len(prefix)
+            prefix = f"{header}\n{separator}\n"
+            # If repeating the header would crowd out data, emit it like a row once.
+            if table_size - len(prefix) < min_content_size:
+                rows.insert(0, prefix[:-1])
+                prefix = ""
+
+            row_size = table_size - len(prefix)
+            block = []
+            length = 0
             for row in rows:
-                # Always keep at least one whole row, even if it exceeds the budget.
-                if len(block) > 1 and length + 1 + len(row) > table_size:
-                    yield "\n".join(block), True
-                    block = [prefix]
-                    length = len(prefix)
+                if block and length + len(row) > row_size:
+                    yield prefix + "\n".join(block), True
+                    block = []
+                    length = 0
+                if len(row) > row_size:
+                    # Balance non-overlapping slices to avoid a tiny trailing fragment.
+                    parts = (len(row) + row_size - 1) // row_size
+                    for i in range(parts):
+                        left = len(row) * i // parts
+                        right = len(row) * (i + 1) // parts
+                        yield prefix + row[left:right], True
+                    continue
                 block.append(row)
-                length += 1 + len(row)
-            yield "\n".join(block), True
+                length += len(row) + 1
+            if block:
+                yield prefix + "\n".join(block), True
             start = table_end
 
         tail = text[start:].lstrip("\r\n") if start else text
@@ -197,7 +220,7 @@ class MarkdownChunker(BaseChunker):
             yield tail, False
 
     def _find_table_ranges(self, text: str) -> list[tuple[int, int]]:
-        """Locate GFM tables with at least one data row outside fenced code."""
+        """Locate tables with at least one data row outside code blocks."""
         if "|" not in text:
             return []
 
@@ -213,8 +236,10 @@ class MarkdownChunker(BaseChunker):
         for line in lines:
             while fence is not None and fence[1] <= offset:
                 fence = next(fences, None)
-            if "|" not in line.replace(r"\|", "") or (
-                fence is not None and fence[0] <= offset
+            if (
+                (fence is not None and fence[0] <= offset)
+                or re.match(r" {4}| {0,3}\t", line)
+                or "|" not in line.replace(r"\|", "")
             ):
                 if table_start is not None and offset > body_start:
                     ranges.append((table_start, offset))
@@ -226,7 +251,7 @@ class MarkdownChunker(BaseChunker):
                     header = previous.replace(r"\|", "").strip()
                     header = header.removeprefix("|").removesuffix("|")
                     if header.count("|") + 1 == len(cells) and all(
-                        re.fullmatch(r":?-+:?", cell.strip()) for cell in cells
+                        re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells
                     ):
                         table_start = offset - len(previous)
                         body_start = offset + len(line)
@@ -425,6 +450,7 @@ class MarkdownChunker(BaseChunker):
                     heading_path=heading_path,
                     text=section_text,
                     has_body=bool(body),
+                    title=heading["title"],
                 )
             )
 
@@ -434,7 +460,7 @@ class MarkdownChunker(BaseChunker):
     def _find_fenced_code_ranges(text: str) -> list[tuple[int, int]]:
         """找到所有围栏代码块的 (start, end) 范围"""
         ranges: list[tuple[int, int]] = []
-        fence_pattern = re.compile(r"^(`{3,}|~{3,})(.*)", re.MULTILINE)
+        fence_pattern = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)", re.MULTILINE)
         matches = list(fence_pattern.finditer(text))
 
         i = 0

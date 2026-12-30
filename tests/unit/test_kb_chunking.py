@@ -38,8 +38,13 @@ async def test_markdown_chunker_heading_merge_depth_and_overlap():
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_keeps_fence_with_info_string_inside_code() -> None:
-    example = "# Example\n```markdown\n```python\n# code comment\nprint(1)\n```"
+@pytest.mark.parametrize("indent", ["", "  "])
+async def test_markdown_chunker_keeps_fence_with_info_string_inside_code(
+    indent: str,
+) -> None:
+    example = (
+        f"# Example\n```markdown\n```python\n# code comment\nprint(1)\n{indent}```"
+    )
     following = "# Next section\nMore text"
 
     chunks = await MarkdownChunker().chunk(f"{example}\n\n{following}")
@@ -76,29 +81,52 @@ async def test_markdown_chunker_keeps_weapon_table_rows_with_headers() -> None:
     actual_rows = []
     for chunk in chunks:
         assert len(chunk) <= 120
-        lines = [
-            line
-            for line in chunk.splitlines()
-            if line and line not in (title, intro, note)
-        ]
-        if lines:
-            assert all(line.startswith("|") for line in lines)
-            assert lines[:2] == [header, separator]
-            assert len(lines) > 2
-            actual_rows.extend(lines[2:])
+        if chunk in (f"{title}\n{intro}", note):
+            continue
+        context, body = chunk.split("\n\n", 1)
+        assert context == f"... {title.removeprefix('# ')}"
+        lines = body.splitlines()
+        assert all(line.startswith("|") for line in lines)
+        assert lines[:2] == [header, separator]
+        assert len(lines) > 2
+        actual_rows.extend(lines[2:])
     assert actual_rows == rows
     assert intro in chunks[0] and note in chunks[-1]
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_keeps_oversized_table_row_intact() -> None:
-    header = "| 名称 | 说明 |\n| --- | --- |"
-    rows = [f"| 甲 | {'长文本' * 60} |", "| 乙 | 短文本 |"]
+@pytest.mark.parametrize("width", [52, 4096])
+async def test_markdown_chunker_bounds_table_header_repetition(width: int) -> None:
+    header = f"|{'H' * width}|\n|---|"
+    rows = [f"|{i}|" for i in range(200)]
     doc = "\n".join([header, *rows])
+
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=10).chunk(doc)
+
+    assert all(len(chunk) <= 64 for chunk in chunks)
+    assert sum(map(len, chunks)) <= len(doc)
+    output = "\n".join(chunks)
+    assert output.count("H") == width
+    assert output.endswith("\n".join(rows))
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_splits_only_oversized_table_rows() -> None:
+    prefix = "| 名称 | 说明 |\n| --- | --- |\n"
+    exact = f"| 甲 | {'文本' * 43} |"
+    # One character over two full chunks must not leave a lone pipe.
+    oversized = f"| 乙 | {'长文本' * 60}！ |"
+    short = "| 丙 | 短文本 |"
+    doc = prefix + "\n".join([exact, oversized, short])
 
     chunks = await MarkdownChunker(chunk_size=120, chunk_overlap=20).chunk(doc)
 
-    assert chunks == [f"{header}\n{row}" for row in rows]
+    assert all(len(chunk) <= 120 and chunk.startswith(prefix) for chunk in chunks)
+    assert chunks[0] == prefix + exact
+    assert chunks[-1] == prefix + short
+    parts = [chunk.removeprefix(prefix) for chunk in chunks[1:-1]]
+    assert "".join(parts) == oversized
+    assert all(part.strip(" |") for part in parts)
 
 
 @pytest.mark.asyncio
@@ -107,13 +135,59 @@ async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
     rows = ["甲 | 123456", "乙 | 123456", "丙 | " + "长" * 16]
     doc = "\n".join(["# 配装推荐", "## 武器", header, *rows])
 
-    chunks = await MarkdownChunker(chunk_size=42, chunk_overlap=10).chunk(doc)
+    chunker = MarkdownChunker(chunk_size=56, chunk_overlap=10)
+    chunks = await chunker.chunk(doc)
 
-    # Two short rows fit together only without context. The last fits only alone.
+    # The first two rows exactly fill the budget with one copy of the full path.
+    context = "... 配装推荐 > 武器\n\n"
+    prefix = f"{context}{header}\n"
+    assert all(len(chunk) <= 56 for chunk in chunks)
+    assert chunks[1:] == [prefix + "\n".join(rows[:2]), prefix + rows[2]]
+
+    # At the original budget the combined prefixes would leave only seven
+    # characters for data. Keep the heading and emit the table header once.
+    chunks = await chunker.chunk(doc, chunk_size=42)
     assert all(len(chunk) <= 42 for chunk in chunks)
-    assert any(f"... 配装推荐\n\n{header}" in chunk for chunk in chunks)
-    for row in rows:
-        assert any(f"{header}\n{row}" in chunk for chunk in chunks)
+    assert chunks[1:] == [
+        context + header,
+        context + "\n".join(rows[:2]),
+        context + rows[2],
+    ]
+
+    # A long ancestor must not displace the current section title.
+    chunks = await chunker.chunk(doc.replace("配装推荐", "A" * 35))
+    assert all(len(chunk) <= 56 for chunk in chunks)
+    assert chunks[1:] == [
+        f"武器\n\n{header}\n" + "\n".join(rows[:2]),
+        f"武器\n\n{header}\n{rows[2]}",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("indent", "fence", "separator"),
+    [
+        (" ", "```", "| --- | --- |"),
+        ("   ", "~~~", "| --- | --- |"),
+        ("    ", "", "| --- | --- |"),
+        ("", "", "| - | --- |"),
+        ("", "", "| --- | :--: |"),
+    ],
+)
+async def test_markdown_chunker_skips_table_lookalikes(
+    indent: str, fence: str, separator: str
+) -> None:
+    lines = ["| A | B |", separator, *(f"| {i} | data |" for i in range(8))]
+    if fence:
+        doc = f"{indent}{fence}md\n" + "\n".join(lines) + f"\n{indent}{fence}"
+    else:
+        doc = "\n".join(indent + line for line in lines)
+
+    chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
+
+    assert chunks == await RecursiveCharacterChunker(
+        chunk_size=48, chunk_overlap=0
+    ).chunk(doc)
 
 
 @pytest.mark.asyncio
