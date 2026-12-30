@@ -25,6 +25,7 @@
             "openai": "Поддерживаются все провайдеры, совместимые с OpenAI API.",
             "kimi_code": "Специальная интеграция Kimi CodingPlan / Kimi Code с отдельной совместимой адаптацией Anthropic API.",
             "opencode_go": "Интеграция подписки OpenCode Go. Список моделей загружается из Go API динамически, текстовые запросы отправляются через OpenAI Chat Completions API.",
+            "protoface": "Подключение текстовых моделей Protoface через OpenAI-совместимый API.",
             "vllm_rerank": "Также поддерживает Jina AI, Cohere, PPIO и другие.",
             "default": "Преобразование речи в текст"
         },

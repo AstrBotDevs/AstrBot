@@ -56,6 +56,7 @@ export function getProviderIcon(type) {
     "volcengine": 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/volcengine-color.svg',
     'huggingface': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/huggingface.svg',
     'opencode': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/opencode.svg',
+    'protoface': 'https://framerusercontent.com/images/vDtkGLRJlmRYkxEUOBtoOxlJ5w.png',
   };
   return icons[type] || '';
 }
@@ -98,6 +99,7 @@ export function isMonochromeProviderIcon(type) {
     'vllm',
     'huggingface',
     'opencode',
+    'protoface',
     'coze',
     'deerflow'
   ].includes(type);
@@ -117,6 +119,8 @@ export function getProviderDescription(template, name, tm) {
     return tm('providers.description.kimi_code');
   } else if (template.type === 'opencode_go_chat_completion') {
     return tm('providers.description.opencode_go');
+  } else if (template.provider === 'protoface') {
+    return tm('providers.description.protoface');
   } else if (name === 'vLLM Rerank') {
     return tm('providers.description.vllm_rerank', { type: template.type });
   }
