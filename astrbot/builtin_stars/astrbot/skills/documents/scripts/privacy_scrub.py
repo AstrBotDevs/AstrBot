@@ -36,7 +36,6 @@ def _scrub_xml(name: str, content: bytes) -> bytes:
         remove_comments=True,
         remove_pis=True,
         resolve_entities=False,
-        huge_tree=True,
     )
     root = etree.fromstring(content, parser)
     if name == "docProps/core.xml":
