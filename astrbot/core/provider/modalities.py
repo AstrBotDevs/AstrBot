@@ -14,6 +14,7 @@ class ContextSanitizeStats:
     fixed_audio_blocks: int = 0
     fixed_tool_messages: int = 0
     removed_tool_calls: int = 0
+    dropped_assistant_messages: int = 0
 
     @property
     def changed(self) -> bool:
@@ -22,6 +23,7 @@ class ContextSanitizeStats:
             or self.fixed_audio_blocks
             or self.fixed_tool_messages
             or self.removed_tool_calls
+            or self.dropped_assistant_messages
         )
 
 
@@ -110,11 +112,11 @@ def sanitize_contexts_by_modalities(
         if role == "assistant":
             content = msg.get("content")
             has_tool_calls = bool(msg.get("tool_calls"))
-            if not has_tool_calls:
-                if not content:
-                    continue
-                if isinstance(content, str) and not content.strip():
-                    continue
+            if not has_tool_calls and (
+                not content or (isinstance(content, str) and not content.strip())
+            ):
+                stats.dropped_assistant_messages += 1
+                continue
 
         sanitized_contexts.append(msg)
 
@@ -149,9 +151,11 @@ def log_context_sanitize_stats(stats: ContextSanitizeStats) -> None:
     logger.debug(
         "context modality fix applied: "
         "fixed_image_blocks=%s, fixed_audio_blocks=%s, "
-        "fixed_tool_messages=%s, removed_tool_calls=%s",
+        "fixed_tool_messages=%s, removed_tool_calls=%s, "
+        "dropped_assistant_messages=%s",
         stats.fixed_image_blocks,
         stats.fixed_audio_blocks,
         stats.fixed_tool_messages,
         stats.removed_tool_calls,
+        stats.dropped_assistant_messages,
     )
