@@ -95,8 +95,22 @@ async def test_markdown_chunker_keeps_weapon_table_rows_with_headers() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("width", [52, 4096])
-async def test_markdown_chunker_bounds_table_header_repetition(width: int) -> None:
+@pytest.mark.parametrize("chunk_size", [64, 3])
+async def test_markdown_chunker_repeats_header_with_small_row_budget(
+    chunk_size: int,
+) -> None:
+    header = f"|{'H' * 52}|\n|---|"
+    rows = [f"|{i}|" for i in range(200)]
+    doc = "\n".join([header, *rows])
+
+    chunks = await MarkdownChunker(chunk_size=chunk_size, chunk_overlap=0).chunk(doc)
+
+    assert chunks == [f"{header}\n{row}" for row in rows]
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_bounds_extreme_table_header_expansion() -> None:
+    width = 4096
     header = f"|{'H' * width}|\n|---|"
     rows = [f"|{i}|" for i in range(200)]
     doc = "\n".join([header, *rows])
@@ -111,22 +125,17 @@ async def test_markdown_chunker_bounds_table_header_repetition(width: int) -> No
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_splits_only_oversized_table_rows() -> None:
+async def test_markdown_chunker_keeps_oversized_table_row_in_its_own_chunk() -> None:
     prefix = "| 名称 | 说明 |\n| --- | --- |\n"
     exact = f"| 甲 | {'文本' * 43} |"
-    # One character over two full chunks must not leave a lone pipe.
     oversized = f"| 乙 | {'长文本' * 60}！ |"
     short = "| 丙 | 短文本 |"
     doc = prefix + "\n".join([exact, oversized, short])
 
     chunks = await MarkdownChunker(chunk_size=120, chunk_overlap=20).chunk(doc)
 
-    assert all(len(chunk) <= 120 and chunk.startswith(prefix) for chunk in chunks)
-    assert chunks[0] == prefix + exact
-    assert chunks[-1] == prefix + short
-    parts = [chunk.removeprefix(prefix) for chunk in chunks[1:-1]]
-    assert "".join(parts) == oversized
-    assert all(part.strip(" |") for part in parts)
+    assert chunks == [prefix + exact, prefix + oversized, prefix + short]
+    assert len(chunks[1]) > 120
 
 
 @pytest.mark.asyncio
@@ -144,15 +153,9 @@ async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
     assert all(len(chunk) <= 56 for chunk in chunks)
     assert chunks[1:] == [prefix + "\n".join(rows[:2]), prefix + rows[2]]
 
-    # At the original budget the combined prefixes would leave only seven
-    # characters for data. Keep the heading and emit the table header once.
+    # Only seven characters remain for data. Keep both prefixes on every row.
     chunks = await chunker.chunk(doc, chunk_size=42)
-    assert all(len(chunk) <= 42 for chunk in chunks)
-    assert chunks[1:] == [
-        context + header,
-        context + "\n".join(rows[:2]),
-        context + rows[2],
-    ]
+    assert chunks[1:] == [prefix + row for row in rows]
 
     # A long ancestor must not displace the current section title.
     chunks = await chunker.chunk(doc.replace("配装推荐", "A" * 35))

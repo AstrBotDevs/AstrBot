@@ -26,7 +26,7 @@ class MarkdownChunker(BaseChunker):
     """Markdown 感知分块器
 
     按照 Markdown 标题层级切分文档，每个章节作为独立的 chunk。
-    超长章节中的表格优先按完整数据行分块，预算允许时重复表头和分隔行。
+    超长章节中的表格按完整数据行分块，重复表头和分隔行，单行可超出大小限制。
     子章节可选继承父级标题作为上下文前缀。
     """
 
@@ -42,7 +42,7 @@ class MarkdownChunker(BaseChunker):
         """初始化 Markdown 分块器
 
         Args:
-            chunk_size: 每个 chunk 的最大字符数
+            chunk_size: 每个 chunk 的目标字符数
             chunk_overlap: 递归分割时的重叠字符数
             include_heading_context: 是否在子章节 chunk 前附加父级标题路径
             max_heading_depth: 最大识别的标题深度 (1-6)
@@ -156,7 +156,7 @@ class MarkdownChunker(BaseChunker):
 
             continuation = False
             for block, is_table in self._iter_blocks(
-                section_text, table_size, min_content_size
+                section_text, table_size, chunk_size
             ):
                 if is_table:
                     raw_chunks.append(
@@ -177,9 +177,9 @@ class MarkdownChunker(BaseChunker):
         return raw_chunks
 
     def _iter_blocks(
-        self, text: str, table_size: int, min_content_size: int
+        self, text: str, table_size: int, chunk_size: int
     ) -> Iterator[tuple[str, bool]]:
-        """Yield prose for recursive splitting and size-bounded table chunks."""
+        """Yield prose for recursive splitting and table chunks with whole rows."""
         start = 0
         for table_start, table_end in self._find_table_ranges(text):
             prose = text[start:table_start].strip("\r\n")
@@ -187,28 +187,26 @@ class MarkdownChunker(BaseChunker):
                 yield prose, False
 
             header, separator, *rows = text[table_start:table_end].splitlines()
-            prefix = f"{header}\n{separator}\n"
-            # If repeating the header would crowd out data, emit it like a row once.
-            if table_size - len(prefix) < min_content_size:
-                rows.insert(0, prefix[:-1])
+            prefix = f"{header}\n{separator}"
+            # Repeating a huge header for every short row can exhaust memory.
+            # Emit it once in bounded pieces only in extreme cases, keeping
+            # ordinary headers even when the requested chunk size is tiny.
+            if len(prefix) > max(4096, 16 * chunk_size):
+                for offset in range(0, len(prefix), table_size):
+                    yield prefix[offset : offset + table_size], True
                 prefix = ""
+            else:
+                prefix += "\n"
 
             row_size = table_size - len(prefix)
             block = []
             length = 0
             for row in rows:
+                # Always accept the first row, even if it alone exceeds the budget.
                 if block and length + len(row) > row_size:
                     yield prefix + "\n".join(block), True
                     block = []
                     length = 0
-                if len(row) > row_size:
-                    # Balance non-overlapping slices to avoid a tiny trailing fragment.
-                    parts = (len(row) + row_size - 1) // row_size
-                    for i in range(parts):
-                        left = len(row) * i // parts
-                        right = len(row) * (i + 1) // parts
-                        yield prefix + row[left:right], True
-                    continue
                 block.append(row)
                 length += len(row) + 1
             if block:
