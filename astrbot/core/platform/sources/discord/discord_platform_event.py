@@ -63,18 +63,13 @@ class DiscordPlatformEvent(AstrMessageEvent):
 
     async def send(self, message: MessageChain) -> None:
         """发送消息到Discord平台"""
-        # 解析消息链为 Discord 所需的对象
-        try:
-            (
-                content,
-                files,
-                view,
-                embeds,
-                reference_message_id,
-            ) = await self._parse_to_discord(message)
-        except Exception as e:
-            logger.error(f"[Discord] 解析消息链时失败: {e}", exc_info=True)
-            return
+        (
+            content,
+            files,
+            view,
+            embeds,
+            reference_message_id,
+        ) = await self._parse_to_discord(message)
 
         kwargs = {}
         if content:
@@ -88,27 +83,17 @@ class DiscordPlatformEvent(AstrMessageEvent):
         if reference_message_id and not self.interaction_followup_webhook:
             kwargs["reference"] = self.client.get_message(int(reference_message_id))
         if not kwargs:
-            logger.debug("[Discord] 尝试发送空消息，已忽略。")
-            return
+            raise ValueError("Discord payload has no sendable content.")
 
-        # 根据上下文执行发送/回复操作
-        try:
-            # -- 斜杠指令/交互上下文 --
-            if self.interaction_followup_webhook:
-                await self.interaction_followup_webhook.send(**kwargs)
-
-            # -- 常规消息上下文 --
-            else:
-                channel = await self._get_channel()
-                if not channel:
-                    return
-                if not isinstance(channel, discord.abc.Messageable):
-                    logger.error(f"[Discord] 频道 {channel.id} 不是可发送消息的类型")
-                    return
-                await channel.send(**kwargs)
-
-        except Exception as e:
-            logger.error(f"[Discord] 发送消息时发生未知错误: {e}", exc_info=True)
+        if self.interaction_followup_webhook:
+            await self.interaction_followup_webhook.send(**kwargs)
+        else:
+            channel = await self._get_channel()
+            if channel is None:
+                raise RuntimeError("Discord channel is unavailable.")
+            if not isinstance(channel, discord.abc.Messageable):
+                raise TypeError("Discord channel does not support messages.")
+            await channel.send(**kwargs)
 
         await super().send(message)
 

@@ -751,3 +751,19 @@ async def test_discord_client_acknowledges_component_before_dispatch(monkeypatch
     process_application_commands.assert_not_awaited()
     response.defer.assert_awaited_once_with()
     client.on_message_received.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("webhook", [False, True])
+async def test_discord_send_failure_propagates(monkeypatch, webhook):
+    """A failed channel or interaction send must not reach base success accounting."""
+    event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
+    channel = MagicMock(spec=discord.abc.Messageable)
+    channel.send = AsyncMock(side_effect=TimeoutError)
+    event._get_channel = AsyncMock(return_value=channel)
+    event.interaction_followup_webhook = channel if webhook else None
+    success = AsyncMock()
+    monkeypatch.setattr(discord_platform_event.AstrMessageEvent, "send", success)
+    with pytest.raises(TimeoutError):
+        await event.send(MessageChain([Plain("reply")]))
+    success.assert_not_awaited()
