@@ -29,6 +29,7 @@ from astrbot.core.utils.requirements_utils import (
 from astrbot.core.utils.requirements_utils import (
     extract_requirement_name,
     extract_requirement_names,
+    invalidate_distribution_snapshots,
     parse_package_install_input,
 )
 from astrbot.core.utils.runtime_env import (
@@ -993,27 +994,30 @@ class PipInstaller:
                         ]
                     )
 
-            with (
-                contextlib.nullcontext(None)
-                if bypass_core_constraints
-                else self._core_constraints.constraints_file()
-            ) as constraints_file_path:
-                if constraints_file_path:
-                    args.extend(["-c", constraints_file_path])
+            try:
+                with (
+                    contextlib.nullcontext(None)
+                    if bypass_core_constraints
+                    else self._core_constraints.constraints_file()
+                ) as constraints_file_path:
+                    if constraints_file_path:
+                        args.extend(["-c", constraints_file_path])
 
-                logger.info(
-                    "Pip package manager argv: %s",
-                    ["pip", *_redact_pip_args_for_logging(args)],
-                )
-                await self._run_pip_with_classification(args, _hold_lock=False)
+                    logger.info(
+                        "Pip package manager argv: %s",
+                        ["pip", *_redact_pip_args_for_logging(args)],
+                    )
+                    await self._run_pip_with_classification(args, _hold_lock=False)
 
-            if target_site_packages:
-                _prepend_sys_path(target_site_packages)
-                _ensure_plugin_dependencies_preferred(
-                    target_site_packages,
-                    requested_requirements,
-                )
-            importlib.invalidate_caches()
+                if target_site_packages:
+                    _prepend_sys_path(target_site_packages)
+                    _ensure_plugin_dependencies_preferred(
+                        target_site_packages,
+                        requested_requirements,
+                    )
+                importlib.invalidate_caches()
+            finally:
+                invalidate_distribution_snapshots()
 
     def prefer_installed_dependencies(self, requirements_path: str) -> None:
         """优先使用已安装在插件 site-packages 中的依赖，不执行安装。"""

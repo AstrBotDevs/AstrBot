@@ -165,11 +165,16 @@ class _InstalledDistributionSnapshotCache:
     def __init__(self) -> None:
         self._paths_key: tuple[str, ...] | None = None
         self._versions: dict[str, str] | None = None
-        self._generation = 0
+        self._snapshot_generation: int | None = None
         self._lock = asyncio.Lock()
 
     def peek(self, paths: Sequence[str]) -> dict[str, str] | None:
-        if self._versions is not None and self._paths_key == tuple(paths):
+        if (
+            self._versions is not None
+            and self._paths_key == tuple(paths)
+            and self._snapshot_generation
+            == requirements_utils.get_distribution_snapshot_generation()
+        ):
             return self._versions
         return None
 
@@ -185,25 +190,32 @@ class _InstalledDistributionSnapshotCache:
                 cached = self.peek(paths)
                 if cached is not None:
                     return cached
-                generation = self._generation
+                generation = requirements_utils.get_distribution_snapshot_generation()
                 versions = await asyncio.to_thread(
                     requirements_utils.collect_installed_distribution_versions,
                     paths,
                 )
-                if self._generation != generation:
+                if (
+                    requirements_utils.get_distribution_snapshot_generation()
+                    != generation
+                ):
                     continue
                 if versions is None:
-                    self._paths_key = None
-                    self._versions = None
+                    self.clear()
                     return None
                 self._paths_key = tuple(paths)
                 self._versions = versions
+                self._snapshot_generation = generation
                 return versions
 
-    def invalidate(self) -> None:
-        self._generation += 1
+    def clear(self) -> None:
         self._paths_key = None
         self._versions = None
+        self._snapshot_generation = None
+
+    def invalidate(self) -> None:
+        requirements_utils.invalidate_distribution_snapshots()
+        self.clear()
 
 
 _ACTIVE_DIST_SNAPSHOT_CACHE: contextvars.ContextVar[
@@ -384,6 +396,8 @@ async def _install_requirements_with_precheck(
     finally:
         if active_cache is not None:
             active_cache.invalidate()
+        else:
+            requirements_utils.invalidate_distribution_snapshots()
 
 
 class PluginManager:
@@ -908,7 +922,7 @@ class PluginManager:
                     await self._ensure_plugin_requirements(plugin_path, p)
             finally:
                 if batch_cache is not None:
-                    batch_cache.invalidate()
+                    batch_cache.clear()
         return True
 
     async def _ensure_plugin_requirements(
@@ -1102,19 +1116,17 @@ class PluginManager:
                         sorted(recovery_state.install_plan.version_mismatch_names),
                     )
 
-                if dist_cache is not None and (
-                    recovery_state.install_plan is None
-                    or not recovery_state.install_plan.missing_names
+                if (
+                    dist_cache is not None
+                    and recovery_state.mode is not ImportDependencyRecoveryMode.DISABLED
+                    and (
+                        recovery_state.install_plan is None
+                        or not recovery_state.install_plan.missing_names
+                    )
                 ):
-                    dist_cache.invalidate()
-                try:
-                    with _use_dist_snapshot_cache(dist_cache):
-                        await self._check_plugin_dept_update(
-                            target_plugin=root_dir_name
-                        )
-                finally:
-                    if dist_cache is not None:
-                        dist_cache.invalidate()
+                    dist_cache.clear()
+                with _use_dist_snapshot_cache(dist_cache):
+                    await self._check_plugin_dept_update(target_plugin=root_dir_name)
                 async with self.pip_installer.install_import_guard():
                     return __import__(path, fromlist=[module_str])
 
@@ -2189,7 +2201,7 @@ class PluginManager:
                     settings=settings,
                     command_configs=command_configs,
                     runner_plan=runner_plan,
-                    _dist_cache=None if deferred_start else dist_cache,
+                    _dist_cache=dist_cache,
                 )
                 record = self.failed_plugin_dict.get(name)
                 if (
@@ -2279,7 +2291,8 @@ class PluginManager:
                 if not await load_one(candidate, {}, dist_cache=dist_cache):
                     has_load_error = True
         finally:
-            dist_cache.invalidate()
+            if not deferred:
+                dist_cache.clear()
 
         if full_load or (
             _activating and _activating.import_deferred and not has_load_error
@@ -2313,7 +2326,8 @@ class PluginManager:
             for plugin_id in manifest.dependencies:
                 dependencies.update(providers.get(plugin_id, {}))
             task = asyncio.create_task(
-                load_one(candidate, dependencies), name=manifest.plugin_id
+                load_one(candidate, dependencies, dist_cache=dist_cache),
+                name=manifest.plugin_id,
             )
             self._pending_starts[candidate.module_path] = task
             providers.setdefault(manifest.plugin_id, {})[task] = candidate.module_path

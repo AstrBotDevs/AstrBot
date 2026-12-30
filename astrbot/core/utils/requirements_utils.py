@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import sys
+import threading
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -15,6 +16,22 @@ from astrbot.core.utils.astrbot_path import get_astrbot_site_packages_path
 from astrbot.core.utils.runtime_env import is_packaged_desktop_runtime
 
 logger = logging.getLogger("astrbot")
+
+_DISTRIBUTION_SNAPSHOT_LOCK = threading.Lock()
+_DISTRIBUTION_SNAPSHOT_GENERATION = 0
+
+
+def get_distribution_snapshot_generation() -> int:
+    """Return the monotonic generation counter for installed distribution snapshots."""
+    with _DISTRIBUTION_SNAPSHOT_LOCK:
+        return _DISTRIBUTION_SNAPSHOT_GENERATION
+
+
+def invalidate_distribution_snapshots() -> None:
+    """Invalidate cached installed distribution snapshots after package changes."""
+    global _DISTRIBUTION_SNAPSHOT_GENERATION
+    with _DISTRIBUTION_SNAPSHOT_LOCK:
+        _DISTRIBUTION_SNAPSHOT_GENERATION += 1
 
 
 class RequirementsPrecheckFailed(Exception):
