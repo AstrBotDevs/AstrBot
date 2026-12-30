@@ -23,7 +23,7 @@ class ActiveEventRegistry:
             defaultdict(set)
         )
         self._background_tasks: dict[
-            str, dict[asyncio.Task[None], AstrMessageEvent]
+            str, dict[asyncio.Task[None], set[AstrMessageEvent]]
         ] = defaultdict(dict)
         self._background_cancel_requested: set[asyncio.Task[None]] = set()
         self._pending_temp_cleanup: set[AstrMessageEvent] = set()
@@ -97,8 +97,11 @@ class ActiveEventRegistry:
     ) -> None:
         """Track a background task independently of its foreground execution.
 
-        The registry retains the task and its owner by unified message origin
-        until completion. An already stopped owner causes immediate cancellation.
+        The registry retains the task and every owner by unified message origin
+        until completion. A task shared by several events, such as a subagent
+        worker that accepted another turn while busy, keeps all of its owners'
+        temporary files alive. An already stopped owner causes immediate
+        cancellation.
 
         Args:
             event: Event that owns the task and its shared stop signal.
@@ -110,29 +113,37 @@ class ActiveEventRegistry:
         if task.done():
             return
         umo = event.unified_msg_origin
-        self._background_tasks[umo][task] = event
+        first_registration = not any(
+            task in bucket for bucket in self._background_tasks.values()
+        )
+        self._background_tasks[umo].setdefault(task, set()).add(event)
 
         def remove_task(done_task: asyncio.Task[None]) -> None:
-            tasks = self._background_tasks.get(umo)
-            if tasks is not None:
-                tasks.pop(done_task, None)
-                if not tasks:
-                    del self._background_tasks[umo]
+            released: set[AstrMessageEvent] = set()
+            for bucket_umo, bucket in list(self._background_tasks.items()):
+                owners = bucket.pop(done_task, None)
+                if owners:
+                    released.update(owners)
+                if not bucket:
+                    self._background_tasks.pop(bucket_umo, None)
             self._background_cancel_requested.discard(done_task)
-            if event in self._pending_temp_cleanup and not self.has_background_tasks(
-                event
-            ):
-                self._pending_temp_cleanup.discard(event)
-                event.cleanup_temporary_local_files()
+            for owner in released:
+                if (
+                    owner in self._pending_temp_cleanup
+                    and not self.has_background_tasks(owner)
+                ):
+                    self._pending_temp_cleanup.discard(owner)
+                    owner.cleanup_temporary_local_files()
 
-        task.add_done_callback(remove_task)
+        if first_registration:
+            task.add_done_callback(remove_task)
         if self.get_background_stop_signal(event).is_set():
             self.cancel_background_task(task)
 
     def has_background_tasks(self, event: AstrMessageEvent) -> bool:
         """Return whether the event still owns active background tasks."""
         tasks = self._background_tasks.get(event.unified_msg_origin)
-        return bool(tasks) and any(owner is event for owner in tasks.values())
+        return bool(tasks) and any(event in owners for owners in tasks.values())
 
     def cleanup_or_defer_temp_files(self, event: AstrMessageEvent) -> None:
         """Clean up event temp files now, or defer until its background tasks finish.
@@ -194,8 +205,8 @@ class ActiveEventRegistry:
             ]
             owned_bg = [
                 t
-                for t, e in self._background_tasks.get(umo, {}).items()
-                if getattr(e, "targetless", False) is not True
+                for t, owners in self._background_tasks.get(umo, {}).items()
+                if any(getattr(e, "targetless", False) is not True for e in owners)
             ]
             if owned_events or owned_bg or umo in registered:
                 tasks.extend(owned_bg)
@@ -233,7 +244,12 @@ class ActiveEventRegistry:
         """
         tasks = self._background_tasks.get(umo, {})
         events = set(self._events.get(umo, []))
-        events.update(event for task, event in tasks.items() if not task.done())
+        events.update(
+            event
+            for task, owners in tasks.items()
+            if not task.done()
+            for event in owners
+        )
         events.update(
             event
             for event in self._agent_stop_callbacks
@@ -251,8 +267,8 @@ class ActiveEventRegistry:
                     callback()
                 except Exception:
                     logger.exception("Agent stop callback failed")
-        for task, event in list(tasks.items()):
-            if event is not exclude:
+        for task, owners in list(tasks.items()):
+            if any(owner is not exclude for owner in owners):
                 self.cancel_background_task(task)
         return len(events)
 

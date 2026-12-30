@@ -386,6 +386,60 @@ async def test_shutdown_during_session_creation_never_starts_work(environment):
 
 
 @pytest.mark.asyncio
+async def test_attachment_sent_to_busy_subagent_outlives_its_event(
+    environment, tmp_path
+):
+    """A follow-up attachment stays readable while the busy worker reads it."""
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+    from astrbot.core.platform.astr_message_event import event_context
+
+    env = environment
+    env.memory.release = asyncio.Event()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+
+    attachment = tmp_path / "voice.wav"
+    attachment.write_bytes(b"wav")
+    event = AgentWakeupEvent(
+        context=env.context,
+        session=env.event.session,
+        platform_meta=env.event.platform_meta,
+        source="plugin",
+        prompt="Main task",
+    )
+    event.message_obj.sender.user_id = "alice"
+    wrapper = ContextWrapper(
+        context=AstrAgentContext(
+            context=env.context,
+            event=event,
+            agent_session=env.root.agent_session,
+            _subagents=env.service,
+        )
+    )
+    await subagent.begin_main_agent(
+        wrapper, conversation_id=env.conversation.cid, tools=ToolSet()
+    )
+    with event_context(event):
+        event.track_temporary_local_file(str(attachment))
+        await env.service.send(
+            wrapper.context,
+            agent["agent_id"],
+            [{"type": "image", "path": str(attachment)}],
+        )
+    assert attachment.exists()
+
+    env.memory.release.set()
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+    assert any(
+        isinstance(part, ImageInput) and part.path == str(attachment)
+        for part in env.memory.inputs[-1].content
+    )
+    assert not attachment.exists()
+
+
+@pytest.mark.asyncio
 async def test_memory_session_keeps_follow_up_after_cancellation(
     environment,
 ):

@@ -155,6 +155,60 @@ async def test_background_stop_isolates_owners_and_prevents_late_tasks(stop_meth
 
 
 @pytest.mark.asyncio
+async def test_shared_background_task_cleans_temp_files_of_every_owner() -> None:
+    """A task adopted by a later event keeps both events' files until it ends."""
+    registry = ActiveEventRegistry()
+    first = StubEvent("session")
+    second = StubEvent("session")
+    first.cleanup_temporary_local_files = Mock()
+    second.cleanup_temporary_local_files = Mock()
+
+    release = asyncio.Event()
+
+    async def run() -> None:
+        await release.wait()
+
+    task = asyncio.create_task(run())
+    registry.register_background_task(first, task)
+    registry.register_background_task(second, task)
+    assert registry.has_background_tasks(first)
+    assert registry.has_background_tasks(second)
+    registry.cleanup_or_defer_temp_files(first)
+    registry.cleanup_or_defer_temp_files(second)
+    first.cleanup_temporary_local_files.assert_not_called()
+    second.cleanup_temporary_local_files.assert_not_called()
+
+    release.set()
+    await asyncio.gather(task)
+    first.cleanup_temporary_local_files.assert_called_once()
+    second.cleanup_temporary_local_files.assert_called_once()
+    assert not registry._background_tasks
+    assert not registry._pending_temp_cleanup
+
+
+@pytest.mark.asyncio
+async def test_stop_reaches_every_owner_of_a_shared_background_task() -> None:
+    """Stopping the session signals and cancels through all events sharing a task."""
+    registry = ActiveEventRegistry()
+    first = StubEvent("session")
+    second = StubEvent("session")
+    task = asyncio.create_task(asyncio.Event().wait())
+    registry.register_background_task(first, task)
+    registry.register_background_task(second, task)
+    try:
+        assert registry.request_agent_stop_all("session") == 2
+        assert registry.get_background_stop_signal(first).is_set()
+        assert registry.get_background_stop_signal(second).is_set()
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert not registry._background_tasks
+
+
+@pytest.mark.asyncio
 async def test_repeated_stop_preserves_background_cleanup() -> None:
     registry = ActiveEventRegistry()
     event = StubEvent("session")

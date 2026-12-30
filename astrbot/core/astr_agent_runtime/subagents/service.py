@@ -516,6 +516,10 @@ class SubAgentService:
     def _schedule(self, agent: AgentRecord, caller: AgentCaller) -> None:
         """Retain one driver per agent, with all inputs serialized through that driver.
 
+        Every event that submits input to the agent owns the shared driver, so
+        temporary files belonging to a follow-up survive until the driver has
+        read the input that references them.
+
         Args:
             agent: Session with accepted pending input.
             caller: Current session owner and permissions.
@@ -544,6 +548,10 @@ class SubAgentService:
                 cleanup.add_done_callback(self._cleanup_tasks.discard)
 
             task.add_done_callback(completed)
+        else:
+            # The driver is already running for an earlier input. Tie the new
+            # event to it so files it attached outlive its own pipeline.
+            active_event_registry.register_background_task(caller.event, task)
 
     def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> None:
         """Terminate accepted inputs without resetting or discarding the conversation.
