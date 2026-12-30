@@ -109,19 +109,14 @@ async def test_markdown_chunker_repeats_header_with_small_row_budget(
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_bounds_extreme_table_header_expansion() -> None:
-    width = 4096
-    header = f"|{'H' * width}|\n|---|"
-    rows = [f"|{i}|" for i in range(200)]
+async def test_markdown_chunker_repeats_oversized_table_header_in_every_chunk() -> None:
+    header = f"|{'H' * 5000}|\n|---|"
+    rows = ["|1|", "|2|", "|3|"]
     doc = "\n".join([header, *rows])
 
     chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=10).chunk(doc)
 
-    assert all(len(chunk) <= 64 for chunk in chunks)
-    assert sum(map(len, chunks)) <= len(doc)
-    output = "\n".join(chunks)
-    assert output.count("H") == width
-    assert output.endswith("\n".join(rows))
+    assert chunks == [f"{header}\n{row}" for row in rows]
 
 
 @pytest.mark.asyncio

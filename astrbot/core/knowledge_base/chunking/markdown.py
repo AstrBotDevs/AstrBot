@@ -155,9 +155,7 @@ class MarkdownChunker(BaseChunker):
                 table_size = chunk_size - len(self._build_context_prefix(table_path))
 
             continuation = False
-            for block, is_table in self._iter_blocks(
-                section_text, table_size, chunk_size
-            ):
+            for block, is_table in self._iter_blocks(section_text, table_size):
                 if is_table:
                     raw_chunks.append(
                         (block, True, table_path, continuation and mark_continuation)
@@ -176,9 +174,7 @@ class MarkdownChunker(BaseChunker):
 
         return raw_chunks
 
-    def _iter_blocks(
-        self, text: str, table_size: int, chunk_size: int
-    ) -> Iterator[tuple[str, bool]]:
+    def _iter_blocks(self, text: str, table_size: int) -> Iterator[tuple[str, bool]]:
         """Yield prose for recursive splitting and table chunks with whole rows."""
         start = 0
         for table_start, table_end in self._find_table_ranges(text):
@@ -187,17 +183,7 @@ class MarkdownChunker(BaseChunker):
                 yield prose, False
 
             header, separator, *rows = text[table_start:table_end].splitlines()
-            prefix = f"{header}\n{separator}"
-            # Repeating a huge header for every short row can exhaust memory.
-            # Emit it once in bounded pieces only in extreme cases, keeping
-            # ordinary headers even when the requested chunk size is tiny.
-            if len(prefix) > max(4096, 16 * chunk_size):
-                for offset in range(0, len(prefix), table_size):
-                    yield prefix[offset : offset + table_size], True
-                prefix = ""
-            else:
-                prefix += "\n"
-
+            prefix = f"{header}\n{separator}\n"
             row_size = table_size - len(prefix)
             block = []
             length = 0
