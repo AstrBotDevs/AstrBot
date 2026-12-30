@@ -364,7 +364,7 @@ requires-dist = [
     { name = "python-socks", specifier = ">=2.8.0" },
     { name = "python-telegram-bot", specifier = ">=22.6" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },
-    { name = "qq-bot-python-sdk", specifier = "==0.1.0" },
+    { name = "qq-bot-python-sdk", specifier = ">=0.1.0,<1.0" },
     { name = "qrcode", specifier = ">=8.2" },
     { name = "quart", specifier = ">=0.20.0" },
     { name = "rank-bm25", specifier = ">=0.2.2" },
@@ -2751,9 +2751,9 @@ dependencies = [
     { name = "cryptography" },
     { name = "yarl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d2/de/605e1dc8e4fff2e13794f450471dd039ef28743f1767ae77f03dc62a0656/qq_bot_python_sdk-0.1.0.tar.gz", hash = "sha256:351a4d8ca0ac1343546bfe077b5aeebe65eedfd84c20946085de890788ab2a02", size = 216389 }
+sdist = { url = "https://files.pythonhosted.org/packages/6a/e1/40357c2b8d13d9e25a7a58f50742b3f0a71d29f3e51601668f581d29b0ee/qq_bot_python_sdk-0.1.0.tar.gz", hash = "sha256:f46546e3367748cf8160ca205b576a9e4eb0c7111ea66ad76d71e68507dd7768", size = 216663, upload-time = "2026-12-29T17:37:10.327Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bf/47/d9653e953ee8fcbc311cbff3e2c0b935d8b4ceb9f39fc898968ef8ab6078/qq_bot_python_sdk-0.1.0-py3-none-any.whl", hash = "sha256:5d8909143e340e8b341358a0dcea0c0cfed757238a74e98dca59daf36451ec48", size = 58052 },
+    { url = "https://files.pythonhosted.org/packages/67/84/8b68173f102d01eff48460f113e6376051cad62c2be6edc28ae0eb3e603e/qq_bot_python_sdk-0.1.0-py3-none-any.whl", hash = "sha256:f6c3cb38d1e5651a702bf36850c33849d431fb3ef4ca1f9775a3c2e3d4277002", size = 58182, upload-time = "2026-12-29T17:37:09.177Z" },
 ]
 
 [[package]]
