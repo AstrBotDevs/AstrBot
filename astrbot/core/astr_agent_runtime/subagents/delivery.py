@@ -202,7 +202,12 @@ class AgentResultDelivery:
                         continue
                     await active.result()
                     continue
-                event = self._wakeup_event(scope, parent, prompt)
+                event = self._wakeup_event(
+                    scope,
+                    parent,
+                    prompt,
+                    {(agent.agent_id, turn.turn_id) for agent, turn in records},
+                )
                 await context.get_event_queue().put(event)
                 queued = True
                 return
@@ -217,6 +222,7 @@ class AgentResultDelivery:
         scope: AgentScope,
         parent: AgentSessionRef,
         prompt: str,
+        queued_turns: set[tuple[str, int]],
     ) -> AgentWakeupEvent:
         """Preserve the caller's transport and authorization for a targeted parent turn.
 
@@ -224,6 +230,7 @@ class AgentResultDelivery:
             scope: Original message source and caller ownership.
             parent: Exact runtime conversation receiving the queued turn.
             prompt: Complete result input, including durable receipt markers.
+            queued_turns: Identities of results already included in this wakeup.
 
         Returns:
             An ordinary pipeline event with an explicit parent session.
@@ -261,8 +268,21 @@ class AgentResultDelivery:
         def release_if_dropped() -> None:
             # consume_wakeup may already have scheduled the next delivery.
             key = (scope, parent)
-            if self._notifications.get(key) is owner:
-                self._notifications.pop(key)
+            if self._notifications.get(key) is not owner:
+                return
+            self._notifications.pop(key)
+            # A later result may have missed its scheduling pass while we held
+            # the slot. Never retry just because this same batch was dropped.
+            if any(
+                turn.send_to_user
+                and turn.finished
+                and turn.delivery != DeliveryStage.COMMITTED
+                and (agent.agent_id, turn.turn_id) not in queued_turns
+                for agent in self.store.list(scope)
+                if agent.parent == parent
+                for turn in agent.turns
+            ):
+                self.schedule(scope)
 
         event.on_pipeline_close = release_if_dropped
         event.message_obj.sender.user_id = agent.owner["sender_id"]

@@ -60,41 +60,53 @@ class EventBus:
     async def dispatch(self) -> None:
         while not self._closed:
             event: AstrMessageEvent = await self.event_queue.get()
-            if self._closed or (
-                getattr(event, "targetless", False) is not True
-                and event.get_platform_id() in self.stopped_platforms
-            ):
-                event.trace.record("pipeline_end", status="cancelled")
-                await send_closing_frame(event, unwinding=True)
-                continue
-            original_umo = event.unified_msg_origin
-            conf_info = self.astrbot_config_mgr.get_conf_info(original_umo)
-            conf_id = conf_info["id"]
-            scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-            if scheduler:
-                self._apply_session_isolation(event, scheduler.ctx.astrbot_config)
-            if event.unified_msg_origin != original_umo:
-                # Isolation changes the routing key. Match the scheduler to the
-                # same final UMO used by providers and other configuration readers.
-                conf_info = self.astrbot_config_mgr.get_conf_info(
-                    event.unified_msg_origin
-                )
+            task = None
+            try:
+                if self._closed or (
+                    getattr(event, "targetless", False) is not True
+                    and event.get_platform_id() in self.stopped_platforms
+                ):
+                    event.trace.record("pipeline_end", status="cancelled")
+                    continue
+                original_umo = event.unified_msg_origin
+                conf_info = self.astrbot_config_mgr.get_conf_info(original_umo)
                 conf_id = conf_info["id"]
                 scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-            conf_name = conf_info.get("name") or conf_id
-            event.trace.record("config_routed", config_name=conf_name)
-            if not scheduler:
-                logger.error(
-                    f"PipelineScheduler not found for id: {conf_id}, event ignored."
-                )
+                if scheduler:
+                    self._apply_session_isolation(event, scheduler.ctx.astrbot_config)
+                if event.unified_msg_origin != original_umo:
+                    # Isolation changes the routing key. Match the scheduler to the
+                    # same final UMO used by providers and other configuration readers.
+                    conf_info = self.astrbot_config_mgr.get_conf_info(
+                        event.unified_msg_origin
+                    )
+                    conf_id = conf_info["id"]
+                    scheduler = self.pipeline_scheduler_mapping.get(conf_id)
+                conf_name = conf_info.get("name") or conf_id
+                event.trace.record("config_routed", config_name=conf_name)
+                if not scheduler:
+                    logger.error(
+                        f"PipelineScheduler not found for id: {conf_id}, event ignored."
+                    )
+                    event.trace.record(
+                        "pipeline_end",
+                        status="error",
+                        error=_MISSING_SCHEDULER_TRACE_ERROR,
+                    )
+                    continue
+                with event.trace.context():
+                    self._print_event(event, conf_name)
+                task = asyncio.create_task(scheduler.execute(event))
+            except Exception:
+                logger.exception("Failed to dispatch event.")
                 event.trace.record(
-                    "pipeline_end", status="error", error=_MISSING_SCHEDULER_TRACE_ERROR
+                    "pipeline_end", status="error", error="Message dispatch failed."
                 )
-                await send_closing_frame(event, unwinding=True)
                 continue
-            with event.trace.context():
-                self._print_event(event, conf_name)
-            task = asyncio.create_task(scheduler.execute(event))
+            finally:
+                # The pipeline takes over cleanup only after it has been scheduled.
+                if task is None:
+                    await send_closing_frame(event, unwinding=True)
             self._pending_tasks[task] = event
             task.add_done_callback(self._on_task_done)
 

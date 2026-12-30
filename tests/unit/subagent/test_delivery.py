@@ -361,9 +361,9 @@ async def test_native_parent_receives_child_result_with_pending_tool(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stop_first", [False, True])
+@pytest.mark.parametrize("interruption", [None, "stop", "routing_error"])
 async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
-    environment, monkeypatch, stop_first
+    environment, monkeypatch, interruption
 ):
     import copy
 
@@ -442,14 +442,29 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
         )
     )
     await scheduler.initialize()
+    routing_failed = asyncio.Event()
+
+    def get_conf_info(_):
+        if interruption == "routing_error" and not routing_failed.is_set():
+            routing_failed.set()
+            raise RuntimeError("Route failed")
+        return {"id": "test"}
+
     bus = EventBus(
         env.context.get_event_queue(),
         {"test": scheduler},
-        SimpleNamespace(get_conf_info=lambda _: {"id": "test"}),
+        SimpleNamespace(get_conf_info=get_conf_info),
     )
     dispatcher = asyncio.create_task(bus.dispatch())
     try:
-        if stop_first:
+        if interruption == "routing_error":
+            await env.service.spawn(
+                env.root, [{"type": "plain", "text": "Earlier child"}], runtime="memory"
+            )
+            await asyncio.wait_for(routing_failed.wait(), 3)
+            assert not dispatcher.done()
+            env.provider.text_chat.assert_not_awaited()
+        elif interruption == "stop":
             parent = await env.context.agent.open_chat_session(
                 env.scope.umo, "astrbot", session_id=env.scope.conversation_id
             )
@@ -521,5 +536,30 @@ async def test_closing_consumed_wakeup_does_not_duplicate_next_delivery(environm
     assert "Next result" in second.message_str
     await send_closing_frame(first, unwinding=False)
     env.service.delivery.schedule(env.scope)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    assert queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_dropped_wakeup_retries_only_when_a_new_result_arrived(environment):
+    from astrbot.core.pipeline.scheduler import send_closing_frame
+
+    env = environment
+    queue = env.context.get_event_queue()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First result"}], runtime="memory"
+    )
+    first = await asyncio.wait_for(queue.get(), 3)
+    await env.service.send(
+        env.root, agent["agent_id"], [{"type": "plain", "text": "Next result"}]
+    )
+    await env.service._workers[agent["agent_id"]]
+    assert queue.empty()
+
+    await send_closing_frame(first, unwinding=True)
+    second = await asyncio.wait_for(queue.get(), 3)
+    assert "Next result" in second.message_str
+    # Persistent routing failures must not keep requeuing the same batch.
+    await send_closing_frame(second, unwinding=True)
     await asyncio.gather(*list(env.service.delivery._notifications.values()))
     assert queue.empty()
