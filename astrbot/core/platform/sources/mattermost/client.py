@@ -1,6 +1,7 @@
 import asyncio
 import json
 import mimetypes
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -405,7 +406,11 @@ class MattermostClient:
             filename = str(info.get("name") or f"file_{file_id}")
             mime_type = str(info.get("mime_type") or "application/octet-stream")
             suffix = Path(filename).suffix
-            file_path = Path(get_astrbot_temp_path()) / f"mattermost_{file_id}{suffix}"
+            # Each event deletes its own temp files, so downloads must not share a path.
+            file_path = (
+                Path(get_astrbot_temp_path())
+                / f"mattermost_{file_id}_{uuid.uuid4().hex}{suffix}"
+            )
             try:
                 await asyncio.to_thread(file_path.write_bytes, file_bytes)
             except OSError as exc:

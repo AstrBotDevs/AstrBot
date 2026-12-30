@@ -158,6 +158,25 @@ async def test_mattermost_parse_post_attachments_maps_media_types(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_mattermost_repeated_attachment_downloads_use_separate_files(tmp_path):
+    client = MattermostClient("https://chat.example.com", "test_token")
+    client.get_file_info = AsyncMock(
+        return_value={"name": "voice.wav", "mime_type": "audio/wav"}
+    )
+    client.download_file = AsyncMock(return_value=b"payload")
+
+    with patch(
+        "astrbot.core.platform.sources.mattermost.client.get_astrbot_temp_path",
+        return_value=str(tmp_path),
+    ):
+        _, first_paths = await client.parse_post_attachments(["file-id"])
+        _, second_paths = await client.parse_post_attachments(["file-id"])
+
+    Path(first_paths[0]).unlink()
+    assert Path(second_paths[0]).read_bytes() == b"payload"
+
+
+@pytest.mark.asyncio
 async def test_mattermost_listener_survives_unconvertible_audio(tmp_path):
     adapter = _build_adapter()
     adapter.client.get_file_info = AsyncMock(
