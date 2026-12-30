@@ -21,7 +21,7 @@ from astrbot.api.message_components import (
 )
 from astrbot.core.platform.button_interaction import encode_button_callback
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
-from astrbot.core.utils.media_utils import MediaResolver, detect_image_mime_type_async
+from astrbot.core.utils.media_utils import detect_image_mime_type_async
 
 
 class MattermostClient:
@@ -421,12 +421,8 @@ class MattermostClient:
             if mime_type.startswith("image/"):
                 components.append(Image.fromFileSystem(str(file_path)))
             elif mime_type.startswith("audio/"):
-                path_wav = await MediaResolver(
-                    str(file_path),
-                    media_type="audio",
-                    default_suffix=".wav",
-                ).to_path(target_format="wav")
-                components.append(Record(file=path_wav, url=path_wav))
+                # PreProcessStage converts audio to WAV and tolerates failures.
+                components.append(Record(file=str(file_path), url=str(file_path)))
             elif mime_type.startswith("video/"):
                 components.append(Video.fromFileSystem(str(file_path)))
             else:
