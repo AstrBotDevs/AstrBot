@@ -109,7 +109,11 @@ jobs:
           test -n "$CORE_VERSION"
           test -n "$COMMIT_SHA"
           mkdir -p dashboard/dist/assets
-          echo "v${CORE_VERSION}+${COMMIT_SHA}" > dashboard/dist/assets/version
+          case "$CORE_VERSION" in
+            *+*) DASHBOARD_VERSION="v${CORE_VERSION}.${COMMIT_SHA}" ;;
+            *) DASHBOARD_VERSION="v${CORE_VERSION}+${COMMIT_SHA}" ;;
+          esac
+          echo "$DASHBOARD_VERSION" > dashboard/dist/assets/version
           cd dashboard
           zip -r dist.zip dist
 
