@@ -9,9 +9,7 @@ import httpx
 
 from astrbot import logger
 from astrbot.core.utils.error_redaction import safe_error
-from astrbot.utils.http_ssl_common import build_ssl_context_with_certifi
-
-_SYSTEM_SSL_CTX = build_ssl_context_with_certifi()
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 
 def is_connection_error(exc: BaseException) -> bool:
@@ -99,7 +97,7 @@ def create_proxy_client(
     Returns:
         An httpx.AsyncClient created with the hybrid SSL context (system store + certifi); the proxy is applied only if one is provided.
     """
-    resolved_verify = _SYSTEM_SSL_CTX if verify is None else verify
+    resolved_verify = build_ssl_context_with_certifi() if verify is None else verify
     if proxy:
         logger.info(f"[{provider_label}] Using proxy: {proxy}")
         return httpx_module.AsyncClient(

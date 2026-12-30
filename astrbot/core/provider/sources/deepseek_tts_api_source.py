@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 from ..entities import ProviderType
 from ..provider import TTSProvider
@@ -44,6 +45,7 @@ class ProviderDeepSeekTTSAPI(TTSProvider):
             timeout=float(timeout) if timeout else None,
             proxy=provider_config.get("proxy") or None,
             follow_redirects=True,
+            verify=build_ssl_context_with_certifi(),
         )
 
     async def get_audio(self, text: str) -> str:

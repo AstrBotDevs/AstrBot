@@ -5,6 +5,7 @@ import httpx
 
 from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 from astrbot.core.utils.media_utils import MediaResolver, describe_media_ref
 
 DEFAULT_MIMO_API_BASE = "https://api.xiaomimimo.com/v1"
@@ -52,6 +53,7 @@ def create_http_client(timeout: int | None, proxy: str) -> httpx.AsyncClient:
     client_kwargs: dict = {
         "timeout": timeout,
         "follow_redirects": True,
+        "verify": build_ssl_context_with_certifi(),
     }
     if proxy:
         logger.info("[MiMo API] Using proxy: %s", proxy)

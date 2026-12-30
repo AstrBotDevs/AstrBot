@@ -75,14 +75,14 @@ def test_anthropic_provider_passes_custom_headers_via_default_headers(monkeypatc
         "User-Agent": "custom-agent/1.0",
         "X-Test-Header": "123",
     }
-    # Custom headers are forwarded via the SDK's `default_headers` parameter,
-    # not via a custom http_client (which is reserved for proxy configuration).
+    # Custom headers are forwarded via the SDK's `default_headers` parameter;
+    # the custom http_client reuses the shared SSLContext without duplicating headers.
     assert provider.client.kwargs["default_headers"] == {
         "User-Agent": "custom-agent/1.0",
         "X-Test-Header": "123",
         "X-Api-Key": "test-key",
     }
-    assert provider.client.kwargs["http_client"] is None
+    assert provider.client.kwargs["http_client"] is not None
 
 
 def test_kimi_code_provider_sets_defaults_and_preserves_custom_headers(monkeypatch):
@@ -129,18 +129,46 @@ def test_kimi_code_provider_restores_required_user_agent_when_blank(monkeypatch)
     }
 
 
-def test_create_http_client_returns_none_when_no_proxy(monkeypatch):
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("create_proxy_client should not be called without a proxy")
+def test_create_http_client_reuses_shared_ssl_when_no_proxy(monkeypatch):
+    captured: dict[str, object] = {}
 
-    monkeypatch.setattr(anthropic_source, "create_proxy_client", fail_if_called)
+    def fake_create_proxy_client(
+        provider_label: str,
+        proxy: str | None = None,
+        headers: dict[str, str] | None = None,
+        verify=None,
+        httpx_module=None,
+    ):
+        captured["provider_label"] = provider_label
+        captured["proxy"] = proxy
+        captured["headers"] = headers
+        captured["httpx_module"] = httpx_module
+        return object()
+
+    monkeypatch.setattr(
+        anthropic_source, "create_proxy_client", fake_create_proxy_client
+    )
 
     provider = anthropic_source.ProviderAnthropic.__new__(
         anthropic_source.ProviderAnthropic
     )
     provider.custom_headers = {"X-Trace-Id": "abc"}
 
-    assert provider._create_http_client({"proxy": ""}) is None
+    client = provider._create_http_client({"proxy": ""})
+
+    from anthropic import _base_client as anthropic_base_client
+
+    expected_httpx_module = getattr(
+        anthropic_base_client,
+        "httpx",
+        getattr(anthropic_base_client, "httpx2", None),
+    )
+
+    assert client is not None
+    assert captured["provider_label"] == "Anthropic"
+    assert captured["proxy"] == ""
+    assert captured["headers"] is None
+    assert captured["httpx_module"] is expected_httpx_module
 
 
 def test_create_http_client_uses_anthropic_httpx_module(monkeypatch):

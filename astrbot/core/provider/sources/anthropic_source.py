@@ -151,8 +151,8 @@ class ProviderAnthropic(Provider):
             http_client=self._create_http_client(provider_config),
         )
 
-    def _create_http_client(self, provider_config: dict) -> httpx.AsyncClient | None:
-        """Create an HTTP client with optional proxy and system SSL trust store.
+    def _create_http_client(self, provider_config: dict) -> httpx.AsyncClient:
+        """Create an HTTP client with optional proxy and shared SSL trust store.
 
         The Anthropic SDK validates ``http_client`` with
         ``isinstance(..., httpx.AsyncClient)`` against its own ``httpx`` import.
@@ -162,8 +162,6 @@ class ProviderAnthropic(Provider):
         the SDK's own ``httpx`` module when available.
         """
         proxy = provider_config.get("proxy", "")
-        if not proxy:
-            return None
         httpx_module: Any = httpx
         try:
             from anthropic import _base_client as anthropic_base_client
@@ -181,7 +179,7 @@ class ProviderAnthropic(Provider):
         return create_proxy_client(
             "Anthropic",
             proxy,
-            headers=self.custom_headers,
+            headers=self.custom_headers if proxy else None,
             httpx_module=httpx_module,
         )
 

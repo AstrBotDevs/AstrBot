@@ -7,6 +7,7 @@ from google.genai import types
 from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 from ..entities import ProviderType
 from ..provider import TTSProvider
@@ -29,19 +30,27 @@ class ProviderGeminiTTSAPI(TTSProvider):
         api_key: str = provider_config.get("gemini_tts_api_key", "")
         api_base: str | None = provider_config.get("gemini_tts_api_base")
         timeout: int = int(provider_config.get("gemini_tts_timeout", 20))
+        ssl_context = build_ssl_context_with_certifi()
+        async_client_args: dict = {
+            "verify": ssl_context,
+            "ssl": ssl_context,
+        }
+        proxy = provider_config.get("proxy", "")
+        if proxy:
+            async_client_args["proxy"] = proxy
+            logger.info(f"[Gemini TTS] 使用代理: {proxy}")
+
         http_options = types.HttpOptions(
             api_version=gemini_api_version(),
             timeout=timeout * 1000,
             headers=self.request_headers,
+            client_args={"verify": ssl_context},
+            async_client_args=async_client_args,
         )
 
         if api_base:
             api_base = api_base.removesuffix("/")
             http_options.base_url = api_base
-        proxy = provider_config.get("proxy", "")
-        if proxy:
-            http_options.async_client_args = {"proxy": proxy}
-            logger.info(f"[Gemini TTS] 使用代理: {proxy}")
 
         self.client = genai.Client(api_key=api_key, http_options=http_options).aio
         # Keep only AstrBot's UA across SDK versions that merge header case variants.

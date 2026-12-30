@@ -5,6 +5,7 @@ import httpx
 from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 from ..entities import ProviderType
 from ..provider import TTSProvider
@@ -123,6 +124,7 @@ class ProviderElevenLabsTTSAPI(TTSProvider):
             timeout=timeout,
             proxy=proxy or None,
             trust_env=False,
+            verify=build_ssl_context_with_certifi(),
         )
 
     def _output_extension(self) -> str:
