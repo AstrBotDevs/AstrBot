@@ -249,10 +249,7 @@ async def test_parse_to_qqofficial_preserves_at_component_order():
         allow_at_everyone=True,
     )
 
-    assert (
-        parsed[0]
-        == '<qqbot-at-user id="member-1" /> hello<qqbot-at-everyone />'
-    )
+    assert parsed[0] == '<qqbot-at-user id="member-1" /> hello<qqbot-at-everyone />'
 
 
 @pytest.mark.asyncio
@@ -790,9 +787,7 @@ async def test_ws_group_send_by_session_with_at_uses_text_chain_markup():
         post_message=AsyncMock(),
     )
     adapter._session_scene["group-1"] = "group"
-    chain = MessageChain(
-        chain=[At(qq="member-1"), Plain(" hello"), At(qq="all")]
-    )
+    chain = MessageChain(chain=[At(qq="member-1"), Plain(" hello"), At(qq="all")])
     chain.use_markdown(False)
 
     await adapter.send_by_session(
@@ -1195,7 +1190,7 @@ async def test_group_send_by_session_falls_back_to_content_when_markdown_rejecte
     assert first["markdown"]["content"] == "**bold** text"
     assert first["msg_type"] == 2
     assert "markdown" not in second
-    assert second["content"] == "**bold** text"
+    assert second["content"] == "bold text"
     assert second["msg_type"] == 0
 
 
@@ -1223,7 +1218,7 @@ async def test_group_message_without_tag_keeps_plain_text(platform):
 
 
 @pytest.mark.asyncio
-async def test_guild_channel_does_not_generate_placeholder_mention():
+async def test_guild_channel_preserves_bot_mention_for_waking_check():
     message = botpy.message.Message(
         None,
         "event-channel",
@@ -1238,7 +1233,7 @@ async def test_guild_channel_does_not_generate_placeholder_mention():
     abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
         message, MessageType.GROUP_MESSAGE
     )
-    assert abm.message == [Plain("channel text")]
+    assert abm.message == [At(qq="bot-123", name="AstrBot"), Plain("channel text")]
     event = QQOfficialMessageEvent(
         abm.message_str,
         abm,
@@ -1246,7 +1241,10 @@ async def test_guild_channel_does_not_generate_placeholder_mention():
         "channel-1",
         None,
     )
-    assert follow_up_text(event) == ("channel text", None)
+    assert follow_up_text(event) == (
+        "@AstrBotchannel text",
+        "<system_reminder>@AstrBot refers to you (Your ID: bot-123).</system_reminder>",
+    )
 
 
 @pytest.mark.asyncio
