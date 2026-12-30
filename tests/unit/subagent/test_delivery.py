@@ -361,8 +361,9 @@ async def test_native_parent_receives_child_result_with_pending_tool(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stop_first", [False, True])
 async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
-    environment, monkeypatch
+    environment, monkeypatch, stop_first
 ):
     import copy
 
@@ -381,6 +382,7 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
     from astrbot.core.event_bus import EventBus
     from astrbot.core.pipeline.context import PipelineContext
     from astrbot.core.pipeline.scheduler import PipelineScheduler
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 
     env = environment
     config = copy.deepcopy(DEFAULT_CONFIG)
@@ -447,6 +449,30 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
     )
     dispatcher = asyncio.create_task(bus.dispatch())
     try:
+        if stop_first:
+            parent = await env.context.agent.open_chat_session(
+                env.scope.umo, "astrbot", session_id=env.scope.conversation_id
+            )
+            # Keep the wakeup queued behind another turn until /stop arrives.
+            async with parent._execution_lock, asyncio.timeout(3):
+                await env.service.spawn(
+                    env.root,
+                    [{"type": "plain", "text": "Earlier child"}],
+                    runtime="memory",
+                )
+                while not parent.pending_turn_count:
+                    await asyncio.sleep(0)
+                active_event_registry.request_agent_stop_all(env.scope.umo)
+                await asyncio.gather(*list(bus._pending_tasks), return_exceptions=True)
+            env.provider.text_chat.assert_not_awaited()
+            env.root.event = AgentWakeupEvent(
+                context=env.context,
+                session=env.event.session,
+                platform_meta=env.event.platform_meta,
+                source="plugin",
+                prompt="New task",
+            )
+
         agent = await env.service.spawn(
             env.root, [{"type": "plain", "text": "Completed child"}], runtime="memory"
         )
@@ -454,6 +480,7 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
 
         await asyncio.wait_for(committed.wait(), 3)
         await asyncio.gather(*list(bus._pending_tasks))
+        await asyncio.gather(*list(env.service.delivery._notifications.values()))
         assert env.provider.text_chat.await_count == 1
         assert (
             env.store.get(agent["agent_id"], env.scope).current.delivery == "committed"
@@ -467,3 +494,32 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
         await asyncio.gather(
             dispatcher, *list(bus._pending_tasks), return_exceptions=True
         )
+
+
+@pytest.mark.asyncio
+async def test_closing_consumed_wakeup_does_not_duplicate_next_delivery(environment):
+    from astrbot.core.pipeline.scheduler import send_closing_frame
+
+    env = environment
+    queue = env.context.get_event_queue()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First result"}], runtime="memory"
+    )
+    first = await asyncio.wait_for(queue.get(), 3)
+    req = ProviderRequest(conversation=env.conversation, contexts=[])
+    assert await subagent.apply_subagents(req, env.context, first, service=env.service)
+    env.conversation.history = json.dumps(
+        [{"role": "user", "content": first.message_str}]
+    )
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+
+    # A new wakeup can be queued while the first pipeline is still sending its reply.
+    await env.service.send(
+        env.root, agent["agent_id"], [{"type": "plain", "text": "Next result"}]
+    )
+    second = await asyncio.wait_for(queue.get(), 3)
+    assert "Next result" in second.message_str
+    await send_closing_frame(first, unwinding=False)
+    env.service.delivery.schedule(env.scope)
+    await asyncio.gather(*list(env.service.delivery._notifications.values()))
+    assert queue.empty()

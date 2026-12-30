@@ -8,6 +8,7 @@ from astrbot.core.config.runtime import MessageConfig, current_message_config
 from astrbot.core.log import log_context
 from astrbot.core.message.components import UIInteraction
 from astrbot.core.platform import AstrMessageEvent
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.platform.sources.webchat.webchat_event import WebChatMessageEvent
 from astrbot.core.platform.sources.webchat.webchat_queue_mgr import webchat_queue_mgr
@@ -25,7 +26,7 @@ _UNWIND_CLOSE_TIMEOUT = 2.0
 
 
 async def send_closing_frame(event: AstrMessageEvent, *, unwinding: bool) -> None:
-    """Send the transport closing frame once for stream-oriented events.
+    """Finalize a wakeup or send a transport closing frame once, even on dispatch failure.
 
     Args:
         event: Event whose response stream should close.
@@ -34,6 +35,10 @@ async def send_closing_frame(event: AstrMessageEvent, *, unwinding: bool) -> Non
     if event.get_extra("_pipeline_closing_handled"):
         return
     event.set_extra("_pipeline_closing_handled", True)
+    if isinstance(event, AgentWakeupEvent) and event.on_pipeline_close is not None:
+        event.on_pipeline_close()
+        event.on_pipeline_close = None
+        return
     if not isinstance(event, WebChatMessageEvent | WecomAIBotMessageEvent):
         return
     try:

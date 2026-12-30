@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Literal
 
 from astrbot.core.message.components import Plain
@@ -80,6 +80,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.agent_session = agent_session
         self.tool_result = tool_result
         self.targetless = targetless
+        self.on_pipeline_close: Callable[[], None] | None = None
 
         message = AstrBotMessage()
         message.type = session.message_type

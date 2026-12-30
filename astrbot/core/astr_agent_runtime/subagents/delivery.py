@@ -256,6 +256,15 @@ class AgentResultDelivery:
             "_subagent_wakeup",
             [scope.umo, scope.conversation_id],
         )
+        owner = asyncio.current_task()
+
+        def release_if_dropped() -> None:
+            # consume_wakeup may already have scheduled the next delivery.
+            key = (scope, parent)
+            if self._notifications.get(key) is owner:
+                self._notifications.pop(key)
+
+        event.on_pipeline_close = release_if_dropped
         event.message_obj.sender.user_id = agent.owner["sender_id"]
         event.message_obj.sender.nickname = agent.owner.get("sender_name")
         event.plugins_name = copy.copy(
