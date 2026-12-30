@@ -1,10 +1,11 @@
 """Markdown 感知分块器
 
 根据 Markdown 标题层级结构进行分块，保持每个章节的语义完整性。
-对于超过 chunk_size 的章节，内部使用递归字符分割。
+对于超过 chunk_size 的章节，表格按行分块，其余文本使用递归字符分割。
 """
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .base import BaseChunker
@@ -24,7 +25,7 @@ class MarkdownChunker(BaseChunker):
     """Markdown 感知分块器
 
     按照 Markdown 标题层级切分文档，每个章节作为独立的 chunk。
-    如果某个章节内容超过 chunk_size，则在该章节内部进行递归分割。
+    超长章节中的表格按完整数据行分块，每块保留表头和分隔行。
     子章节可选继承父级标题作为上下文前缀。
     """
 
@@ -87,15 +88,17 @@ class MarkdownChunker(BaseChunker):
 
         # 解析 Markdown 结构
         sections = self._parse_sections(text)
+        if not sections and len(text) <= chunk_size:
+            return [text]
 
+        raw_chunks = await self._sections_to_chunks(
+            sections or [_Section(heading_path=[], text=text, has_body=True)],
+            chunk_size,
+            chunk_overlap,
+        )
         if not sections:
-            # 没有识别到标题结构，回退到递归分割
-            return await self._fallback_chunker.chunk(
-                text, chunk_size=chunk_size, chunk_overlap=chunk_overlap
-            )
-
-        # 将 sections 转换为 raw chunks
-        raw_chunks = await self._sections_to_chunks(sections, chunk_size, chunk_overlap)
+            # Preserve whitespace and recursive chunk boundaries for unheaded text.
+            return [content for content, *_ in raw_chunks]
 
         # 合并纯标题节到下一个有内容的 chunk
         merged = self._merge_heading_only_chunks(raw_chunks, chunk_size)
@@ -133,8 +136,8 @@ class MarkdownChunker(BaseChunker):
                 continue
 
             # Split oversized sections after reserving room for the heading prefix.
-            prefix_len = self._estimate_prefix_length(heading_path)
-            effective_chunk_size = max(1, chunk_size // 4, chunk_size - prefix_len)
+            available_size = chunk_size - self._estimate_prefix_length(heading_path)
+            effective_chunk_size = max(1, chunk_size // 4, available_size)
             effective_overlap = (
                 min(
                     (chunk_overlap * effective_chunk_size) // chunk_size,
@@ -144,15 +147,92 @@ class MarkdownChunker(BaseChunker):
                 else chunk_overlap
             )
 
-            sub_chunks = await self._fallback_chunker.chunk(
-                section_text,
-                chunk_size=effective_chunk_size,
-                chunk_overlap=effective_overlap,
-            )
-            for i, sub_chunk in enumerate(sub_chunks):
-                raw_chunks.append((sub_chunk, True, heading_path, i > 0))
+            continuation = False
+            for block, is_table in self._iter_blocks(section_text, available_size):
+                path = heading_path
+                if is_table:
+                    # Omit optional context if even one row cannot fit alongside it.
+                    if len(block) > available_size:
+                        path = []
+                    sub_chunks = [block]
+                else:
+                    sub_chunks = await self._fallback_chunker.chunk(
+                        block,
+                        chunk_size=effective_chunk_size,
+                        chunk_overlap=effective_overlap,
+                    )
+
+                for sub_chunk in sub_chunks:
+                    raw_chunks.append((sub_chunk, True, path, continuation))
+                    continuation = True
 
         return raw_chunks
+
+    def _iter_blocks(self, text: str, table_size: int) -> Iterator[tuple[str, bool]]:
+        """Yield prose for recursive splitting and complete table chunks."""
+        start = 0
+        for table_start, table_end in self._find_table_ranges(text):
+            prose = text[start:table_start].strip("\r\n")
+            if prose.strip():
+                yield prose, False
+
+            header, separator, *rows = text[table_start:table_end].splitlines()
+            # Only the header and separator overlap between table chunks.
+            prefix = f"{header}\n{separator}"
+            block = [prefix]
+            length = len(prefix)
+            for row in rows:
+                # Always keep at least one whole row, even if it exceeds the budget.
+                if len(block) > 1 and length + 1 + len(row) > table_size:
+                    yield "\n".join(block), True
+                    block = [prefix]
+                    length = len(prefix)
+                block.append(row)
+                length += 1 + len(row)
+            yield "\n".join(block), True
+            start = table_end
+
+        tail = text[start:].lstrip("\r\n") if start else text
+        if tail.strip():
+            yield tail, False
+
+    def _find_table_ranges(self, text: str) -> list[tuple[int, int]]:
+        """Locate GFM tables with at least one data row outside fenced code."""
+        if "|" not in text:
+            return []
+
+        fences = iter(self._find_fenced_code_ranges(text))
+        fence = next(fences, None)
+        ranges = []
+        offset = 0
+        previous = ""
+        table_start = None
+        body_start = 0
+        lines = text.splitlines(keepends=True)
+        lines.append("")  # Close a table at EOF.
+        for line in lines:
+            while fence is not None and fence[1] <= offset:
+                fence = next(fences, None)
+            if "|" not in line.replace(r"\|", "") or (
+                fence is not None and fence[0] <= offset
+            ):
+                if table_start is not None and offset > body_start:
+                    ranges.append((table_start, offset))
+                table_start = None
+                previous = ""
+            elif table_start is None:
+                if previous and "-" in line:
+                    cells = line.strip().removeprefix("|").removesuffix("|").split("|")
+                    header = previous.replace(r"\|", "").strip()
+                    header = header.removeprefix("|").removesuffix("|")
+                    if header.count("|") + 1 == len(cells) and all(
+                        re.fullmatch(r":?-+:?", cell.strip()) for cell in cells
+                    ):
+                        table_start = offset - len(previous)
+                        body_start = offset + len(line)
+                previous = line
+            offset += len(line)
+        return ranges
 
     def _build_context_prefix(self, heading_path: list[str]) -> str:
         """构建标题路径前缀"""
