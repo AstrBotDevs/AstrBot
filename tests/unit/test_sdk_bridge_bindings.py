@@ -11,6 +11,8 @@ from astrbot_plugin.runtime.client import HandlerDescriptor, PluginHandshake
 from astrbot_plugin.tools import ToolDefinition
 
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.star import command_management
+from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.sdk_bridge.bindings import PluginBindings
 from astrbot.core.star.sdk_bridge.handlers import build_handler
 from astrbot.core.star.sdk_bridge.host import PluginHost
@@ -186,3 +188,106 @@ def test_message_scope_allows_any_declared_platform_and_role(host):
     ):
         event.platform_meta.name, event.role = name, role
         assert all(f.filter(event, {}) for f in handler.event_filters) is expected
+
+
+def _command(name, **details):
+    return HandlerDescriptor(name, HandlerKind.COMMAND, "", 0, details)
+
+
+def test_nested_command_groups_share_native_metadata_and_scope(host, static_handshake):
+    from tests.unit.sdk_runtime import core_event
+
+    bindings = PluginBindings(host)
+    plugin = StarMetadata(name="test", author="test", module_path=host.module_path)
+    # Discovery order is by method name, so children may precede their parents.
+    handshake = replace(
+        static_handshake,
+        handlers=(
+            _command(
+                "add",
+                path="math basic add",
+                parent_group="math basic",
+                aliases=["math basic plus"],
+                params=[
+                    {"name": "x", "type": "int"},
+                    {"name": "y", "type": "int", "required": False, "default": 0},
+                ],
+            ),
+            _command(
+                "basic",
+                group_path="math basic",
+                parent_group="math",
+                aliases=["math simple"],
+                roles=["admin"],
+            ),
+            _command(
+                "math", group_path="math", aliases=["calc"], platforms=["webchat"]
+            ),
+        ),
+    )
+    try:
+        bindings.publish(handshake, plugin, [])
+        commands = {
+            d.handler_name: d
+            for d in command_management._collect_descriptors(True, host.module_path)
+        }
+        root, group, leaf = commands["math"], commands["basic"], commands["add"]
+        assert isinstance(root.filter_ref, CommandGroupFilter)
+        assert group.filter_ref.parent_group is root.filter_ref
+        assert root.filter_ref.sub_command_filters == [group.filter_ref]
+        assert group.filter_ref.sub_command_filters == [leaf.filter_ref]
+        assert group.command_type == "group"
+        assert leaf.command_type == "sub_command"
+        assert leaf.parent_group_handler == group.handler_full_name
+        assert leaf.effective_command == "math basic add"
+        assert leaf.aliases == ["plus"]
+
+        event = core_event("calc simple plus 3")
+        event.is_at_or_wake_command = True
+        event.role = "admin"
+        assert all(f.filter(event, {}) for f in leaf.handler.event_filters)
+        assert event.get_extra("parsed_params") == {"x": 3, "y": 0}
+
+        event.message_str = "calc simple"
+        with pytest.raises(ValueError, match=r"add .*x\(int\).*y\(int\)=0"):
+            group.filter_ref.filter(event, {})
+        event.role = "member"
+        assert not group.filter_ref.filter(event, {})
+
+        # A rejected ancestor must prevent even argument validation on the leaf.
+        for platform, role in (("telegram", "admin"), ("webchat", "member")):
+            event = core_event("math basic add invalid")
+            event.is_at_or_wake_command = True
+            event.platform_meta.name, event.role = platform, role
+            assert not all(f.filter(event, {}) for f in leaf.handler.event_filters)
+    finally:
+        bindings.close()
+
+
+@pytest.mark.parametrize("invalid", ["missing", "mismatched", "alias_product"])
+def test_invalid_command_group_rolls_back_publication(host, static_handshake, invalid):
+    bindings = PluginBindings(host)
+    plugin = StarMetadata(name="test", author="test", module_path=host.module_path)
+    aliases = [f"alt{i}" for i in range(1000)] if invalid == "alias_product" else []
+    commands = []
+    if invalid != "missing":
+        commands.append(_command("math", group_path="math", aliases=aliases))
+    commands.append(
+        _command(
+            "add",
+            path="other add" if invalid == "mismatched" else "math add",
+            parent_group="math",
+            aliases=[f"math {alias}" for alias in aliases],
+        )
+    )
+    handshake = replace(
+        static_handshake,
+        handlers=(*static_handshake.handlers, *commands),
+    )
+    try:
+        with pytest.raises(InvalidRequest):
+            bindings.publish(handshake, plugin, [])
+        assert not star_handlers_registry.get_handlers_by_module_name(host.module_path)
+        assert llm_tools.get_func("sdk_test_tool") is None
+    finally:
+        bindings.close()

@@ -10,7 +10,7 @@ from astrbot_plugin.registration import HandlerKind, HandlerSpec
 
 from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
 
-from .handlers import build_handler, make_tool_stub
+from .handlers import CommandGroups, build_handler, make_tool_stub
 from .services.tools import ToolRegisterService
 from .services.web import WebRouteService
 
@@ -67,13 +67,22 @@ class PluginBindings:
                     module_path=metadata.module_path,
                 )
 
-            for descriptor in handshake.handlers:
+            # Canonical group paths sort before their descendants. Keep the
+            # Runner's order for all callbacks with equal priority.
+            groups = CommandGroups()
+            for descriptor in sorted(
+                handshake.handlers,
+                key=lambda d: (
+                    "group_path" not in d.details,
+                    str(d.details.get("group_path", "")),
+                ),
+            ):
                 if descriptor.kind.value.startswith("lifecycle."):
                     continue
                 required = HandlerSpec(descriptor.kind).required_capability
                 if required:
                     self._host.authorize(required)
-                handler = build_handler(self._host, descriptor)
+                handler = build_handler(self._host, descriptor, groups=groups)
                 key = handler.handler_full_name
                 if star_handlers_registry.get_handler_by_full_name(key) is not None:
                     raise InvalidRequest(f"Handler already registered: {key}")
