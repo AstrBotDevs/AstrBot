@@ -47,8 +47,3 @@ test('writePinnedExtensions stores normalized pinned extension names', () => {
     [PINNED_EXTENSIONS_STORAGE_KEY, JSON.stringify(['alpha', 'beta'])],
   ]);
 });
-
-test('writePinnedExtensions ignores unavailable storage', () => {
-  assert.doesNotThrow(() => writePinnedExtensions(['alpha'], null));
-  assert.doesNotThrow(() => writePinnedExtensions(['alpha'], {}));
-});

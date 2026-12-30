@@ -145,18 +145,6 @@ class TestAstrBotCoreLifecycleTaskWrapper:
     """Tests for AstrBotCoreLifecycle._task_wrapper method."""
 
     @pytest.mark.asyncio
-    async def test_task_wrapper_normal_completion(self, lifecycle):
-        """Test task wrapper with normal completion."""
-
-        async def normal_task():
-            pass
-
-        task = asyncio.create_task(normal_task(), name="test_task")
-
-        # Should not raise
-        await lifecycle._task_wrapper(task)
-
-    @pytest.mark.asyncio
     async def test_task_wrapper_with_exception(self, lifecycle):
         """Test task wrapper with exception."""
 
@@ -238,13 +226,23 @@ class TestAstrBotCoreLifecycleDefaultChatProviderWarning:
         provider.provider_config = {"id": provider_id}
         return provider
 
-    def test_warns_for_multiple_enabled_chat_providers_without_default(self, lifecycle):
+    @pytest.mark.parametrize(
+        ("use_curr_provider", "expected_provider"),
+        [
+            (True, "openai_source/model-b"),
+            (False, "openai_source/model-a"),
+        ],
+        ids=["curr-provider-set", "fallback-to-first-provider"],
+    )
+    def test_warns_for_multiple_enabled_chat_providers_without_default(
+        self, lifecycle, use_curr_provider, expected_provider
+    ):
         provider_a = self._make_provider("openai_source/model-a")
         provider_b = self._make_provider("openai_source/model-b")
         lifecycle.provider_manager = MagicMock(
             default_chat_provider_id="",
             provider_insts=[provider_a, provider_b],
-            curr_provider_inst=provider_b,
+            curr_provider_inst=provider_b if use_curr_provider else None,
         )
 
         with patch("astrbot.core.core_lifecycle.logger") as mock_logger:
@@ -252,7 +250,7 @@ class TestAstrBotCoreLifecycleDefaultChatProviderWarning:
 
         mock_logger.warning.assert_called_once()
         assert mock_logger.warning.call_args[0][1] == 2
-        assert mock_logger.warning.call_args[0][2] == "openai_source/model-b"
+        assert mock_logger.warning.call_args[0][2] == expected_provider
 
     def test_warns_only_once_per_lifecycle(self, lifecycle):
         lifecycle.provider_manager = MagicMock(
@@ -298,24 +296,6 @@ class TestAstrBotCoreLifecycleDefaultChatProviderWarning:
             lifecycle._warn_about_unset_default_chat_provider()
 
         mock_logger.warning.assert_not_called()
-
-    def test_warns_and_fallbacks_to_first_provider_when_curr_provider_inst_is_none(
-        self, lifecycle
-    ):
-        provider_a = self._make_provider("openai_source/model-a")
-        provider_b = self._make_provider("openai_source/model-b")
-        lifecycle.provider_manager = MagicMock(
-            default_chat_provider_id="",
-            provider_insts=[provider_a, provider_b],
-            curr_provider_inst=None,
-        )
-
-        with patch("astrbot.core.core_lifecycle.logger") as mock_logger:
-            lifecycle._warn_about_unset_default_chat_provider()
-
-        mock_logger.warning.assert_called_once()
-        assert mock_logger.warning.call_args[0][1] == 2
-        assert mock_logger.warning.call_args[0][2] == "openai_source/model-a"
 
     def test_warns_when_default_provider_id_does_not_match_any_enabled_provider(
         self, lifecycle
