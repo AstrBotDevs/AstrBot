@@ -185,6 +185,9 @@ def test_document_skill_scrubbed_package_stays_readable_in_word(tmp_path: Path) 
     document.element.body.insert(0, etree.Comment("drafted by Jane Miller"))
     document.core_properties.last_printed = datetime(2026, 1, 2)
     document.save(str(source))
+    with zipfile.ZipFile(source, "a") as package:
+        # Embedded data may use a namespace that is not a URI.
+        package.writestr("customXml/item2.xml", '<data xmlns="my data"/>')
 
     scrubbed = _run_script(DOCUMENT_SCRIPTS / "privacy_scrub.py", source, sanitized)
 
@@ -197,7 +200,7 @@ def test_document_skill_scrubbed_package_stays_readable_in_word(tmp_path: Path) 
                 {
                     name: etree.fromstring(package.read(name))
                     for name in package.namelist()
-                    if name.endswith(".xml")
+                    if name.endswith(".xml") and not name.startswith("customXml/")
                 }
             )
     source_parts, parts = packages

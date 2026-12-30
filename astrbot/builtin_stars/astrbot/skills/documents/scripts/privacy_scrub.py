@@ -8,6 +8,7 @@ import shutil
 import zipfile
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from xml.etree import ElementTree
 
 from docx import Document
 from lxml import etree
@@ -29,6 +30,11 @@ def _scrub_xml(name: str, content: bytes) -> bytes:
     Returns:
         Scrubbed XML bytes.
     """
+    if name.startswith("customXml/"):
+        # Embedded data may use namespaces that are not URIs, which lxml rejects.
+        return ElementTree.tostring(
+            ElementTree.fromstring(content), encoding="utf-8", xml_declaration=True
+        )
     # ElementTree would rename the prefixes. Word rejects a part whose
     # mc:Ignorable attribute names a prefix that is no longer declared.
     # Comments and processing instructions can hold names, so drop them.
