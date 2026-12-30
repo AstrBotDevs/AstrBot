@@ -524,7 +524,6 @@ class SubAgentService:
         if task is None or task.done():
             task = asyncio.create_task(self._drive(agent, caller))
             self._workers[agent.agent_id] = task
-            active_event_registry.register_background_task(caller.event, task)
 
             def completed(done: asyncio.Task[None]) -> None:
                 if (
@@ -544,6 +543,8 @@ class SubAgentService:
                 cleanup.add_done_callback(self._cleanup_tasks.discard)
 
             task.add_done_callback(completed)
+
+        active_event_registry.register_background_task(caller.event, task)
 
     def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> None:
         """Terminate accepted inputs without resetting or discarding the conversation.

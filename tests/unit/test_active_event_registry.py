@@ -15,6 +15,7 @@ class StubEvent:
         self.unified_msg_origin = umo
         self.extras: dict[str, object] = {}
         self.stopped = False
+        self.cleanup_temporary_local_files = Mock()
 
     def get_extra(self, key: str) -> object:
         return self.extras.get(key)
@@ -106,6 +107,25 @@ async def test_background_completion_releases_registry(fails: bool) -> None:
     assert registry.request_agent_stop_all("session") == 0
     assert not registry._background_tasks
     assert not registry._background_cancel_requested
+
+
+@pytest.mark.asyncio
+async def test_shared_task_defers_temp_cleanup_for_each_owner() -> None:
+    registry = ActiveEventRegistry()
+    first, second = StubEvent("session"), StubEvent("session")
+    task = asyncio.create_task(asyncio.sleep(0))
+    registry.register_background_task(first, task)
+    registry.register_background_task(second, task)
+    try:
+        registry.cleanup_or_defer_temp_files(second)
+        registry.cleanup_or_defer_temp_files(first)
+        second.cleanup_temporary_local_files.assert_not_called()
+        first.cleanup_temporary_local_files.assert_not_called()
+    finally:
+        await task
+
+    second.cleanup_temporary_local_files.assert_called_once_with()
+    first.cleanup_temporary_local_files.assert_called_once_with()
 
 
 @pytest.mark.asyncio
