@@ -28,6 +28,7 @@ from astrbot.core.config.i18n_utils import ConfigMetadataI18n
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
 from astrbot.core.platform.register import platform_cls_map, platform_registry
+from astrbot.core.provider.entities import ProviderType
 from astrbot.core.provider.register import provider_registry
 from astrbot.core.star.star import star_registry
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
@@ -326,8 +327,11 @@ def validate_config(
                 is_core
                 and path == "provider."
                 and key == "key"
-                and data.get("type")
-                in {"system_one_decision", "openai_decision", "gemini_decision"}
+                and (
+                    data.get("provider_type") == ProviderType.DECISION.value
+                    or data.get("type")
+                    in {"system_one_decision", "openai_decision", "gemini_decision"}
+                )
             ):
                 # Decision providers use a single key within the shared provider schema.
                 meta = {**meta, "type": "string"}

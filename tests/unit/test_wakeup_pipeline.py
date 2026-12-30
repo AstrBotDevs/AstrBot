@@ -780,6 +780,25 @@ async def test_sdk_handle_keeps_permissions_and_follow_up_under_core_admission(r
 
 
 @pytest.mark.asyncio
+async def test_empty_background_tool_result_reaches_model(
+    runtime: SimpleNamespace,
+) -> None:
+    await wake_main_agent(
+        runtime.context,
+        umo="target:FriendMessage:alice",
+        user_prompt="Review the background result.",
+        source="background_task",
+        tool_result=(
+            "lookup",
+            CallToolResult(content=[TextContent(type="text", text="")]),
+        ),
+    )
+    await asyncio.wait_for(runtime.drain(), 3)
+    (request,) = runtime.requests
+    assert "The tool returned no content." in request[-1]["content"][-1]["text"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("vision", [False, True])
 async def test_background_output_uses_normal_overflow_and_image_handling(
     runtime, monkeypatch, tmp_path, database, vision
