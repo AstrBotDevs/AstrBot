@@ -284,3 +284,56 @@ async def test_get_group_message_history_marks_duplicate_names_in_csv(tmp_path):
         )
     finally:
         await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_get_group_message_history_uses_configured_timezone():
+    """Render stored UTC timestamps in the configured timezone, across dates."""
+    from datetime import datetime
+
+    umo = "test:GroupMessage:group-1"
+    records = [
+        SimpleNamespace(
+            id=1,
+            sender_id="user-1",
+            sender_name="Alice",
+            # Naive value as read back from SQLite; stored as UTC.
+            created_at=datetime(2026, 12, 21, 16, 30),
+            content={
+                "type": "user",
+                "message": [{"type": "plain", "text": "after midnight"}],
+            },
+        )
+    ]
+
+    async def fake_get(**kwargs):
+        return records
+
+    event = SimpleNamespace(
+        unified_msg_origin=umo,
+        get_message_type=lambda: MessageType.GROUP_MESSAGE,
+        get_platform_id=lambda: "test",
+        get_extra=lambda key, default=None: default,
+    )
+    context = SimpleNamespace(
+        context=SimpleNamespace(
+            event=event,
+            context=SimpleNamespace(
+                get_config=lambda umo: {
+                    "timezone": "Asia/Shanghai",
+                    "provider_ltm_settings": {
+                        "group_message_history_enable": True,
+                        "group_message_history_max_cnt": 20,
+                    },
+                },
+                message_history_manager=SimpleNamespace(get=fake_get),
+            ),
+        )
+    )
+
+    messages, metadata = _parse_history_csv(
+        await GetGroupMessageHistoryTool().call(context)
+    )
+
+    assert messages[0]["time"] == "2026-12-22 00:30"
+    assert metadata["time_notice"] == "Times are in Asia/Shanghai."
