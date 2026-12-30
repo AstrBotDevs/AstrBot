@@ -516,8 +516,8 @@ class SubAgentService:
     def _schedule(self, agent: AgentRecord, caller: AgentCaller) -> None:
         """Retain one driver per agent, with all inputs serialized through that driver.
 
-        Every event that submits input to the agent owns the shared driver, so
-        temporary files belonging to a follow-up survive until the driver has
+        Every event with pending input owns the driver until its turn finishes,
+        so temporary files belonging to a follow-up survive until the driver has
         read the input that references them.
 
         Args:
@@ -528,7 +528,18 @@ class SubAgentService:
         if task is None or task.done():
             task = asyncio.create_task(self._drive(agent, caller))
             self._workers[agent.agent_id] = task
-            active_event_registry.register_background_task(caller.event, task)
+            # A replacement driver inherits every turn the old one left
+            # pending, so each pending caller's event owns it before the old
+            # task's completion cleanup runs.
+            owners = {
+                pending.event
+                for item in agent.turns
+                if item.state == AgentState.PENDING
+                and (pending := self._task_callers.get((agent.agent_id, item.turn_id)))
+                is not None
+            }
+            for owner in owners or {caller.event}:
+                active_event_registry.register_background_task(owner, task)
 
             def completed(done: asyncio.Task[None]) -> None:
                 if (
@@ -552,6 +563,26 @@ class SubAgentService:
             # The driver is already running for an earlier input. Tie the new
             # event to it so files it attached outlive its own pipeline.
             active_event_registry.register_background_task(caller.event, task)
+
+    def _release_turn_owner(self, agent: AgentRecord, caller: AgentCaller) -> None:
+        """Stop an event from keeping the driver alive for a finished turn.
+
+        Args:
+            agent: Session whose turn just finished.
+            caller: Owner of the finished turn.
+        """
+        task = self._workers.get(agent.agent_id)
+        if task is None:
+            return
+        if any(
+            not item.finished
+            and (other := self._task_callers.get((agent.agent_id, item.turn_id)))
+            is not None
+            and other.event is caller.event
+            for item in agent.turns
+        ):
+            return
+        active_event_registry.release_background_task(caller.event, task)
 
     def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> None:
         """Terminate accepted inputs without resetting or discarding the conversation.
@@ -777,6 +808,7 @@ class SubAgentService:
                     turn.finished_at = time()
                     self._task_callers.pop((agent.agent_id, turn.turn_id), None)
                     await self.store.save(agent)
+                    self._release_turn_owner(agent, caller)
                     async with self._changed:
                         self._changed.notify_all()
                     self.delivery.schedule(agent.scope)

@@ -187,6 +187,40 @@ async def test_shared_background_task_cleans_temp_files_of_every_owner() -> None
 
 
 @pytest.mark.asyncio
+async def test_releasing_one_owner_cleans_its_files_before_the_shared_task_ends() -> (
+    None
+):
+    """A finished owner's deferred cleanup runs without waiting for the task."""
+    registry = ActiveEventRegistry()
+    first = StubEvent("session")
+    second = StubEvent("session")
+    first.cleanup_temporary_local_files = Mock()
+    second.cleanup_temporary_local_files = Mock()
+    task = asyncio.create_task(asyncio.Event().wait())
+    try:
+        registry.register_background_task(first, task)
+        registry.register_background_task(second, task)
+        registry.cleanup_or_defer_temp_files(first)
+        registry.cleanup_or_defer_temp_files(second)
+
+        registry.release_background_task(first, task)
+        first.cleanup_temporary_local_files.assert_called_once()
+        second.cleanup_temporary_local_files.assert_not_called()
+        assert not registry.has_background_tasks(first)
+        assert registry.has_background_tasks(second)
+
+        registry.release_background_task(second, task)
+        second.cleanup_temporary_local_files.assert_called_once()
+        assert not registry.has_background_tasks(second)
+        assert not registry._pending_temp_cleanup
+        assert task in registry._background_tasks["session"]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert not registry._background_tasks
+
+
+@pytest.mark.asyncio
 async def test_stop_reaches_every_owner_of_a_shared_background_task() -> None:
     """Stopping the session signals and cancels through all events sharing a task."""
     registry = ActiveEventRegistry()

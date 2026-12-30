@@ -100,7 +100,8 @@ class ActiveEventRegistry:
         The registry retains the task and every owner by unified message origin
         until completion. A task shared by several events, such as a subagent
         worker that accepted another turn while busy, keeps all of its owners'
-        temporary files alive. An already stopped owner causes immediate
+        temporary files alive until each owner releases its share with
+        ``release_background_task``. An already stopped owner causes immediate
         cancellation.
 
         Args:
@@ -139,6 +140,34 @@ class ActiveEventRegistry:
             task.add_done_callback(remove_task)
         if self.get_background_stop_signal(event).is_set():
             self.cancel_background_task(task)
+
+    def release_background_task(
+        self,
+        event: AstrMessageEvent,
+        task: asyncio.Task[None],
+    ) -> None:
+        """Release one event's ownership of a still-running background task.
+
+        The task keeps its entry so the done callback is installed once, but
+        this event no longer keeps its temporary files alive through it. When
+        the event owns no other background task, its deferred cleanup runs
+        now instead of waiting for the shared task to finish.
+
+        Args:
+            event: Owner whose input the task has finished consuming.
+            task: Background task the event registered for.
+
+        Returns:
+            None.
+        """
+        bucket = self._background_tasks.get(event.unified_msg_origin)
+        owners = bucket.get(task) if bucket is not None else None
+        if owners is None or event not in owners:
+            return
+        owners.discard(event)
+        if event in self._pending_temp_cleanup and not self.has_background_tasks(event):
+            self._pending_temp_cleanup.discard(event)
+            event.cleanup_temporary_local_files()
 
     def has_background_tasks(self, event: AstrMessageEvent) -> bool:
         """Return whether the event still owns active background tasks."""

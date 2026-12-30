@@ -439,6 +439,137 @@ async def test_attachment_sent_to_busy_subagent_outlives_its_event(
     assert not attachment.exists()
 
 
+class _TurnGate:
+    """Release the in-memory runtime one turn at a time."""
+
+    def __init__(self, turns: int) -> None:
+        self._gates = [asyncio.Event() for _ in range(turns)]
+        self._next = 0
+
+    def release(self, turn: int) -> None:
+        self._gates[turn].set()
+
+    async def wait(self) -> None:
+        gate = self._gates[min(self._next, len(self._gates) - 1)]
+        self._next += 1
+        await gate.wait()
+
+
+async def _wakeup_turn_context(environment):
+    """Build a second caller context that can send follow-ups to a subagent."""
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+
+    event = AgentWakeupEvent(
+        context=environment.context,
+        session=environment.event.session,
+        platform_meta=environment.event.platform_meta,
+        source="plugin",
+        prompt="Main task",
+    )
+    event.message_obj.sender.user_id = "alice"
+    wrapper = ContextWrapper(
+        context=AstrAgentContext(
+            context=environment.context,
+            event=event,
+            agent_session=environment.root.agent_session,
+            _subagents=environment.service,
+        )
+    )
+    await subagent.begin_main_agent(
+        wrapper, conversation_id=environment.conversation.cid, tools=ToolSet()
+    )
+    return wrapper.context, event
+
+
+@pytest.mark.asyncio
+async def test_consumed_follow_up_attachment_is_cleaned_while_worker_busy(
+    environment, tmp_path
+):
+    """A follow-up attachment is removed once its turn ran, not when the driver idles."""
+    from astrbot.core.platform.astr_message_event import event_context
+
+    env = environment
+    gate = _TurnGate(3)
+    env.memory.release = gate
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+
+    attachment = tmp_path / "voice.wav"
+    attachment.write_bytes(b"wav")
+    context, event = await _wakeup_turn_context(env)
+    with event_context(event):
+        event.track_temporary_local_file(str(attachment))
+        await env.service.send(
+            context, agent["agent_id"], [{"type": "image", "path": str(attachment)}]
+        )
+    await env.service.send(
+        env.root, agent["agent_id"], [{"type": "plain", "text": "Later"}]
+    )
+    assert attachment.exists()
+
+    gate.release(0)
+    await asyncio.wait_for(env.memory.started.get(), 2)
+    assert attachment.exists()
+    gate.release(1)
+    await asyncio.wait_for(env.memory.started.get(), 2)
+    assert not attachment.exists()
+    gate.release(2)
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+
+
+@pytest.mark.asyncio
+async def test_pending_attachment_survives_driver_replacement(
+    environment, tmp_path, monkeypatch
+):
+    """A queued attachment stays alive when a failed turn restarts the driver."""
+    from astrbot.core.platform.astr_message_event import event_context
+
+    env = environment
+    gate = _TurnGate(3)
+    env.memory.release = gate
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First"}], runtime="memory"
+    )
+    await asyncio.wait_for(env.memory.started.get(), 1)
+
+    attachment = tmp_path / "voice.wav"
+    attachment.write_bytes(b"wav")
+    context, event = await _wakeup_turn_context(env)
+    with event_context(event):
+        event.track_temporary_local_file(str(attachment))
+        await env.service.send(
+            context, agent["agent_id"], [{"type": "image", "path": str(attachment)}]
+        )
+    await env.service.send(
+        env.root, agent["agent_id"], [{"type": "plain", "text": "Later"}]
+    )
+    assert attachment.exists()
+
+    save = env.store.save
+    failed = False
+
+    async def flaky_save(record):
+        nonlocal failed
+        if not failed and any(
+            turn.state == AgentState.COMPLETED for turn in record.turns
+        ):
+            failed = True
+            raise RuntimeError("disk full")
+        await save(record)
+
+    monkeypatch.setattr(env.store, "save", flaky_save)
+    gate.release(0)
+    await asyncio.wait_for(env.memory.started.get(), 2)
+    assert attachment.exists()
+    gate.release(1)
+    await asyncio.wait_for(env.memory.started.get(), 2)
+    assert not attachment.exists()
+    gate.release(2)
+    await asyncio.wait_for(env.service._workers[agent["agent_id"]], 2)
+
+
 @pytest.mark.asyncio
 async def test_memory_session_keeps_follow_up_after_cancellation(
     environment,
