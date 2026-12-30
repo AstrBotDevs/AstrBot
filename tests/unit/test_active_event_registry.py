@@ -114,18 +114,22 @@ async def test_shared_task_defers_temp_cleanup_for_each_owner() -> None:
     registry = ActiveEventRegistry()
     first, second = StubEvent("session"), StubEvent("session")
     task = asyncio.create_task(asyncio.sleep(0))
+    other = asyncio.create_task(asyncio.sleep(0))
     registry.register_background_task(first, task)
     registry.register_background_task(second, task)
+    registry.register_background_task(second, other)
     try:
         registry.cleanup_or_defer_temp_files(second)
         registry.cleanup_or_defer_temp_files(first)
+        registry.release_background_task(second, other)
         second.cleanup_temporary_local_files.assert_not_called()
         first.cleanup_temporary_local_files.assert_not_called()
     finally:
-        await task
+        await asyncio.gather(task, other)
 
     second.cleanup_temporary_local_files.assert_called_once_with()
     first.cleanup_temporary_local_files.assert_called_once_with()
+    assert not registry._background_tasks
 
 
 @pytest.mark.asyncio
@@ -142,6 +146,8 @@ async def test_background_stop_isolates_owners_and_prevents_late_tasks(stop_meth
     registry.register(event)
     for owner, task in zip(owners, tasks):
         registry.register_background_task(owner, task)
+    # Excluding one owner must not shield the shared task from another owner's stop.
+    registry.register_background_task(excluded, tasks[0])
     registry.unregister(event)
     try:
         assert getattr(registry, stop_method)("session", exclude=excluded) == 1

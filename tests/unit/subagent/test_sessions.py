@@ -26,6 +26,7 @@ from astrbot.core.astr_agent_runtime.tools.subagent import (
     SpawnAgentTool,
     WaitAgentTool,
 )
+from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
 
 
 @pytest.mark.asyncio
@@ -160,6 +161,52 @@ async def test_same_agent_inputs_are_serial_and_wait_timeout_does_not_cancel(
         "Second",
     ]
     assert len(env.store.get(agent["agent_id"], env.scope).turns) == 2
+
+
+@pytest.mark.asyncio
+async def test_shared_worker_releases_files_after_each_callers_last_turn(
+    environment, tmp_path
+):
+    env = environment
+    env.root.send_to_user = False
+    env.memory.release = asyncio.Event()
+    queued = AstrMessageEvent(
+        "Queued", env.event.message_obj, env.event.platform_meta, env.event.session_id
+    )
+    first_file, queued_file = tmp_path / "first.txt", tmp_path / "queued.txt"
+    for event, path in ((env.event, first_file), (queued, queued_file)):
+        path.touch()
+        event.track_temporary_local_file(str(path))
+
+    with event_context(env.event):
+        messages = [{"type": "file", "path": str(first_file)}]
+        agent = await env.service.spawn(env.root, messages, runtime="memory")
+        agent_id = agent["agent_id"]
+        worker = env.service._workers[agent_id]
+        await asyncio.wait_for(env.memory.started.get(), 1)
+        with event_context(queued):
+            await env.service.send(
+                replace(env.root, event=queued),
+                agent_id,
+                [{"type": "file", "path": str(queued_file)}],
+            )
+        await env.service.send(env.root, agent_id, messages)
+
+    assert env.service._workers[agent_id] is worker
+    assert queued_file.exists()
+    env.memory.release.set()
+    env.memory.release = asyncio.Event()
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    assert queued_file.exists() and first_file.exists()
+
+    env.memory.release.set()
+    env.memory.release = asyncio.Event()
+    await asyncio.wait_for(env.memory.started.get(), 1)
+    assert not queued_file.exists()
+    assert first_file.exists()
+    env.memory.release.set()
+    await asyncio.wait_for(worker, 2)
+    assert not first_file.exists()
 
 
 @pytest.mark.asyncio
