@@ -640,7 +640,8 @@ class QQOfficialMessageEvent(AstrMessageEvent, QQOfficialMediaSender):
             ),
             "",
         )
-        if _reply_id:
+        # A notice ID (or its local UUID) is not a quotable QQ message.
+        if _reply_id and not isinstance(source, QQGroupMemberNotice):
             # Chat quotes use msg_idx. Channel quotes use the message ID.
             if isinstance(source, GroupMessage | C2CMessage):
                 _ref_idx = (

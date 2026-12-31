@@ -1,13 +1,18 @@
 import asyncio
 import time
+from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from qqbot import GroupEvent, Intents
 
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import At, Plain
+from astrbot.api.message_components import At, Plain, Reply
 from astrbot.api.platform import MessageType
+from astrbot.core.config.default import DEFAULT_CONFIG
+from astrbot.core.pipeline.respond.stage import RespondStage
+from astrbot.core.pipeline.result_decorate.stage import ResultDecorateStage
 from astrbot.core.platform.sources.qqofficial.qqofficial_platform_adapter import (
     QQOfficialPlatformAdapter,
 )
@@ -109,6 +114,54 @@ async def test_member_notice_dispatch_and_proactive_send(name, kind, monkeypatch
         assert [call.kwargs["msg_seq"] for call in send.await_args_list] == [1, 2]
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["GROUP_MEMBER_ADD", "GROUP_MEMBER_REMOVE", "GROUP_MESSAGE_CREATE"]
+)
+async def test_auto_quote_only_references_group_messages(name, monkeypatch):
+    queue = asyncio.Queue()
+    platform = adapter(queue, enable_group_member_event=True)
+    data = payload(name)
+    if name == "GROUP_MEMBER_REMOVE":
+        del data["id"]  # The generated UUID must not become a quote either.
+    elif name == "GROUP_MESSAGE_CREATE":
+        data["d"].update(
+            id="msg",
+            content="hello",
+            author={"member_openid": "member"},
+            message_scene={"ext": ["msg_idx=REFIDX_1"]},
+        )
+    config = deepcopy(DEFAULT_CONFIG)
+    config["platform_settings"]["reply_with_quote"] = True
+    context = SimpleNamespace(
+        get_config=lambda **_: config,
+        get_using_tts_provider_async=AsyncMock(return_value=None),
+    )
+    ctx = SimpleNamespace(
+        astrbot_config=config, plugin_manager=SimpleNamespace(context=context)
+    )
+    decorate, respond = ResultDecorateStage(), RespondStage()
+    await decorate.initialize(ctx)
+    await respond.initialize(ctx)
+    async with platform.client as client:
+        monkeypatch.setattr(client.groups, "get", AsyncMock(return_value={}))
+        send = AsyncMock(return_value={"id": "sent"})
+        monkeypatch.setattr(client.messages, "send_group", send)
+        await client.dispatch(data)
+        event = queue.get_nowait()
+        event.set_result(event.plain_result("Welcome"))
+        async for _ in decorate.process(event):
+            pass
+        assert isinstance(event.get_result().chain[0], Reply)
+        await respond.process(event)
+        send.assert_awaited_once()
+        kwargs = send.await_args.kwargs
+        if name == "GROUP_MESSAGE_CREATE":
+            assert kwargs["message_reference"] == {"message_id": "REFIDX_1"}
+        else:
+            assert not {"message_reference", "msg_id", "event_id"}.intersection(kwargs)
 
 
 @pytest.mark.asyncio
