@@ -384,7 +384,9 @@ class SubAgentService:
         try:
             if await receipt:
                 agent.turns.remove(turn)
-                self._release_turn_caller(agent, turn)
+                # The absorbing turn is still processing this input, so its
+                # caller keeps ownership of any temporary files until that
+                # turn finishes; _drive releases absorbed callers then.
                 await self.store.save(agent)
         finally:
             current = asyncio.current_task()
@@ -552,6 +554,22 @@ class SubAgentService:
         worker = self._workers.get(agent.agent_id)
         if caller is not None and worker is not None:
             active_event_registry.release_background_task(caller.event, worker)
+
+    def _release_absorbed_callers(self, agent: AgentRecord) -> None:
+        """Release callers whose input merged into a now-finished turn.
+
+        A steered follow-up leaves ``agent.turns`` when its receipt confirms
+        consumption, but its caller stays registered until the absorbing
+        turn completes so temporary-file cleanup cannot run mid-processing.
+        """
+        live = {turn.turn_id for turn in agent.turns}
+        worker = self._workers.get(agent.agent_id)
+        for key in list(self._task_callers):
+            if key[0] != agent.agent_id or key[1] in live:
+                continue
+            caller = self._task_callers.pop(key)
+            if worker is not None:
+                active_event_registry.release_background_task(caller.event, worker)
 
     def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> None:
         """Terminate accepted inputs without resetting or discarding the conversation.
@@ -782,7 +800,9 @@ class SubAgentService:
                         self.delivery.schedule(agent.scope)
                     finally:
                         self._release_turn_caller(agent, turn)
+                        self._release_absorbed_callers(agent)
         finally:
+            self._release_absorbed_callers(agent)
             self._workers.pop(agent.agent_id, None)
             if (
                 stopped

@@ -2,7 +2,8 @@ import asyncio
 import copy
 import json
 from dataclasses import replace
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -17,7 +18,9 @@ from astrbot.core.agent.runtime import (
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.main_agent import subagent
+from astrbot.core.astr_agent_runtime.subagents import service as service_module
 from astrbot.core.astr_agent_runtime.subagents.native import open_native_child
+from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState, SubAgentStore
 from astrbot.core.astr_agent_runtime.tools.subagent import (
     CancelAgentTool,
@@ -207,6 +210,40 @@ async def test_shared_worker_releases_files_after_each_callers_last_turn(
     env.memory.release.set()
     await asyncio.wait_for(worker, 2)
     assert not first_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_steered_follow_up_caller_released_only_after_absorbing_turn(
+    monkeypatch,
+):
+    service = object.__new__(SubAgentService)
+    service._deliveries = {"agent": set()}
+    service._workers = {"agent": object()}
+    service.store = SimpleNamespace(save=AsyncMock())
+    caller = SimpleNamespace(event=object())
+    service._task_callers = {("agent", 2): caller}
+    turn = SimpleNamespace(turn_id=2)
+    agent = SimpleNamespace(agent_id="agent", turns=[turn])
+    release = Mock()
+    monkeypatch.setattr(
+        service_module.active_event_registry, "release_background_task", release
+    )
+
+    async def receipt():
+        return True
+
+    await service._confirm_follow_up(agent, turn, receipt())
+
+    # Receipt confirmed consumption, but the absorbing turn still runs:
+    # ownership (and its temporary files) must not be released yet.
+    assert agent.turns == []
+    release.assert_not_called()
+    assert service._task_callers == {("agent", 2): caller}
+
+    service._release_absorbed_callers(agent)
+
+    release.assert_called_once_with(caller.event, service._workers["agent"])
+    assert service._task_callers == {}
 
 
 @pytest.mark.asyncio
