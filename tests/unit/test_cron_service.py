@@ -132,9 +132,7 @@ def test_one_shot_run_at_includes_the_job_offset(
 
 def test_one_shot_non_text_timezone_uses_system_fallback() -> None:
     run_at = "2099-01-02T09:00:00"
-    job = SimpleNamespace(
-        run_once=True, timezone=b"\xff", payload={"run_at": run_at}
-    )
+    job = SimpleNamespace(run_once=True, timezone=b"\xff", payload={"run_at": run_at})
 
     data = CronService.serialize_job(job)
 

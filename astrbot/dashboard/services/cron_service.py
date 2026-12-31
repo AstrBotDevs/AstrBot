@@ -44,15 +44,18 @@ class CronService:
 
         payload = data.get("payload") or {}
         data["note"] = payload.get("note") or data.get("description") or ""
-        run_at = payload.get("run_at")
+        # SQLite may return bytes that neither ZoneInfo nor JSON can handle.
+        name = data.get("timezone")
+        if name is not None and not isinstance(name, str):
+            data["timezone"] = name = None
         data["run_once"] = data.get("run_once", False)
+        run_at = payload.get("run_at") or (
+            data.get("cron_expression") if data["run_once"] else None
+        )
         if data["run_once"] and isinstance(run_at, str):
-            # SQLite may return bytes that neither ZoneInfo nor JSON can handle.
-            name = data.get("timezone")
-            if name is not None and not isinstance(name, str):
-                data["timezone"] = name = None
             try:
                 deadline = datetime.fromisoformat(run_at)
+                normalized = False
                 if deadline.tzinfo is None:
                     # Match the scheduler before the browser applies its own timezone.
                     try:
@@ -63,10 +66,13 @@ class CronService:
                         deadline = deadline.replace(tzinfo=zone)
                     else:
                         deadline = DateTrigger(run_date=deadline).run_date
-                    # JavaScript Date cannot parse historical offsets with seconds.
-                    offset = deadline.utcoffset()
-                    if offset and offset.total_seconds() % 60:
-                        deadline = deadline.astimezone(UTC)
+                    normalized = True
+                # JavaScript Date cannot parse historical offsets with seconds.
+                offset = deadline.utcoffset()
+                if offset and offset.total_seconds() % 60:
+                    deadline = deadline.astimezone(UTC)
+                    normalized = True
+                if normalized:
                     run_at = deadline.isoformat()
             except (ValueError, OSError, OverflowError):
                 # Keep legacy jobs with unsupported dates editable.
