@@ -1375,18 +1375,42 @@ async def test_select_agent_runtime_routes_single_event_without_mutating_profile
     sdk.provider.text_chat.assert_not_awaited()
     assert sdk.config["agent"]["runtime"] == "astrbot"
 
+    # A different per-event config on the same UMO opens a separate session rather
+    # than silently reusing the earlier session's options, while repeating the first
+    # config resumes the first session.
+    def make_msg(text: str) -> AstrMessageEvent:
+        msg = AstrMessageEvent(
+            text,
+            sdk.event.message_obj,
+            sdk.event.platform_meta,
+            sdk.event.session_id,
+        )
+        msg.is_at_or_wake_command = True
+        msg.send_typing = AsyncMock()
+        msg.stop_typing = AsyncMock()
+        msg.send = AsyncMock()
+        return msg
+
+    second = make_msg("Alternate config turn")
+    second.select_agent_runtime("memory", config={"model": "alternate"})
+    await scheduler.execute(second)
+    assert sdk.memory.open_session.call_args.kwargs["options"] == {
+        "config": {"model": "alternate"}
+    }
+    assert len(sdk.memory.sessions) == 2
+
+    resumed = make_msg("Resume first config")
+    resumed.select_agent_runtime(
+        "memory", config={"model": "ephemeral", "misc": {"follow_up_mode": "queue"}}
+    )
+    await scheduler.execute(resumed)
+    assert len(sdk.memory.sessions) == 2
+    first_sid = next(iter(sdk.memory.sessions))
+    assert len(sdk.memory.sessions[first_sid]) == 2
+
     # Subsequent unselected events on the same UMO continue using the profile runtime.
     sdk.context.get_using_provider_async = AsyncMock(return_value=sdk.provider)
-    normal = AstrMessageEvent(
-        "Default turn",
-        sdk.event.message_obj,
-        sdk.event.platform_meta,
-        sdk.event.session_id,
-    )
-    normal.is_at_or_wake_command = True
-    normal.send_typing = AsyncMock()
-    normal.stop_typing = AsyncMock()
-    normal.send = AsyncMock()
+    normal = make_msg("Default turn")
     await scheduler.execute(normal)
 
     assert sdk.provider.text_chat.await_count == 1
@@ -1471,6 +1495,22 @@ async def test_select_agent_runtime_skips_unavailable_runtime_without_default_fa
     )
     await scheduler.execute(bad_cfg_event)
     assert bad_cfg_event.send.await_count == 0
+
+    # Non-ValueError normalizer rejections also fail closed without aborting pipeline.
+    monkeypatch.setattr(
+        sdk.memory, "normalize_config", MagicMock(side_effect=TypeError("bad schema"))
+    )
+    type_err_event = AstrMessageEvent(
+        "Bad custom config",
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    type_err_event.is_at_or_wake_command = True
+    type_err_event.send = AsyncMock()
+    type_err_event.select_agent_runtime("memory", config={"broken": 1})
+    await scheduler.execute(type_err_event)
+    assert type_err_event.send.await_count == 0
     sdk.provider.text_chat.assert_not_awaited()
 
 

@@ -107,7 +107,11 @@ class InternalAgentSubStage(Stage):
                 return
             # Wakeups queue their own turns, including when they use the selected session.
             chat = (
-                await service.find_active_chat(event, runtime_name)
+                await service.find_active_chat(
+                    event,
+                    runtime_name,
+                    options={"config": agent_config.get("config", {})},
+                )
                 if not is_wakeup and follow_up_mode != "queue"
                 else None
             )

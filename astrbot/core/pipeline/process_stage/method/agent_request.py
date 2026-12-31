@@ -141,8 +141,13 @@ class AgentRequestSubStage(Stage):
                             ThirdPartyAgentSubStage,
                         )
 
-                        self.third_party_sub_stage = ThirdPartyAgentSubStage()
-                        await self.third_party_sub_stage.initialize(self.ctx)
+                        stage_inst = ThirdPartyAgentSubStage()
+                        init_token = current_message_config.set(None)
+                        try:
+                            await stage_inst.initialize(self.ctx)
+                        finally:
+                            current_message_config.reset(init_token)
+                        self.third_party_sub_stage = stage_inst
                     stage = self.third_party_sub_stage
                 else:
                     error_msg = f"Selected agent runtime unavailable: {runtime_name}"
@@ -183,7 +188,7 @@ class AgentRequestSubStage(Stage):
                                 {"runtime": runtime_name, "config": {}}
                             )["config"]
                         )
-                except ValueError as exc:
+                except Exception as exc:
                     if isinstance(event, AgentWakeupEvent):
                         raise
                     if callable(suppress := getattr(event, "should_call_llm", None)):

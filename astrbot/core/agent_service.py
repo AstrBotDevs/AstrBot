@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import nullcontext
@@ -251,6 +252,13 @@ class AgentRun:
             return chat.steer(input, event, send_to_user=self.send_to_user)
 
 
+def _external_options_key(options: dict | None) -> str:
+    """Build a canonical lookup key so distinct runtime configs do not share one session."""
+    if not options or options == {"config": {}}:
+        return ""
+    return json.dumps(options, sort_keys=True, separators=(",", ":"), default=repr)
+
+
 @dataclass(frozen=True, slots=True)
 class _SessionBinding:
     """Keep chat ownership in Core without extending a runtime session's lifetime."""
@@ -278,7 +286,7 @@ class AgentService:
         self.subagents: SubAgentService | None = None
         self._opening = SessionLockManager()
         self._sessions: dict[AgentSessionRef, _SessionBinding] = {}
-        self._external_chats: dict[tuple[str, str], AgentSessionRef] = {}
+        self._external_chats: dict[tuple[str, str], dict[str, AgentSessionRef]] = {}
         self._active_chats: dict[str, ActiveChat] = {}
         self._runs: set[AgentRun] = set()
         self._closed = False
@@ -377,13 +385,15 @@ class AgentService:
                 return current
         if session_id is None:
             # An external chat keeps its ID even after its live handle is collected.
-            if (
-                not runtime.uses_conversation_store
-                and address in self._external_chats.values()
+            if not runtime.uses_conversation_store and any(
+                address in bindings.values()
+                for bindings in self._external_chats.values()
             ):
                 raise ValueError("Agent runtime reused an existing chat ID")
-            if umo is not None:
-                self._external_chats[(runtime_name, umo)] = address
+            if umo is not None and not runtime.uses_conversation_store:
+                self._external_chats.setdefault((runtime_name, umo), {})[
+                    _external_options_key(options)
+                ] = address
 
         def forget(handle: ref[AgentSession]) -> None:
             # Collecting an old handle must not evict a reopened session.
@@ -483,13 +493,18 @@ class AgentService:
             )
 
     async def find_active_chat(
-        self, event: AstrMessageEvent, runtime_name: str
+        self,
+        event: AstrMessageEvent,
+        runtime_name: str,
+        *,
+        options: dict | None = None,
     ) -> ActiveChat | None:
         """Find a live turn of the selected chat without creating a session.
 
         Args:
             event: Incoming message that may steer the current turn.
             runtime_name: Registered runtime selected for this message.
+            options: Optional runtime options selecting an external chat binding.
 
         Returns:
             The exact active chat turn, if any.
@@ -506,7 +521,13 @@ class AgentService:
                 await self.context.conversation_manager.get_curr_conversation_id(umo)
             )
         else:
-            current = self._external_chats.get((runtime_name, umo))
+            bindings = self._external_chats.get((runtime_name, umo), {})
+            effective_options = options
+            if effective_options is None and self.context is not None:
+                agent_cfg = self.context.get_config(umo=umo).get("agent", {})
+                if agent_cfg.get("runtime") == runtime_name:
+                    effective_options = {"config": agent_cfg.get("config", {})}
+            current = bindings.get(_external_options_key(effective_options))
             session_id = current.session_id if current else None
         if session_id is None:
             return None
@@ -586,14 +607,17 @@ class AgentService:
                 if not session_id:
                     raise ValueError("Agent conversation has no identity")
             else:
-                current = self._external_chats.get((runtime_name, umo))
-                if session_id is not None and (
-                    current is None or current.session_id != session_id
-                ):
-                    raise ValueError(
-                        "Agent conversation is missing or belongs to another UMO"
-                    )
-                session_id = current.session_id if current else None
+                bindings = self._external_chats.get((runtime_name, umo), {})
+                if session_id is not None:
+                    if not any(
+                        ref.session_id == session_id for ref in bindings.values()
+                    ):
+                        raise ValueError(
+                            "Agent conversation is missing or belongs to another UMO"
+                        )
+                else:
+                    current = bindings.get(_external_options_key(options))
+                    session_id = current.session_id if current else None
 
             with bind_chat_event(None):
                 return await self._open_session(
