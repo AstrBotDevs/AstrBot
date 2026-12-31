@@ -3,6 +3,7 @@ import json
 import random
 import uuid
 from collections.abc import Awaitable, Callable
+from pathlib import PureWindowsPath
 from typing import Any, NoReturn
 
 try:
@@ -550,7 +551,7 @@ class MisskeyAPI:
         form.add_field("i", self.access_token)
 
         try:
-            filename = name or file_path.split("/")[-1]
+            filename = PureWindowsPath(name or file_path).name
             if folder_id:
                 form.add_field("folderId", str(folder_id))
 
