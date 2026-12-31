@@ -61,8 +61,8 @@ def normalize_external_image_url(value: str, *, allow_data: bool = True) -> str 
     normalized = value.strip()
     if not normalized:
         return None
-    lowered = normalized.lower()
-    if lowered.startswith(("http://", "https://")):
+    prefix = normalized[:9].lower()
+    if prefix.startswith(("http://", "https://")):
         if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in normalized):
             return None
         try:
@@ -72,11 +72,19 @@ def normalize_external_image_url(value: str, *, allow_data: bool = True) -> str 
             return None
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             return None
+        if normalized.startswith(f"{parsed.scheme}://"):
+            return normalized
         return f"{parsed.scheme}:{normalized.partition(':')[2]}"
-    if allow_data and lowered.startswith("data:"):
-        return f"data:{normalized[5:]}"
-    if lowered.startswith("base64://"):
-        return f"base64://{normalized[9:]}"
+    if allow_data and prefix.startswith("data:"):
+        return (
+            normalized if normalized.startswith("data:") else f"data:{normalized[5:]}"
+        )
+    if prefix.startswith("base64://"):
+        return (
+            normalized
+            if normalized.startswith("base64://")
+            else f"base64://{normalized[9:]}"
+        )
     return None
 
 

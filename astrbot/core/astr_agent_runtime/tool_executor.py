@@ -135,7 +135,11 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
             if external_url is not None:
                 sanitized.append(external_url)
                 continue
-            if item.lower().startswith(("http://", "https://", "data:", "base64://")):
+            if (
+                item[:9]
+                .lower()
+                .startswith(("http://", "https://", "data:", "base64://"))
+            ):
                 dropped_count += 1
                 continue
 
@@ -156,6 +160,11 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                         dropped_count += 1
                         continue
                     candidate_path = file_uri_to_path(item)
+
+                if candidate_path.startswith(("\\\\", "//")):
+                    logger.warning("Blocked UNC network path in handoff image_urls.")
+                    dropped_count += 1
+                    continue
 
                 if not is_supported_image_ref(
                     candidate_path,

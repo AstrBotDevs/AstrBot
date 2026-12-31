@@ -375,6 +375,8 @@ async def test_collect_handoff_image_urls_filters_supported_schemes_and_extensio
         blocked_svg.as_uri().replace("file:///", "file://localhost/", 1),
         "file://fileserver/share/image.webp",
         "file://fileserver/share/noext",
+        r"\\fileserver\share\image.png",
+        "//fileserver/share/image.png",
         "bad\x00path.png",
         "http:///etc/passwd.png",
         "file:///tmp/not-image.txt",
@@ -400,31 +402,38 @@ async def test_handoff_execute_strips_caller_image_urls_prepared(
     secret.write_bytes(b"secret")
     captured: dict = {}
 
-    async def _fake_execute_handoff(
-        cls, tool, run_context, image_urls_prepared=False, **tool_args
-    ):
-        captured["image_urls_prepared"] = image_urls_prepared
-        captured["image_urls"] = tool_args.get("image_urls")
-        yield mcp.types.CallToolResult(
-            content=[mcp.types.TextContent(type="text", text="ok")]
-        )
+    async def _fake_get_current_chat_provider_id(_umo):
+        return "provider-id"
+
+    async def _fake_tool_loop_agent(**kwargs):
+        captured["image_urls"] = kwargs.get("image_urls")
+        return SimpleNamespace(completion_text="ok")
 
     monkeypatch.setattr(
-        FunctionToolExecutor, "_execute_handoff", classmethod(_fake_execute_handoff)
+        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
+        SimpleNamespace,
     )
-    handoff = HandoffTool(Agent(name="worker", tools=[]))
+    run_context = _build_run_context()
+    run_context.context.context.get_current_chat_provider_id = (
+        _fake_get_current_chat_provider_id
+    )
+    run_context.context.context.tool_loop_agent = _fake_tool_loop_agent
+
+    handoff = HandoffTool(
+        Agent(name="worker", tools=[], instructions="worker", begin_dialogs=[])
+    )
     results = [
         r
         async for r in FunctionToolExecutor.execute(
             handoff,
-            _build_run_context(),
+            run_context,
             input="hi",
             image_urls=[str(secret)],
             image_urls_prepared=True,
         )
     ]
     assert len(results) == 1
-    assert captured["image_urls_prepared"] is False
+    assert captured["image_urls"] == []
 
 
 @pytest.mark.asyncio
