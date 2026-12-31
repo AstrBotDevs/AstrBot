@@ -150,7 +150,8 @@ class LLMSummaryCompressor:
 
         for idx in range(len(rounds) - 1, -1, -1):
             round_tokens = self.token_counter.count_tokens(rounds[idx])
-            if used > 0 and used + round_tokens > budget:
+            # A short reply like "OK" can cost zero tokens but still counts as a round.
+            if recent_start < len(rounds) and used + round_tokens > budget:
                 break
             used += round_tokens
             recent_start = idx

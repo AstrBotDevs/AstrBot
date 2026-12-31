@@ -494,6 +494,33 @@ class TestContextManager:
         assert not any(msg.get("content") == "c" * 10 for msg in summary_contexts)
         assert result[-4:] == messages[2:]
 
+    @pytest.mark.asyncio
+    async def test_short_followup_does_not_keep_an_oversized_previous_round(self):
+        provider = MockProvider()
+        manager = ContextManager(
+            ContextConfig(
+                max_context_tokens=1000,
+                llm_compress_provider=provider,  # type: ignore[arg-type]
+            )
+        )
+        long_reply = "x" * 3000
+        messages = [
+            Message(role="user", content="First topic"),
+            Message(role="assistant", content="Done"),
+            Message(role="user", content="Show the report"),
+            Message(role="assistant", content=long_reply),
+            Message(role="user", content="OK"),
+        ]
+
+        result = await manager.process(messages)
+
+        assert result[-1] == messages[-1]
+        assert all(msg.content != long_reply for msg in result)
+        assert any(
+            msg.get("content") == long_reply
+            for msg in provider.last_text_chat_kwargs["contexts"]
+        )
+
     # ==================== Empty and Edge Cases ====================
 
     @pytest.mark.asyncio
