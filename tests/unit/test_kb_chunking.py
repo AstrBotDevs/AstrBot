@@ -97,14 +97,23 @@ async def test_markdown_chunker_keeps_weapon_table_rows_with_headers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_repeats_header_with_small_row_budget() -> None:
-    header = f"|{'H' * 52}|\n|---|"
+@pytest.mark.parametrize("chunk_size", [64, 68])
+async def test_markdown_chunker_batches_rows_with_small_row_budget(
+    chunk_size: int,
+) -> None:
+    prefix = f"|{'H' * 52}|\n|---|\n"
     rows = [f"|{i}|" for i in range(200)]
-    doc = "\n".join([header, *rows])
+    doc = prefix + "\n".join(rows)
 
-    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
+    chunks = await MarkdownChunker(chunk_size=chunk_size, chunk_overlap=0).chunk(doc)
 
-    assert chunks == [f"{header}\n{row}" for row in rows]
+    # Even with room for a short row, avoid copying the header for each row.
+    assert len(chunks) > 1
+    assert sum(map(len, chunks)) <= 3 * len(doc)
+    assert all(chunk.startswith(prefix) for chunk in chunks)
+    assert [
+        row for chunk in chunks for row in chunk[len(prefix) :].splitlines()
+    ] == rows
 
 
 @pytest.mark.asyncio
@@ -117,13 +126,15 @@ async def test_markdown_chunker_bounds_output_while_repeating_large_headers(
 ) -> None:
     prefix = f"|{'H' * header_size}|\n|---|\n"
     rows = [f"|{i}|" for i in range(512)]
-    rows.insert(256, f"|{'x' * (2 * header_size)}|")
+    oversized = f"|{'x' * (2 * header_size)}|"
+    rows.insert(256, oversized)
     doc = prefix + "\n".join(rows)
 
     chunks = await MarkdownChunker(chunk_size=chunk_size, chunk_overlap=0).chunk(doc)
 
     assert len(chunks) > 1
     assert sum(map(len, chunks)) <= 2 * len(doc)
+    assert prefix + oversized in chunks
     actual_rows = []
     for chunk in chunks:
         assert chunk.startswith(prefix)
@@ -194,9 +205,10 @@ async def test_markdown_chunker_keeps_blockquoted_table_rows_with_header() -> No
 
     chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
 
-    assert chunks
+    assert len(chunks) > 1
     actual_rows = []
     for chunk in chunks:
+        assert len(chunk) <= 64
         lines = chunk.splitlines()
         assert lines[:2] == [header, separator]
         actual_rows.extend(lines[2:])
@@ -214,8 +226,10 @@ async def test_markdown_chunker_counts_pipes_by_backslash_parity() -> None:
 
     chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
 
+    assert len(chunks) > 1
     actual_rows = []
     for chunk in chunks:
+        assert len(chunk) <= 64
         lines = chunk.splitlines()
         assert lines[:2] == [header, separator]
         actual_rows.extend(lines[2:])

@@ -7,11 +7,27 @@
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from io import StringIO
+from itertools import chain
 
 from .base import BaseChunker
 from .recursive import RecursiveCharacterChunker
 
 _MAX_TABLE_CELLS = 4096
+_LINE_BREAK = re.compile(r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]")
+
+
+def _iter_lines(
+    text: str, start: int = 0, end: int | None = None, *, keepends: bool = False
+) -> Iterator[str]:
+    """Stream text[start:end] with str.splitlines semantics and original offsets."""
+    if end is None:
+        end = len(text)
+    for match in _LINE_BREAK.finditer(text, start, end):
+        yield text[start : match.end() if keepends else match.start()]
+        start = match.end()
+    if start < end:
+        yield text[start:end]
 
 
 @dataclass
@@ -68,6 +84,11 @@ class MarkdownChunker(BaseChunker):
 
     async def chunk(self, text: str, **kwargs) -> list[str]:
         """按 Markdown 标题层级分块
+
+        Table chunks preserve the full header, separator and each data row.
+        A single oversized row can exceed the character target even on its own.
+        Callers must check provider-specific token limits on the final embedding
+        input, which may also include a document title.
 
         Args:
             text: Markdown 格式的输入文本
@@ -192,48 +213,51 @@ class MarkdownChunker(BaseChunker):
             if prose.strip():
                 yield prose, False
 
-            header, separator, *rows = text[table_start:table_end].splitlines()
+            rows = _iter_lines(text, table_start, table_end)
+            header, separator = next(rows), next(rows)
             # Repeat both lines even when they exceed chunk_size (#12189).
             prefix = f"{header}\n{separator}\n"
-            row_size = table_size - len(prefix)
-            # Even a prefix that just fits can leave only one character for
-            # rows. Below 1/16 of the prefix length, batch a prefix's worth
-            # of data so each extra copy is covered by the preceding rows.
-            min_data = len(prefix) if row_size < max(1, len(prefix) // 16) else 0
-            block = []
-            length = 0
+            row_size = max(0, table_size - len(prefix))
+            # When the prefix exceeds twice the space left for rows, batch
+            # more data, up to a full prefix's worth as that space vanishes.
+            min_data = max(0, len(prefix) - 2 * row_size)
+            block = StringIO()
             for row in rows:
-                # Always keep the first row intact, even if the chunk is oversized.
-                if block and length >= min_data and length + len(row) > row_size:
-                    yield prefix + "\n".join(block), True
-                    block = []
-                    length = 0
-                block.append(row)
-                length += len(row) + 1
-            if block:
-                yield prefix + "\n".join(block), True
+                length = block.tell()
+                # A row large enough to fill a batch must stand alone even
+                # when the preceding short rows haven't reached min_data.
+                if (
+                    length
+                    and length + 1 + len(row) > row_size
+                    and (length >= min_data or len(row) >= min_data)
+                ):
+                    yield prefix + block.getvalue(), True
+                    block = StringIO()
+                elif length:
+                    block.write("\n")
+                block.write(row)
+            if block.tell():
+                yield prefix + block.getvalue(), True
             start = table_end
 
         tail = text[start:].lstrip("\r\n") if start else text
         if tail.strip():
             yield tail, False
 
-    def _find_table_ranges(self, text: str) -> list[tuple[int, int]]:
+    def _find_table_ranges(self, text: str) -> Iterator[tuple[int, int]]:
         """Locate tables with at least one data row outside code blocks."""
         if "|" not in text:
-            return []
+            return
 
-        fences = iter(self._find_fenced_code_ranges(text))
+        fences = self._find_fenced_code_ranges(text)
         fence = next(fences, None)
-        ranges = []
         offset = 0
         previous_columns = 0
         previous_start = 0
         table_start = None
         body_start = 0
-        lines = text.splitlines(keepends=True)
-        lines.append("")  # Close a table at EOF.
-        for line in lines:
+        # The empty sentinel closes a table at EOF.
+        for line in chain(_iter_lines(text, keepends=True), ("",)):
             while fence is not None and fence[1] <= offset:
                 fence = next(fences, None)
             if (
@@ -243,7 +267,7 @@ class MarkdownChunker(BaseChunker):
                 or not (cells := self._table_cells(line))
             ):
                 if table_start is not None and offset > body_start:
-                    ranges.append((table_start, offset))
+                    yield table_start, offset
                 table_start = None
                 previous_columns = 0
             elif table_start is None:
@@ -255,7 +279,6 @@ class MarkdownChunker(BaseChunker):
                 previous_columns = len(cells)
                 previous_start = offset
             offset += len(line)
-        return ranges
 
     @staticmethod
     def _table_cells(line: str) -> list[str]:
@@ -265,9 +288,7 @@ class MarkdownChunker(BaseChunker):
         content. After an even run it is a delimiter. Lines without a
         delimiter or with more than _MAX_TABLE_CELLS are treated as prose.
         """
-        text = line.strip()
-        while text.startswith(">"):
-            text = text[1:].lstrip()
+        text = re.sub(r"^[>\s]+", "", line).rstrip()
         if re.match(r"#{1,6}[ \t]", text):
             return []  # A heading containing pipes cannot introduce a table.
         cells = []
@@ -409,7 +430,7 @@ class MarkdownChunker(BaseChunker):
 
         """
         # 先标记围栏代码块的范围，解析时跳过
-        fenced_ranges = iter(self._find_fenced_code_ranges(text))
+        fenced_ranges = self._find_fenced_code_ranges(text)
         fence = next(fenced_ranges, None)
 
         # Match Markdown headings up to max_heading_depth (do not partially match deeper hashes).
@@ -483,22 +504,21 @@ class MarkdownChunker(BaseChunker):
         return sections
 
     @staticmethod
-    def _find_fenced_code_ranges(text: str) -> list[tuple[int, int]]:
+    def _find_fenced_code_ranges(text: str) -> Iterator[tuple[int, int]]:
         """Locate fenced code blocks, including those inside blockquotes."""
         if "```" not in text and "~~~" not in text:
-            return []
+            return
 
-        ranges: list[tuple[int, int]] = []
         quote_pattern = re.compile(r"(?: {0,3}>[ \t]?)+")
         fence_pattern = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
         offset = start = fence_depth = 0
         open_fence = ""
-        for line in text.splitlines(keepends=True):
+        for line in _iter_lines(text, keepends=True):
             quote = quote_pattern.match(line)
             depth = quote.group().count(">") if quote else 0
             if open_fence and depth < fence_depth:
                 # Leaving the blockquote implicitly ends its code block.
-                ranges.append((start, offset))
+                yield start, offset
                 open_fence = ""
 
             match = fence_pattern.match(line, quote.end() if quote else 0)
@@ -513,10 +533,9 @@ class MarkdownChunker(BaseChunker):
                     and fence.startswith(open_fence)
                     and not info.strip(" \t\r")
                 ):
-                    ranges.append((start, offset + match.end()))
+                    yield start, offset + match.end()
                     open_fence = ""
             offset += len(line)
 
         if open_fence:
-            ranges.append((start, len(text)))
-        return ranges
+            yield start, len(text)
