@@ -20,6 +20,7 @@ from qqbot import (
     GroupMessage,
     Intents,
     Interaction,
+    Ready,
     ReconnectInfo,
     WebSocketOptions,
 )
@@ -103,6 +104,7 @@ class QQOfficialClient(Client):
         client_options.setdefault("timeout", 20)
         super().__init__(app_id, secret, **client_options)
         self.platform = platform
+        self.bot_user_id = app_id
         self.api = QQOfficialPluginAPI(self)
         self.dm_guild_ids: dict[str, str] = {}
         self.proactive_sequences = count(1)
@@ -116,7 +118,13 @@ class QQOfficialClient(Client):
         self.on_interaction(self.on_interaction_create)
 
     async def on_ready(self, event: Event) -> None:
-        """Clear transient connection errors after every shard is online."""
+        """Remember the bot account across resumes and clear transient errors.
+
+        Args:
+            event: Gateway READY or RESUMED event.
+        """
+        if isinstance(event, Ready) and event.user.get("id"):
+            self.bot_user_id = str(event.user["id"])
         if self.websocket.ready:
             self.platform.clear_errors()
 
@@ -448,7 +456,7 @@ class QQOfficialPlatformAdapter(Platform):
             if event.timestamp and event.timestamp > 0
             else int(time.time())
         )
-        notice = QQGroupMemberNotice(event, timestamp)
+        notice = QQGroupMemberNotice(event, timestamp, self.client.bot_user_id)
         message = AstrBotMessage()
         message.timestamp = timestamp
         message.raw_message = notice

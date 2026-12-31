@@ -1,4 +1,5 @@
 import asyncio
+import time
 from unittest.mock import AsyncMock
 
 import pytest
@@ -68,6 +69,8 @@ async def test_member_notice_dispatch_and_proactive_send(name, kind, monkeypatch
     client = platform.client
     try:
         assert platform.intents & Intents.GROUP_MEMBER_EVENT
+        await client.dispatch({"op": 0, "t": "READY", "d": {"user": {"id": "bot-42"}}})
+        await client.dispatch({"op": 0, "t": "RESUMED", "d": ""})
         platform.remember_session_message_id("group", "previous")
         data = payload(name, user_openid="user", union_group_openid="union")
         await client.dispatch(data)
@@ -89,7 +92,7 @@ async def test_member_notice_dispatch_and_proactive_send(name, kind, monkeypatch
         assert raw.event_type == name.lower()
         assert raw.event_id == msg.message_id == "evt"
         assert raw.operator_id == raw.sub_type == ""
-        assert raw.self_id == msg.self_id == "qq_official"
+        assert raw["self_id"] == raw.self_id == msg.self_id == "bot-42"
         assert raw.get("user_openid") == "user"
         assert dict(raw)["union_group_openid"] == "union"
         assert raw.raw_data == data["d"]
@@ -102,7 +105,8 @@ async def test_member_notice_dispatch_and_proactive_send(name, kind, monkeypatch
         assert kwargs["group_openid"] == "group"
         assert kwargs["content"] == "<qqbot-at-everyone /> Welcome"
         assert "msg_id" not in kwargs and "event_id" not in kwargs
-        assert "msg_seq" in kwargs
+        await event.send(MessageChain([Plain("Follow-up")]).use_markdown(False))
+        assert [call.kwargs["msg_seq"] for call in send.await_args_list] == [1, 2]
     finally:
         await client.close()
 
@@ -123,9 +127,12 @@ async def test_invalid_identifiers_and_missing_event_metadata():
         for timestamp in (None, "invalid", -1, True):
             data = payload(timestamp=timestamp)
             del data["id"]
+            before = int(time.time())
             await platform.client.dispatch(data)
             msg = queue.get_nowait().message_obj
-            assert msg.timestamp == msg.raw_message.time > 1
+            assert before <= msg.timestamp <= int(time.time())
+            assert msg.timestamp == msg.raw_message.time
+            assert msg.self_id == msg.raw_message.self_id == "123"
             assert msg.message_id and msg.message_id not in ids
             ids.add(msg.message_id)
     finally:

@@ -47,7 +47,14 @@ _INLINE_LIMIT = 5 * 1024**2
 class QQGroupMemberNotice(Mapping[str, Any]):
     """OneBot-compatible view of an SDK membership event for plugins."""
 
-    def __init__(self, event: GroupEvent, timestamp: int) -> None:
+    def __init__(self, event: GroupEvent, timestamp: int, self_id: str) -> None:
+        """Build the plugin-facing notice.
+
+        Args:
+            event: SDK group membership event.
+            timestamp: Validated event time in Unix seconds, or the receipt time.
+            self_id: Bot user ID from READY, falling back to the configured app ID.
+        """
         self.sdk_event = event
         group_id = event.group_openid.strip()
         member_id = event.member_openid.strip()
@@ -61,7 +68,7 @@ class QQGroupMemberNotice(Mapping[str, Any]):
             "notice_type": notice_type,
             "sub_type": "",
             "operator_id": "",
-            "self_id": "qq_official",
+            "self_id": self_id,
             "group_id": group_id,
             "user_id": member_id,
             "time": timestamp,
