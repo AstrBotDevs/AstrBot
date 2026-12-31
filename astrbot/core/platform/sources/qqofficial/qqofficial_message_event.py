@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import random
+import re
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -790,6 +791,34 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         return ret
 
     @staticmethod
+    def _sanitize_plain_text_fallback(text: str) -> str:
+        """Render QQ-specific mentions and Markdown as readable plain text."""
+        text = re.sub(
+            r'<qqbot-at-user\s+id="([^"]+)"\s*/?>',
+            r"<@\1>",
+            text,
+        )
+        text = re.sub(r"<qqbot-at-everyone\s*/?>", "@所有人", text)
+
+        # Preserve visible link/image text while dropping unsupported syntax.
+        text = re.sub(r"!\[([^]]*)\]\([^)]*\)", r"\1", text)
+        text = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", text)
+        text = re.sub(r"^\s*#{1,6}\s+", "", text, flags=re.MULTILINE)
+        text = re.sub(r"^\s*(?:[-+*] |\d+\. )", "", text, flags=re.MULTILINE)
+        text = re.sub(r"^\s*>\s?", "", text, flags=re.MULTILINE)
+        text = re.sub(r"`{1,3}", "", text)
+        text = re.sub(r"(?:\*{2}|_{2}|~~)", "", text)
+        # Remove single emphasis markers only when they bound a word.
+        # Underscores inside identifiers such as `snake_case` remain intact.
+        text = re.sub(
+            r"(?<!\w)[*_](?=\w)|(?<=\w)[*_](?!\w)",
+            "",
+            text,
+        )
+        text = re.sub(r"<(?!@)[^>]+>", "", text)
+        return text
+
+    @staticmethod
     async def _send_with_markdown_fallback(
         send_func,
         payload: dict,
@@ -849,7 +878,9 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             )
             fallback_payload = payload.copy()
             fallback_payload.pop("markdown", None)
-            fallback_payload["content"] = plain_text
+            fallback_payload["content"] = (
+                QQOfficialMessageEvent._sanitize_plain_text_fallback(plain_text)
+            )
             if fallback_payload.get("msg_type") == 2:
                 fallback_payload["msg_type"] = 0
             if stream:

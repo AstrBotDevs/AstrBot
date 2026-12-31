@@ -1153,8 +1153,10 @@ class QQOfficialPlatformAdapter(Platform):
             botpy.message.DirectMessage,
         ):
             if isinstance(message, botpy.message.Message):
-                abm.self_id = str(message.mentions[0].id)
+                mention = message.mentions[0] if message.mentions else None
+                abm.self_id = str(mention.id) if mention else "qq_official"
             else:
+                mention = None
                 abm.self_id = ""
 
             plain_content = QQOfficialPlatformAdapter._parse_face_message(
@@ -1175,6 +1177,13 @@ class QQOfficialPlatformAdapter(Platform):
             )
             if isinstance(message, botpy.message.DirectMessage):
                 msg.append(At(qq="qq_official"))
+            elif isinstance(message, botpy.message.Message):
+                msg.append(
+                    At(
+                        qq=abm.self_id,
+                        name=str(getattr(mention, "username", "") or ""),
+                    )
+                )
             msg.append(Plain(plain_content))
 
             if isinstance(message, botpy.message.Message):
