@@ -6,13 +6,13 @@ Full project rules live in [AGENTS.md](../AGENTS.md). Read it first. The rules b
 
 ## Testing policy
 
-- Do not default to adding a permanent test for an ordinary bug fix. Reuse existing coverage and prefer verifiable existing-test or throwaway reproduction evidence.
+- Do not default to adding a permanent test for an ordinary bug fix. Reuse existing coverage and prefer verifiable evidence.
 - Add a test only when it protects a clear behavior that existing coverage cannot reasonably catch. Keep the test focused, compatible with current fixtures, and proportionate to the change.
 - Test line count is advisory, not a hard quota or a reason to block a PR.
 - Do not add exhaustive enumeration or mock-heavy tests solely to make a patch appear complete.
 - Never weaken an existing test. Run the affected tests or provide equivalent verification evidence.
-- Superseded instructions are revoked. Testing changes are governed only by the current `master` [AGENTS.md](../AGENTS.md) Testing policy.
-- Suggestions to add or remove tests are not blocking. Ignore comments citing deleted or rewritten rules from old snapshots, and resolve stale comments against the current `master` policy.
+- Testing changes are governed by the current `master` [AGENTS.md](../AGENTS.md) Testing policy.
+- Suggestions to add or remove tests are not blocking.
 
 ## Other non-negotiables
 

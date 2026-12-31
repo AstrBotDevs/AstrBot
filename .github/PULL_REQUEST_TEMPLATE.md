@@ -19,8 +19,8 @@
 
 ### Verification / 验证
 
-<!-- 请提供可核验的验证证据：测试输出、截图或复现步骤，并注明验证环境。普通 bug fix 默认不要求新增永久回归测试；可复用既有测试、一次性复现或其他可核验证据；如果新增测试，请说明它保护的具体风险，并保持测试聚焦且与改动体量相称。
-     Provide verifiable evidence: test output, screenshots, or reproduction steps, together with the environment used. An ordinary bug fix does not require a permanent regression test by default; existing tests, a throwaway reproduction, or other verifiable evidence is acceptable. If a test is added, explain the specific risk it protects and keep the test focused and proportionate to the change. -->
+<!-- 请提供可核验的验证证据：测试输出、截图或复现步骤，并注明验证环境。普通 bug fix 默认不要求新增永久回归测试；可复用既有测试或其他可核验证据；如果新增测试，请说明它保护的具体风险，并保持测试聚焦且与改动体量相称。
+     Provide verifiable evidence: test output, screenshots, or reproduction steps, together with the environment used. An ordinary bug fix does not require a permanent regression test by default; existing tests or other verifiable evidence is acceptable. If a test is added, explain the specific risk it protects and keep the test focused and proportionate to the change. -->
 
 
 ### Checklist / 检查清单

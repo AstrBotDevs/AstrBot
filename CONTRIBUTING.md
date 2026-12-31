@@ -63,12 +63,12 @@ uv run ruff check .
 
 测试是有成本的：新增测试会进入 `master` 的全量运行，也会在本模块被改动时再次运行；未经论证的测试 diff 会在评审中被删除。完整规则与理由见 [AGENTS.md](AGENTS.md#testing-policy)，要点如下：
 
-- **默认复用既有覆盖，不要求普通 bug fix 新增永久测试**：先跑受影响的既有测试，也可以使用一次性复现脚本验证修复前失败、修复后通过；脚本跑完即弃，不提交。
+- **默认复用既有覆盖，不要求普通 bug fix 新增永久测试**：先跑受影响的既有测试，也可以使用其他可核验的验证证据。
 - **仅在能明确命名会被静默破坏的风险时添加测试**：该行为应是现有覆盖无法合理捕获的；测试应复用现有文件和 fixture，聚焦可观察行为，并与修复体量相称。
 - **按风险裁量，不按配额或测试行数硬限制**：评审应主动删除穷举枚举、重复 setup、mock 重且断言实现细节的测试；测试行数只作为量级失衡的软性提示，不构成阻塞合并的理由。
 - **不要提交**：琐碎代码的测试；需要真实 API key 或启动整个应用的测试（确有必要时放 `tests/integration/` 并加 `@pytest.mark.slow`）。
 - **不得为了让改动通过而削弱既有测试**：改你的代码；因故意的行为变更而更新测试可以，在 PR 里说明。并始终运行本次改动涉及的既有测试，贴出结果。
-- **评审自动化只提供建议，不得把缺测试或覆盖率意见设为阻塞项**；引用旧提交快照中已删除或改写条款的意见应以当前 `master` 的 `AGENTS.md` 为准并直接处理。
+- **评审自动化只提供建议，不得把缺测试或覆盖率意见设为阻塞项**。
 
 ##### PR 测试与全量触发
 
@@ -197,12 +197,12 @@ If you use VSCode, install the `Ruff` extension. The repository ships pre-commit
 
 Tests are not free: a new test runs in the full suite on `master` and again whenever its module is touched, and unjustified test diffs get deleted in review. The full rules and their rationale live in [AGENTS.md](AGENTS.md#testing-policy). In short:
 
-- **Default: reuse existing coverage; ordinary bug fixes do not require a permanent test** — run the affected existing tests or use a throwaway reproduction that fails before the fix and passes after it.
+- **Default: reuse existing coverage; ordinary bug fixes do not require a permanent test** — run the affected existing tests or provide other verifiable evidence.
 - **Add a test only when it guards a clear, named risk** that existing coverage cannot reasonably catch. Reuse existing files and fixtures, exercise observable behavior, and keep the test proportionate to the fix.
 - **Size to risk, not to a quota or test-line ratio**: reviewers should remove exhaustive enumeration, repeated setup, and mock-heavy assertions of implementation details. Test size is only a soft review signal and must not block merge.
 - **Never commit**: tests for trivial code or tests that need real API keys or a running app (if unavoidable: `tests/integration/` with `@pytest.mark.slow`).
-- **Never weaken an existing test** to make a change pass; updating tests for an intentional behavior change is fine, say so in the PR. Always run the affected tests and paste the results.
-- **Review automation is advisory, not blocking**: missing-test or coverage suggestions must not block merge or require extra changes. Resolve comments that cite deleted or rewritten rules from old snapshots and apply the current `master` policy in `AGENTS.md`.
+- **Never weaken an existing test** to make a change pass; updating tests for an intentional behavior change is fine, say so in the PR. Always run the affected tests and include the results.
+- **Review automation is advisory, not blocking**: missing-test or coverage suggestions must not block merge or require extra changes.
 
 ##### PR Selective Testing
 

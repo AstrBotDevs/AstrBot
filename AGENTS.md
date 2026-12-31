@@ -43,14 +43,14 @@ uv run ruff check .
 
 Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. The question is not "did you write a test" but "does this test guard something that could break silently".
 
-- **Default: reuse existing coverage.** Do not require or block a permanent regression test for an ordinary bug fix. Use the affected existing tests, a minimal local reproduction script, or other verifiable evidence instead. A throwaway reproduction script may be run and removed; it does not belong in the commit.
-- **Add a test only when it has a clear, named guard.** A test is justified when it protects a behavior that existing coverage cannot reasonably catch, including some high-risk changes involving permissions, authorization, concurrency, storage migrations, protocols or parsing, money/time arithmetic, or shared interfaces. The test must fail before the fix and pass after it, and it should fit the existing test file and fixtures.
+- **Default: reuse existing coverage.** Do not require or block a permanent regression test for an ordinary bug fix. Use the affected existing tests or other verifiable evidence instead.
+- **Add a test only when it has a clear, named guard.** A test is justified when it protects a behavior that existing coverage cannot reasonably catch. The test must fail before the fix and pass after it, and it should fit the existing test file and fixtures.
 - **Size tests to risk, not to a quota.** Test line count is a review signal, not a hard limit: avoid disproportionate test diffs, exhaustive enumeration, repeated setup, and mock-heavy assertions of implementation details. Keep each test focused on observable behavior.
 - **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Paste local verification evidence in the PR when appropriate.
 - **Never commit** mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
 - **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
-- **Always run** the existing tests or other verification your change touches and paste the results in the PR.
-- **Review automation does not make a missing test blocking.** Suggestions to add or remove tests are advisory, not a reason to request changes or block merge. When instructions conflict, apply the current `master` policy and resolve stale comments that cite deleted or rewritten rules.
+- **Always run** the existing tests or other verification your change touches and include the results in the PR.
+- **Review automation does not make a missing test blocking.** Suggestions to add or remove tests are advisory, not a reason to request changes or block merge.
 
 ## Pull requests
 
