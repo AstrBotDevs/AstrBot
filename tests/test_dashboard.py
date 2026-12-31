@@ -3160,14 +3160,19 @@ async def test_t2i_update_active_template_reloads_all_schedulers(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("version_prefix", ["v", ""])
 async def test_check_update(
     app: FastAPIAppAdapter,
     authenticated_header: dict,
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch,
+    version_prefix: str,
 ):
     """测试检查更新 API，使用 Mock 避免真实网络调用。"""
+    from astrbot.core.config.default import VERSION
+
     test_client = app.test_client()
+    dashboard_version = f"{version_prefix}{VERSION}"
 
     # Mock 更新检查和网络请求
     async def mock_check_update(*args, **kwargs):
@@ -3176,9 +3181,7 @@ async def test_check_update(
 
     async def mock_get_dashboard_version(*args, **kwargs):
         """Mock Dashboard 版本获取。"""
-        from astrbot.core.config.default import VERSION
-
-        return f"v{VERSION}"  # 返回当前版本
+        return dashboard_version
 
     monkeypatch.setattr(
         core_lifecycle_td.astrbot_updater,
@@ -3194,6 +3197,15 @@ async def test_check_update(
     assert response.status_code == 200
     data = await response.get_json()
     assert data["status"] == "success"
+    assert data["data"]["has_new_version"] is False
+    assert data["data"]["dashboard_has_new_version"] is False
+
+    response = await test_client.get(
+        "/api/update/check?type=dashboard", headers=authenticated_header
+    )
+    assert response.status_code == 200
+    data = await response.get_json()
+    assert data["data"]["current_version"] == dashboard_version
     assert data["data"]["has_new_version"] is False
 
 

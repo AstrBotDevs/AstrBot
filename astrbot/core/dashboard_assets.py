@@ -20,6 +20,7 @@ from astrbot.core.utils.version_comparator import VersionComparator
 
 __all__ = [
     "get_dashboard_version",
+    "is_dashboard_version_compatible",
     "resolve_dashboard_dist",
 ]
 
@@ -72,7 +73,7 @@ def _normalize_version(version: str) -> str:
     return version
 
 
-def _is_version_compatible(
+def is_dashboard_version_compatible(
     dashboard_version: str | None,
     current_version: str,
 ) -> bool:
@@ -110,7 +111,7 @@ def _is_dist_compatible(dist_dir: str | Path, current_version: str) -> bool:
         Whether the dist contains an index and a matching version.
     """
     dist_path = Path(dist_dir)
-    return _is_dist_complete(dist_path) and _is_version_compatible(
+    return _is_dist_complete(dist_path) and is_dashboard_version_compatible(
         _read_dashboard_version(dist_path), current_version
     )
 
@@ -418,7 +419,7 @@ def _extract_package(
         staged_dist = staging_root / "dist"
         if not _is_dist_complete(staged_dist):
             raise RuntimeError("Downloaded Dashboard package is incomplete")
-        if expected_version is not None and not _is_version_compatible(
+        if expected_version is not None and not is_dashboard_version_compatible(
             _read_dashboard_version(staged_dist), expected_version
         ):
             raise RuntimeError(

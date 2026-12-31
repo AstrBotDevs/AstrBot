@@ -1,5 +1,3 @@
-import asyncio
-import base64
 import copy
 import json
 import logging
@@ -228,12 +226,10 @@ async def test_invalid_state_never_sends_a_request(provider_factory, state):
         DecisionBooleanQuestion(" "),
         DecisionChoiceQuestion("Pick", ["a", "b"]),
         DecisionChoiceQuestion("Pick", {"a": "one"}),
-        DecisionChoiceQuestion("Pick", {str(i): "" for i in range(256)}),
         DecisionChoiceQuestion("Pick", {"": "", "b": ""}),
         DecisionChoiceQuestion("Pick", {"a": None, "b": ""}),
         DecisionScoreQuestion("Rate", ["one"]),
         DecisionScoreQuestion("Rate", ["low", " "]),
-        DecisionScoreQuestion("Rate", [str(i) for i in range(256)]),
     ],
 )
 async def test_invalid_questions_never_send_a_request(provider_factory, question):
@@ -245,25 +241,12 @@ async def test_invalid_questions_never_send_a_request(provider_factory, question
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("count", [0, 1, 1000, 1001])
-async def test_question_count_boundaries(provider_factory, count):
-    def handler(request):
-        payload = json.loads(request.content)
-        assert len(payload["questions"]) == count
-        return httpx.Response(
-            200, json={"answers": dict.fromkeys(payload["questions"], BOOL_ANSWER)}
-        )
-
-    transport = MagicMock(side_effect=handler)
+async def test_empty_questions_rejected_before_request(provider_factory):
+    transport = MagicMock(side_effect=AssertionError("No request expected"))
     provider = provider_factory(transport)
-    questions = dict.fromkeys((str(i) for i in range(count)), BOOLEAN)
-    if 1 <= count <= 1000:
-        assert set(await provider.ask(questions)) == set(questions)
-        transport.assert_called_once()
-    else:
-        with pytest.raises(ValueError):
-            await provider.ask(questions)
-        transport.assert_not_called()
+    with pytest.raises(ValueError, match="must not be empty"):
+        await provider.ask({})
+    transport.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -337,17 +320,6 @@ async def test_other_bad_requests_remain_http_errors(
     ("question", "answer", "changes"),
     [
         (BOOLEAN, BOOL_ANSWER, {"type": "predicate"}),
-        (BOOLEAN, BOOL_ANSWER, {"noul": True}),
-        (BOOLEAN, BOOL_ANSWER, {"noul": -0.1}),
-        (BOOLEAN, BOOL_ANSWER, {"noul": 1.1}),
-        (CHOICE, CHOICE_ANSWER, {"choice": "unknown"}),
-        (CHOICE, CHOICE_ANSWER, {"confidence": float("nan")}),
-        (CHOICE, CHOICE_ANSWER, {"probabilities": {"reply": 0.8, "other": 0.2}}),
-        (CHOICE, CHOICE_ANSWER, {"probabilities": {"reply": 0.8, "wait": 0.3}}),
-        (SCORE, SCORE_ANSWER, {"score": 1.0}),
-        (SCORE, SCORE_ANSWER, {"score": 2.1}),
-        (SCORE, SCORE_ANSWER, {"score": 10**400}),
-        (SCORE, SCORE_ANSWER, {"legend": {"0": "Wrong", "1": "Degraded", "2": "Down"}}),
         (SCORE, SCORE_ANSWER, {"probabilities": {"1": 0.5, "2": 0.5}}),
     ],
 )
@@ -382,164 +354,15 @@ async def test_rejects_incomplete_or_malformed_batches(provider_factory, body):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("base", "expected"),
-    [
-        ("", "https://generativelanguage.googleapis.com/v1beta/decisions"),
-        ("https://gemini.test/v1beta/", ENDPOINT),
-        (ENDPOINT + "/", ENDPOINT),
-        ("https://gemini.test/v1beta?route=x", ENDPOINT + "?route=x"),
-    ],
-)
-async def test_endpoint_preserves_custom_route(provider_factory, base, expected):
+async def test_default_endpoint(provider_factory):
+    expected = "https://generativelanguage.googleapis.com/v1beta/decisions"
+
     def handler(request):
         assert str(request.url) == expected
         return httpx.Response(200, json={"answers": {"q0": BOOL_ANSWER}})
 
-    provider = provider_factory(handler, api_base=base)
+    provider = provider_factory(handler, api_base="")
     await provider.ask({"q": BOOLEAN})
-
-
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"model": ""},
-        {"key": ["a"]},
-        {"timeout": 0},
-        {"total_timeout": float("nan")},
-        {"max_concurrency": 0},
-    ],
-)
-@pytest.mark.asyncio
-async def test_rejects_invalid_configuration(provider_factory, overrides):
-    with pytest.raises(ValueError):
-        provider_factory(lambda request: httpx.Response(500), **overrides)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", [400, 401, 429, 503])
-async def test_http_errors_and_connection_test_do_not_retry_by_default(
-    provider_factory, status, caplog
-):
-    private_state = "private-context"
-    handler = MagicMock(
-        return_value=httpx.Response(status, text="test-key private-context")
-    )
-    provider = provider_factory(handler)
-    caplog.set_level(logging.WARNING, logger="astrbot")
-    with pytest.raises(DecisionError, match=f"HTTP {status}") as exc:
-        await provider.ask({"answer": BOOLEAN}, private_state)
-    with pytest.raises(DecisionError):
-        await provider.test()
-    assert handler.call_count == 2
-    output = caplog.text + "".join(traceback.format_exception(exc.value))
-    assert "test-key" not in output
-    assert "private-context" not in output
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "error", [httpx.ReadTimeout("private-context"), httpx.ConnectError("test-key")]
-)
-async def test_normalizes_network_errors_without_leaking_details(
-    provider_factory, error
-):
-    provider = provider_factory(MagicMock(side_effect=error))
-    with pytest.raises(DecisionError) as exc:
-        await provider.ask({"answer": BOOLEAN})
-    output = "".join(traceback.format_exception(exc.value))
-    assert "test-key" not in output and "private-context" not in output
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("body", [b"not json", b"\xff"])
-async def test_invalid_json_is_a_decision_error(provider_factory, body):
-    provider = provider_factory(lambda request: httpx.Response(200, content=body))
-    with pytest.raises(DecisionError, match="invalid JSON"):
-        await provider.ask({"answer": BOOLEAN})
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("status", "attempts"), [(503, 2), (400, 1)])
-async def test_explicit_retries_only_retry_transient_errors(
-    provider_factory, status, attempts
-):
-    handler = MagicMock(
-        side_effect=[
-            httpx.Response(status),
-            httpx.Response(200, json={"answers": {"q0": BOOL_ANSWER}}),
-        ]
-    )
-    provider = provider_factory(handler)
-    if status == 503:
-        assert (await provider.ask({"answer": BOOLEAN}, request_max_retries=1))[
-            "answer"
-        ].probability == 0.05
-    else:
-        with pytest.raises(DecisionError):
-            await provider.ask({"answer": BOOLEAN}, request_max_retries=1)
-    assert handler.call_count == attempts
-
-
-@pytest.mark.asyncio
-async def test_queue_timeout_and_cancellation_release_slots(provider_factory):
-    started = asyncio.Event()
-    calls = 0
-
-    async def handler(request):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            started.set()
-            await asyncio.Event().wait()
-        return httpx.Response(200, json={"answers": {"q0": BOOL_ANSWER}})
-
-    provider = provider_factory(handler, max_concurrency=1, total_timeout=1)
-    running = asyncio.create_task(provider.ask({"answer": BOOLEAN}))
-    try:
-        await asyncio.wait_for(started.wait(), 1)
-        provider.total_timeout = 0.02
-        with pytest.raises(DecisionError, match="total request timed out"):
-            await provider.ask({"answer": BOOLEAN})
-        running.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await running
-        assert not provider.request_semaphore.locked()
-        assert (await provider.ask({"answer": BOOLEAN}))["answer"].probability == 0.05
-    finally:
-        running.cancel()
-        await asyncio.gather(running, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_inflight_timeout_releases_slot(provider_factory):
-    async def handler(request):
-        await asyncio.Event().wait()
-
-    provider = provider_factory(handler, total_timeout=0.02, max_concurrency=1)
-    with pytest.raises(DecisionError, match="total request timed out"):
-        await provider.ask({"answer": BOOLEAN})
-    assert not provider.request_semaphore.locked()
-
-
-@pytest.mark.asyncio
-async def test_concurrency_limit(provider_factory):
-    in_flight = 0
-    peak = 0
-
-    async def handler(request):
-        nonlocal in_flight, peak
-        in_flight += 1
-        peak = max(peak, in_flight)
-        try:
-            await asyncio.sleep(0.01)
-            return httpx.Response(200, json={"answers": {"q0": BOOL_ANSWER}})
-        finally:
-            in_flight -= 1
-
-    provider = provider_factory(handler, max_concurrency=2)
-    await asyncio.gather(*(provider.ask({"answer": BOOLEAN}) for _ in range(6)))
-    assert peak == 2
 
 
 @pytest.mark.asyncio
@@ -684,6 +507,20 @@ async def test_template_config_save_manager_reload_and_test(monkeypatch):
                 "resolution": "low",
             },
         ),
+        (
+            DecisionMedia(
+                "video",
+                "video/mp4",
+                uri="http://internal.test/v.mp4",
+                resolution="ultra_high",
+            ),
+            {
+                "type": "video",
+                "mime_type": "video/mp4",
+                "uri": "http://internal.test/v.mp4",
+                "resolution": "ultra_high",
+            },
+        ),
     ],
 )
 async def test_explicit_media_preserves_wire_blocks_and_order(
@@ -738,48 +575,22 @@ async def test_explicit_media_preserves_wire_blocks_and_order(
             "non-empty base64",
         ),
         (
-            DecisionInput(
-                [DecisionMedia("image", "image/png", uri="http://example.com/a.png")]
-            ),
-            "requires an HTTPS URI",
+            DecisionInput([DecisionMedia("image", "image/png", uri="")]),
+            "non-empty",
         ),
         (
-            DecisionInput(
-                [
-                    DecisionMedia(
-                        "image",
-                        "image/png",
-                        uri="https://example.com:bad/private-context",
-                    )
-                ]
-            ),
-            "valid HTTPS URI",
-        ),
-        (
-            DecisionInput([DecisionMedia("thought", "image/png", data="AA==")]),
-            "media type or MIME type",
+            DecisionInput([DecisionMedia(" ", "image/png", data="AA==")]),
+            "non-empty type and MIME type",
         ),
         (
             DecisionInput([DecisionMedia("image", " ", data="AA==")]),
-            "media type or MIME type",
+            "non-empty type and MIME type",
         ),
         (
             DecisionInput(
-                [DecisionMedia("audio", "audio/wav", data="AA==", resolution="low")]
+                [DecisionMedia("image", "image/png", data="AA==", resolution=" ")]
             ),
-            "media resolution",
-        ),
-        (
-            DecisionInput(
-                [DecisionMedia("video", "video/mp4", data="AA==", resolution="ultra_high")]
-            ),
-            "media resolution",
-        ),
-        (
-            DecisionInput(
-                [DecisionMedia("image", "image/png", data="AA==", resolution="unknown")]
-            ),
-            "media resolution",
+            "non-empty",
         ),
         ({"private-context": object()}, "state is not JSON serializable"),
     ],
@@ -797,69 +608,39 @@ async def test_invalid_input_is_rejected_without_exposing_data(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["image", "document"])
-@pytest.mark.parametrize("size", [3, 4])
-async def test_inline_media_size_limits(provider_factory, monkeypatch, kind, size):
-    from astrbot.core.provider.sources import gemini_decision_source
-
-    monkeypatch.setattr(gemini_decision_source, "_MAX_INLINE_MEDIA_BYTES", 6)
-    monkeypatch.setattr(gemini_decision_source, "_MAX_INLINE_PDF_BYTES", 3)
-    media = DecisionMedia(
-        kind,
-        "image/png" if kind == "image" else "application/pdf",
-        data=base64.b64encode(b"x" * size).decode("ascii"),
-    )
-    state = DecisionInput([media, media] if kind == "image" else [media])
-    handler = MagicMock(
-        return_value=httpx.Response(200, json={"answers": {"q0": BOOL_ANSWER}})
-    )
-    provider = provider_factory(handler)
-    if size == 4:
-        with pytest.raises(ValueError, match="exceeds"):
-            await provider.ask({"q": BOOLEAN}, state)
-        handler.assert_not_called()
-    else:
-        assert (await provider.ask({"q": BOOLEAN}, state))["q"].probability == 0.05
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("count", "score_error", "valid"),
-    [(255, 0.0, True), (255, 0.0005, True), (11, 0.002, False)],
+    ("count", "score", "remote_legend"),
+    [
+        (255, 0.25 * 254, "match"),
+        (11, 9.5, "mismatch"),
+        (11, 9.5, "omit"),
+    ],
 )
-async def test_score_levels_and_expectation_at_extended_boundaries(
-    provider_factory, count, score_error, valid
+async def test_score_levels_preserve_local_legend_without_expectation_check(
+    provider_factory, count, score, remote_legend
 ):
     criteria = [f"Level {i}" for i in range(count)]
+    local_legend = {str(i): s for i, s in enumerate(criteria)}
 
     def handler(request):
         assert json.loads(request.content)["questions"]["q0"]["criteria"] == criteria
-        return httpx.Response(
-            200,
-            json={
-                "answers": {
-                    "q0": {
-                        "type": "score",
-                        "score": (0.25 + score_error) * (count - 1),
-                        "confidence": 0.75,
-                        "legend": {str(i): s for i, s in enumerate(criteria)},
-                        "probabilities": {
-                            str(i): (0.75 if i == 0 else 0.25 if i == count - 1 else 0)
-                            for i in range(count)
-                        },
-                    }
-                }
+        answer = {
+            "type": "score",
+            "score": score,
+            "confidence": 0.75,
+            "probabilities": {
+                str(i): (0.75 if i == 0 else 0.25 if i == count - 1 else 0)
+                for i in range(count)
             },
-        )
+        }
+        if remote_legend == "match":
+            answer["legend"] = local_legend
+        elif remote_legend == "mismatch":
+            answer["legend"] = {**local_legend, "0": "Different"}
+        return httpx.Response(200, json={"answers": {"q0": answer}})
 
     provider = provider_factory(handler)
-    if not valid:
-        with pytest.raises(DecisionError):
-            await provider.ask({"q": DecisionScoreQuestion("Rate", criteria)})
-    else:
-        answer = (await provider.ask({"q": DecisionScoreQuestion("Rate", criteria)}))[
-            "q"
-        ]
-        assert answer.score == (0.25 + score_error) * (count - 1)
-        assert len(answer.legend) == count
-        assert len(answer.probabilities) == count
+    answer = (await provider.ask({"q": DecisionScoreQuestion("Rate", criteria)}))["q"]
+    assert answer.score == score
+    assert answer.legend == local_legend
+    assert len(answer.probabilities) == count

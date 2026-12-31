@@ -66,7 +66,7 @@ print(strategy.choice)
 
 `yes_no()` returns a `bool`: `True` when the affirmative probability meets `threshold`. `choose()` returns a `DecisionChoiceAnswer`; read `.choice` for the selected value.
 
-`state` supplies context as text, a list, or a dict. Gemini also accepts explicit multimodal `DecisionInput`; ordinary JSON remains business data. Calls use the current decision provider unless you pass `provider_id`.
+`state` supplies context as text, a list, or a dict. Gemini and OpenAI also accept explicit `DecisionInput`; supported media depend on the provider, and ordinary JSON remains business data. Calls use the current decision provider unless you pass `provider_id`.
 
 To answer multiple questions in one request, call `ask({name: question}, state=...)`. Answers use the same keys. Import these types from `astrbot.api.provider`:
 
@@ -77,6 +77,49 @@ To answer multiple questions in one request, call `ask({name: question}, state=.
 | `DecisionScoreQuestion` | `instructions` and `criteria`: Level descriptions ordered lowest to highest: 2–255 for Gemini, 2–10 for OpenAI and System One. | `DecisionScoreAnswer.score`: a possibly fractional rating from 0 to the number of levels minus 1. |
 
 An unavailable provider, failed request, or invalid response raises `DecisionError`. Pass `default=False` to `yes_no()` to return a fallback value for these errors.
+
+### Using OpenAI Decisions with images
+
+In **Model Providers → Decision**, add the **OpenAI Decisions** template and configure its API key, API base (default `https://api.openai.com/v1`), and model. Use `provider_id="openai_decision"` when calling the decision service.
+
+`DecisionInput` is sent as one user message: text blocks become `input_text` and images become `input_image`, preserving their order. Ordinary text and business JSON keep their existing behavior.
+
+#### Explicit image input
+
+Shared `state` can use `DecisionInput` to interleave text with multiple images. Usage matches the Gemini example below; pass `provider_id="openai_decision"`. OpenAI does not insert separators between adjacent text blocks, so include your own spaces or newlines.
+
+```py
+from astrbot.api.provider import DecisionBooleanQuestion, DecisionInput, DecisionMedia
+
+state = DecisionInput(content=[
+    "Reference:\n",
+    DecisionMedia(type="image", mime_type="image/png", uri="https://example.com/ref.png"),
+    "\nCandidate:\n",
+    DecisionMedia(type="image", mime_type="image/jpeg", data=jpeg_base64),
+])
+```
+
+- Only `type="image"` is supported, and `mime_type` must be the image's actual `image/*` type; other media types are rejected. The official Decisions documentation does not list supported image formats, so OpenAI validates the format.
+- Provide exactly one of `uri` or `data`. `uri` must be a publicly accessible HTTP(S) image URL; `data` is Base64 without a prefix, and the adapter builds a `data:` URL from `mime_type`. `file_id`, local paths, and `data:` values in `uri` are not supported.
+- `resolution` is not supported: any value raises `ValueError` and is never mapped to OpenAI's `detail`. Image `detail` uses the API default, `auto`.
+- Each resulting image URL is limited to 1 GiB (the API schema limit). The official Decisions documentation does not list separate image size or count limits; OpenAI validates accessibility, total request size, and image count.
+
+All three question types also accept `DecisionInput` as `instructions`, giving each question its own images; for example, put a shared reference image in `state` and a different candidate image in each question. The same conversion and validation rules apply, and question images share the request's image limits with images in `state`. Text-only `instructions` can remain a string. `yes_no()` and `choose()` accept text questions only; use `ask()` for images.
+
+```py
+answers = await self.context.decision.ask(
+    {
+        "match_a": DecisionBooleanQuestion(DecisionInput(content=[
+            "Does this candidate match the reference?\n",
+            DecisionMedia(type="image", mime_type="image/png", uri="https://example.com/a.png"),
+        ])),
+    },
+    state=DecisionInput(content=["Reference:\n", reference_image]),
+    provider_id="openai_decision",
+)
+```
+
+Message or tool-call history, prompt-cache controls, and `safety_identifier` are not supported. If the model refuses any question (`refusal`), the whole `ask()` call raises `DecisionError`; a refusal is never reported as false, a zero score, or an empty result. `yes_no(default=...)` keeps its fallback behavior.
 
 ### Using Gemini Decisions
 
@@ -131,4 +174,4 @@ The same `state` works with `ask()` and `choose()`. Each `DecisionMedia` require
 
 Gemini accepts public/signed HTTPS URLs (up to 15 MB per external URL) and HTTPS URIs returned by its Files API. Videos also accept public YouTube URLs. Direct `gs://` URIs are unsupported. Images, videos, and PDFs accept an optional `resolution` of `low`, `medium`, or `high`. Only images support `ultra_high`. Omit `resolution` for audio. See the [official input reference](https://aistudio.google.com/docs/decisions-api#input) for supported formats and size limits. Google checks the actual file format, availability, and request/media limits.
 
-Malformed explicit input is rejected with `ValueError` before sending; API failures raise `DecisionError`. Tool-call, thought, and conversation-history blocks are not accepted as media content. The current OpenAI adapter explicitly rejects `DecisionInput` with `ValueError`; use text/business JSON there.
+Malformed explicit input is rejected with `ValueError` before sending; API failures raise `DecisionError`. Tool-call, thought, and conversation-history blocks are not accepted as media content. The OpenAI adapter accepts images only; see "Explicit image input" above for its limits.

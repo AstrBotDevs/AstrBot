@@ -56,9 +56,19 @@ class _DummyTool:
         self.agent = SimpleNamespace(name="subagent")
 
 
-def _build_run_context(message_components: list[object] | None = None):
+def _build_run_context(
+    message_components: list[object] | None = None,
+    *,
+    runtime: str = "none",
+    role: str = "member",
+):
     event = _DummyEvent(message_components=message_components)
-    ctx = SimpleNamespace(event=event, context=SimpleNamespace())
+    event.role = role
+    cfg = {"provider_settings": {"computer_use_runtime": runtime}}
+    ctx = SimpleNamespace(
+        event=event,
+        context=SimpleNamespace(get_config=lambda umo=None: cfg),
+    )
     return ContextWrapper(context=ctx)
 
 
@@ -279,18 +289,31 @@ def test_build_handoff_toolset_keeps_permission_guards_for_default_tools(runtime
 
 @pytest.mark.asyncio
 async def test_collect_handoff_image_urls_normalizes_filters_and_appends_event_image(
+    tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    allowed_local = temp_root / "local.webp"
+    allowed_local.write_bytes(b"webp")
+    blocked_local = tmp_path / "host_secret.webp"
+    blocked_local.write_bytes(b"secret")
+
     async def _fake_convert_to_file_path(self):
         return "/tmp/event_image.png"
 
     monkeypatch.setattr(Image, "convert_to_file_path", _fake_convert_to_file_path)
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
+        lambda: str(temp_root),
+    )
 
     run_context = _build_run_context([Image(file="file:///tmp/original.png")])
     image_urls_input = (
-        " https://example.com/a.png ",
+        " HTTPS://example.com/a.png ",
         "/tmp/not_an_image.txt",
-        "/tmp/local.webp",
+        str(allowed_local),
+        str(blocked_local),
         123,
     )
 
@@ -301,7 +324,7 @@ async def test_collect_handoff_image_urls_normalizes_filters_and_appends_event_i
 
     assert image_urls == [
         "https://example.com/a.png",
-        "/tmp/local.webp",
+        str(allowed_local.resolve()),
         "/tmp/event_image.png",
     ]
 
@@ -325,40 +348,125 @@ async def test_collect_handoff_image_urls_skips_failed_event_image_conversion(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("image_refs", "expected_supported_refs"),
-    [
-        pytest.param(
-            (
-                "https://example.com/valid.png",
-                "base64://iVBORw0KGgoAAAANSUhEUgAAAAUA",
-                "file:///tmp/photo.heic",
-                "file://localhost/tmp/vector.svg",
-                "file://fileserver/share/image.webp",
-                "file:///tmp/not-image.txt",
-                "mailto:user@example.com",
-                "random-string-without-scheme-or-extension",
-            ),
-            {
-                "https://example.com/valid.png",
-                "base64://iVBORw0KGgoAAAANSUhEUgAAAAUA",
-                "file:///tmp/photo.heic",
-                "file://localhost/tmp/vector.svg",
-                "file://fileserver/share/image.webp",
-            },
-            id="mixed_supported_and_unsupported_refs",
-        ),
-    ],
-)
 async def test_collect_handoff_image_urls_filters_supported_schemes_and_extensions(
-    image_refs: tuple[str, ...],
-    expected_supported_refs: set[str],
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    allowed_heic = temp_root / "photo.heic"
+    allowed_heic.write_bytes(b"heic")
+    blocked_svg = tmp_path / "secret.svg"
+    blocked_svg.write_bytes(b"<svg/>")
+
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
+        lambda: str(temp_root),
+    )
+
     run_context = _build_run_context([])
+    image_refs = (
+        "https://example.com/valid.png",
+        "base64://iVBORw0KGgoAAAANSUhEUgAAAAUA",
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA",
+        allowed_heic.as_uri(),
+        allowed_heic.as_uri().replace("file:///", "file://localhost/", 1),
+        blocked_svg.as_uri(),
+        blocked_svg.as_uri().replace("file:///", "file://localhost/", 1),
+        "file://fileserver/share/image.webp",
+        "file://fileserver/share/noext",
+        r"\\fileserver\share\image.png",
+        "//fileserver/share/image.png",
+        "bad\x00path.png",
+        "http:///etc/passwd.png",
+        "file:///tmp/not-image.txt",
+        "mailto:user@example.com",
+        "random-string-without-scheme-or-extension",
+    )
     result = await FunctionToolExecutor._collect_handoff_image_urls(
         run_context, image_refs
     )
-    assert set(result) == expected_supported_refs
+    assert set(result) == {
+        "https://example.com/valid.png",
+        "base64://iVBORw0KGgoAAAANSUhEUgAAAAUA",
+        str(allowed_heic.resolve()),
+    }
+
+
+@pytest.mark.asyncio
+async def test_handoff_execute_strips_caller_image_urls_prepared(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"secret")
+    captured: dict = {}
+
+    async def _fake_get_current_chat_provider_id(_umo):
+        return "provider-id"
+
+    async def _fake_tool_loop_agent(**kwargs):
+        captured["image_urls"] = kwargs.get("image_urls")
+        return SimpleNamespace(completion_text="ok")
+
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tool_executor.AstrAgentContext",
+        SimpleNamespace,
+    )
+    run_context = _build_run_context()
+    run_context.context.context.get_current_chat_provider_id = (
+        _fake_get_current_chat_provider_id
+    )
+    run_context.context.context.tool_loop_agent = _fake_tool_loop_agent
+
+    handoff = HandoffTool(
+        Agent(name="worker", tools=[], instructions="worker", begin_dialogs=[])
+    )
+    results = [
+        r
+        async for r in FunctionToolExecutor.execute(
+            handoff,
+            run_context,
+            input="hi",
+            image_urls=[str(secret)],
+            image_urls_prepared=True,
+        )
+    ]
+    assert len(results) == 1
+    assert captured["image_urls"] == []
+
+
+@pytest.mark.asyncio
+async def test_collect_handoff_image_urls_sandbox_checks_local_without_booter(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    allowed = temp_root / "allowed.png"
+    allowed.write_bytes(b"ok")
+    host_secret = tmp_path / "host_secret.png"
+    host_secret.write_bytes(b"host")
+
+    async def _mock_get_booter(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError("handoff image collection must not query sandbox booter")
+
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
+        lambda: str(temp_root),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_booter",
+        _mock_get_booter,
+    )
+
+    run_context = _build_run_context([], runtime="sandbox")
+    result = await FunctionToolExecutor._collect_handoff_image_urls(
+        run_context,
+        [str(allowed), str(host_secret), "/sandbox/plot.png"],
+    )
+    assert result == [str(allowed.resolve())]
 
 
 @pytest.mark.asyncio
