@@ -11,7 +11,11 @@ import pytest
 
 from astrbot.core.star.sdk_bridge.planner import EnvironmentPlanner
 from astrbot.core.star.sdk_bridge.preflight import prepare_sdk_installation
-from astrbot.core.star.sdk_bridge.venv import ensure_plugin_venv, prune_plugin_venvs
+from astrbot.core.star.sdk_bridge.venv import (
+    ensure_plugin_venv,
+    prune_plugin_venvs,
+    read_dependency_plan,
+)
 from tests.unit.sdk_runtime import SDKTestPlugin, write_sdk_plugin
 
 
@@ -216,3 +220,13 @@ async def test_groups_preserve_installed_and_transitive_pins(tmp_path, monkeypat
     keep, retire = (python for _, python in groups)
     EnvironmentPlanner.prune({keep})
     assert keep.is_file() and solo.is_file() and not retire.exists()
+
+
+def test_requirements_txt_ignores_utf8_bom(tmp_path):
+    root = tmp_path / "bom_plugin"
+    root.mkdir()
+    (root / "requirements.txt").write_bytes(b"\xef\xbb\xbffake-sdk-dep\n")
+
+    plan = read_dependency_plan(root)
+
+    assert plan.requirements[0] == "fake-sdk-dep"
