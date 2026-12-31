@@ -5,7 +5,9 @@ import re
 
 from astrbot.core.knowledge_base.parsers.base import BaseParser, ParseResult
 
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", re.MULTILINE)
+_QUOTE_RE = re.compile(r" {0,3}>[ \t]?")
+_LIST_RE = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
+_FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _KEYS = (
     "Title|Author|Creator|Language|Publisher|Date|Modified|Identifier|ISBN|Description|"
     "Subject|Rights|Source|Series|标题|书名|作者|语言|出版社|日期|出版日期|标识符|简介|描述|"
@@ -160,23 +162,68 @@ def _clean_prose(text: str, *, at_start: bool) -> str:
 def _clean_epub(text: str) -> str:
     """Clean prose without rewriting fenced examples emitted by MarkItDown."""
 
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     parts = []
-    pos = 0
-    fences = _FENCE_RE.finditer(text)
-    for opening in fences:
-        marker, info = opening.groups()
-        if marker.startswith("`") and "`" in info:
-            continue
-        parts.append(_clean_prose(text[pos : opening.start()], at_start=pos == 0))
-        for closing in fences:
-            if closing[1].startswith(marker) and not closing[2].strip():
-                pos = closing.end()
+    start = 0
+    fence = ""
+
+    def flush(end: int) -> None:
+        nonlocal start
+        block = "\n".join(lines[start:end])
+        if not fence:
+            block = _clean_prose(block, at_start=start == 0)
+        if block:
+            # A new blank line can split a quote or turn a tight list into a loose one.
+            if parts and (not lines[start - 1].strip() or not lines[start].strip()):
+                parts.append("")
+            parts.append(block)
+        start = end
+
+    # Continuation prefixes in nesting order: zero for a quote, width for a list.
+    containers: list[int] = []
+    for i, raw in enumerate(lines):
+        line = raw.replace("\ufeff", "").replace("\u200b", "")
+        for depth, width in enumerate(containers):
+            if width and (line.startswith(" " * width) or not line.strip()):
+                line = line[width:]
+            elif not width and (quote := _QUOTE_RE.match(line)):
+                line = line[quote.end() :]
+            else:
+                # Leaving a list or quote also ends an unclosed fence in it.
+                del containers[depth:]
+                if fence:
+                    flush(i)
+                    fence = ""
                 break
+
+        if not fence:
+            while prefix := _QUOTE_RE.match(line) or _LIST_RE.match(line):
+                containers.append(0 if prefix.re is _QUOTE_RE else prefix.end())
+                line = line[prefix.end() :]
+
+        match = _FENCE_RE.match(line)
+        if not match:
+            continue
+        marker, info = match.groups()
+        if fence:
+            if not marker.startswith(fence) or info.strip():
+                continue
+        elif marker.startswith("`") and "`" in info:
+            continue
+
+        # MarkdownChunker expects top-level delimiters at column zero.
+        # Keep container prefixes and the code itself exactly as emitted.
+        if not containers:
+            lines[i] = line.lstrip(" ")
+        if fence:
+            flush(i + 1)
+            fence = ""
         else:
-            pos = len(text)
-        parts.append(text[opening.start() : pos])
-    parts.append(_clean_prose(text[pos:], at_start=pos == 0))
-    return "\n\n".join(filter(None, parts))
+            flush(i)
+            fence = marker
+
+    flush(len(lines))
+    return "\n".join(parts)
 
 
 class EpubParser(BaseParser):
