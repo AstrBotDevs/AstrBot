@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from .base import BaseChunker
 from .recursive import RecursiveCharacterChunker
 
+_MAX_TABLE_CELLS = 4096
+
 
 @dataclass
 class _Section:
@@ -26,7 +28,8 @@ class MarkdownChunker(BaseChunker):
     """Markdown 感知分块器
 
     按照 Markdown 标题层级切分文档，每个章节作为独立的 chunk。
-    超长章节中的表格按完整数据行分块，重复表头和分隔行，单行可超出大小限制。
+    表格按完整数据行分块，每块重复表头和分隔行。表头过长时会合并多行，
+    以免重复的表头占用过多内存。
     子章节可选继承父级标题作为上下文前缀。
     """
 
@@ -42,7 +45,8 @@ class MarkdownChunker(BaseChunker):
         """初始化 Markdown 分块器
 
         Args:
-            chunk_size: 每个 chunk 的目标字符数
+            chunk_size: 每个 chunk 的目标字符数。为保留完整的表头、分隔行和数据行，
+                表格分块可能超过此目标。
             chunk_overlap: 递归分割时的重叠字符数
             include_heading_context: 是否在子章节 chunk 前附加父级标题路径
             max_heading_depth: 最大识别的标题深度 (1-6)
@@ -67,7 +71,7 @@ class MarkdownChunker(BaseChunker):
 
         Args:
             text: Markdown 格式的输入文本
-            chunk_size: 覆盖默认的 chunk 大小
+            chunk_size: 覆盖默认的目标字符数。过长的表头或数据行可使分块超出此目标。
             chunk_overlap: 覆盖默认的重叠大小
 
         Returns:
@@ -192,11 +196,15 @@ class MarkdownChunker(BaseChunker):
             # Repeat both lines even when they exceed chunk_size (#12189).
             prefix = f"{header}\n{separator}\n"
             row_size = table_size - len(prefix)
+            # Even a prefix that just fits can leave only one character for
+            # rows. Below 1/16 of the prefix length, batch a prefix's worth
+            # of data so each extra copy is covered by the preceding rows.
+            min_data = len(prefix) if row_size < max(1, len(prefix) // 16) else 0
             block = []
             length = 0
             for row in rows:
                 # Always keep the first row intact, even if the chunk is oversized.
-                if block and length + len(row) > row_size:
+                if block and length >= min_data and length + len(row) > row_size:
                     yield prefix + "\n".join(block), True
                     block = []
                     length = 0
@@ -254,8 +262,8 @@ class MarkdownChunker(BaseChunker):
         """Split a table line on unescaped pipes, ignoring blockquote marks.
 
         A pipe preceded by an odd number of backslashes is escaped cell
-        content; after an even run it is a delimiter. Returns an empty list
-        when the line contains no unescaped pipe.
+        content. After an even run it is a delimiter. Lines without a
+        delimiter or with more than _MAX_TABLE_CELLS are treated as prose.
         """
         text = line.strip()
         while text.startswith(">"):
@@ -263,25 +271,18 @@ class MarkdownChunker(BaseChunker):
         if re.match(r"#{1,6}[ \t]", text):
             return []  # A heading containing pipes cannot introduce a table.
         cells = []
-        current = []
+        start = 0
         backslashes = 0
-        found = False
-        for char in text:
+        for index, char in enumerate(text):
             if char == "|" and backslashes % 2 == 0:
-                cells.append("".join(current))
-                current = []
-                found = True
-            else:
-                current.append(char)
+                if index:  # Skip the optional leading delimiter.
+                    cells.append(text[start:index])
+                start = index + 1
+                if len(cells) >= _MAX_TABLE_CELLS and start < len(text):
+                    return []
             backslashes = backslashes + 1 if char == "\\" else 0
-        if not found:
-            return []
-        cells.append("".join(current))
-        # Drop the empty cells produced by leading/trailing delimiters.
-        if cells and not cells[0].strip():
-            cells.pop(0)
-        if cells and not cells[-1].strip():
-            cells.pop()
+        if 0 < start < len(text):
+            cells.append(text[start:])
         return cells
 
     def _build_context_prefix(self, heading_path: list[str]) -> str:

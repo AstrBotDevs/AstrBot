@@ -97,29 +97,44 @@ async def test_markdown_chunker_keeps_weapon_table_rows_with_headers() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("chunk_size", [64, 3])
-async def test_markdown_chunker_repeats_header_with_small_row_budget(
-    chunk_size: int,
-) -> None:
+async def test_markdown_chunker_repeats_header_with_small_row_budget() -> None:
     header = f"|{'H' * 52}|\n|---|"
     rows = [f"|{i}|" for i in range(200)]
     doc = "\n".join([header, *rows])
 
-    chunks = await MarkdownChunker(chunk_size=chunk_size, chunk_overlap=0).chunk(doc)
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
 
     assert chunks == [f"{header}\n{row}" for row in rows]
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_repeats_oversized_table_header_in_every_chunk() -> None:
-    prefix = f"|{'H' * 70_000}|\n|---|\n"
-    oversized = f"|{'x' * 100}|"
-    rows = [*(f"|{i}|" for i in range(64)), oversized, "|end|"]
+@pytest.mark.parametrize(
+    ("header_size", "chunk_size"),
+    [(52, 3), pytest.param(52, 62, id="one-character-left"), (70_000, 1024)],
+)
+async def test_markdown_chunker_bounds_output_while_repeating_large_headers(
+    header_size: int, chunk_size: int
+) -> None:
+    prefix = f"|{'H' * header_size}|\n|---|\n"
+    rows = [f"|{i}|" for i in range(512)]
+    rows.insert(256, f"|{'x' * (2 * header_size)}|")
     doc = prefix + "\n".join(rows)
 
-    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=10).chunk(doc)
+    chunks = await MarkdownChunker(chunk_size=chunk_size, chunk_overlap=0).chunk(doc)
 
-    assert chunks == [prefix + row for row in rows]
+    assert len(chunks) > 1
+    assert sum(map(len, chunks)) <= 2 * len(doc)
+    actual_rows = []
+    for chunk in chunks:
+        assert chunk.startswith(prefix)
+        assert len(chunk) > len(prefix)
+        actual_rows.extend(chunk[len(prefix) :].splitlines())
+    assert actual_rows == rows
+
+
+def test_markdown_chunker_rejects_pipe_heavy_table_candidates() -> None:
+    assert not MarkdownChunker._table_cells("|" * 1_000_000)
+    assert MarkdownChunker._table_cells("|" + "abc|" * 256) == ["abc"] * 256
 
 
 @pytest.mark.asyncio
