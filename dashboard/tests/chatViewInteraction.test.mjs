@@ -254,7 +254,12 @@ test("views and images stay visible in order across tool calls and history reloa
     ts.ScriptTarget.Latest,
     true,
   );
-  const names = new Set(["workBlocks", "processBlocks", "finalBlocks"]);
+  const names = new Set([
+    "REPLY_PART_TYPES",
+    "workBlocks",
+    "processBlocks",
+    "finalBlocks",
+  ]);
   const declarations = ast.statements.filter(
     (node) =>
       ts.isVariableStatement(node) &&
@@ -315,4 +320,82 @@ test("views and images stay visible in order across tool calls and history reloa
   props.isUser = true;
   assert.equal(context.exports.process.value.length, 0);
   assert.equal(context.exports.final.value.length, props.blocks.length);
+});
+
+test("file, record and video attachments sent mid-turn stay in the reply", () => {
+  const source = readFileSync(
+    new URL(
+      "../src/components/chat/message_list_comps/MessageWork.vue",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const script = source
+    .split('<script setup lang="ts">')[1]
+    .split("</script>")[0];
+  const ast = ts.createSourceFile(
+    "work.ts",
+    script,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const names = new Set([
+    "REPLY_PART_TYPES",
+    "workBlocks",
+    "processBlocks",
+    "finalBlocks",
+  ]);
+  const declarations = ast.statements.filter(
+    (node) =>
+      ts.isVariableStatement(node) &&
+      node.declarationList.declarations.some((decl) =>
+        names.has(decl.name.getText(ast)),
+      ),
+  );
+  const file = { type: "file", filename: "nodes.txt" };
+  const voice = { type: "record", filename: "voice.wav" };
+  const clip = { type: "video", filename: "clip.mp4" };
+  const props = reactive({
+    isUser: false,
+    blocks: [
+      { kind: "thinking", parts: [{ type: "think", think: "Sending a file" }] },
+      { kind: "content", parts: [file, voice, clip] },
+    ],
+  });
+  const context = vm.createContext({ props, computed, exports: {} });
+  vm.runInContext(
+    ts.transpile(
+      declarations.map((node) => node.getText(ast)).join("\n") +
+        "\nexports.process = processBlocks; exports.final = finalBlocks;",
+      { target: ts.ScriptTarget.ES2022 },
+    ),
+    context,
+  );
+  const replyTypes = () =>
+    JSON.parse(
+      JSON.stringify(context.exports.final.value[0].parts.map((part) => part.type)),
+    );
+
+  // Before the fix these attachments sat in the collapsed process block: the
+  // reply rendered only the final text, so a file sent mid-turn looked unsent.
+  assert.deepEqual(replyTypes(), ["file", "record", "video"]);
+
+  props.blocks.push({
+    kind: "thinking",
+    parts: [{ type: "tool_call", tool_calls: [{ id: "tool-1" }] }],
+  });
+  props.blocks.push({
+    kind: "content",
+    parts: [{ type: "plain", text: "Here is the export." }],
+  });
+
+  assert.deepEqual(replyTypes(), ["file", "record", "video", "plain"]);
+  assert.ok(
+    context.exports.process.value.every((block) =>
+      block.parts.every((part) => part.type !== "file"),
+    ),
+  );
+
+  props.blocks = JSON.parse(JSON.stringify(props.blocks));
+  assert.deepEqual(replyTypes(), ["file", "record", "video", "plain"]);
 });

@@ -58,6 +58,10 @@ const liveStart = ref<number | null>(null);
 const liveEnd = ref<number | null>(null);
 let timer: ReturnType<typeof setInterval> | undefined;
 
+// Parts the user must see in the reply itself. Anything else that happens
+// before the final reply is folded into the collapsed process block.
+const REPLY_PART_TYPES = new Set(["view", "image", "file", "record", "video"]);
+
 const workBlocks = computed(() => {
   if (props.isUser) return { process: [], response: props.blocks };
   const boundary =
@@ -70,9 +74,9 @@ const workBlocks = computed(() => {
       response.parts.push(...block.parts);
       continue;
     }
-    // Keep interactive views and images visible across tool calls.
+    // Keep interactive views and attachments visible across tool calls.
     const parts = block.parts.filter((part) => {
-      if (part.type !== "view" && part.type !== "image") return true;
+      if (!REPLY_PART_TYPES.has(part.type)) return true;
       response.parts.push(part);
       return false;
     });
