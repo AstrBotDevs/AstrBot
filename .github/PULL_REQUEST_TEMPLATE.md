@@ -35,10 +35,3 @@
   / No new dependencies, or they are added to both `requirements.txt` and `pyproject.toml`.
 
 <!-- 本模板与 CONTRIBUTING.md 冲突时，以 CONTRIBUTING.md 为准 / If this template conflicts with CONTRIBUTING.md, CONTRIBUTING.md wins. -->
-
-<details>
-<summary>English Content</summary>
-
-Provide the English translation of the Chinese PR description here.
-
-</details>
