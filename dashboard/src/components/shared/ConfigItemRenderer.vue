@@ -195,7 +195,9 @@
       density="compact"
       variant="outlined"
       class="config-field"
-      hide-details
+      :rules="itemMeta.validationRules"
+      :validate-on="itemMeta.validationRules ? 'blur' : undefined"
+      :hide-details="itemMeta.validationRules ? 'auto' : true"
     ></v-text-field>
 
     <ConfigNumberInput

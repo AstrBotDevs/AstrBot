@@ -65,6 +65,8 @@ The embedding model selection is locked after creation. Do not change the model 
 4. Keep the default chunking and batch settings for your first attempt, then click `Upload`.
 5. Wait for parsing, chunking, and embedding to finish. Confirm that the document list shows the documents and their chunk counts.
 
+Once the server accepts an upload, its progress appears above the saved documents. Reopening **Documents** after a refresh or in another tab automatically resumes progress for any upload task still running on the server.
+
 ![The knowledge base upload dialog](./images/knowledge-base-upload-en.png)
 
 Supported formats are `.txt`, `.md`, `.markdown`, `.rst`, `.adoc`, `.pdf`, `.docx`, `.epub`, `.xls`, and `.xlsx`. The upload interface lists a maximum of 128 MB per file. Split large collections by topic to make them easier to process and maintain.
@@ -122,7 +124,9 @@ Documents do not become permanent model memory. The relevant knowledge base must
 | Standard retrieval (default) | Retrieves using the current message and appends relevant passages to the model request | Does not require knowledge base tool calling |
 | `Agentic Knowledge Base Retrieval` | Exposes retrieval as a tool; the model decides when and how to query it | The model and its API must support tool calling |
 
-Keep the default mode if you want retrieval before each answer. With Agentic retrieval enabled, the model may answer without querying the knowledge base. For testing, explicitly ask it to query first.
+In standard mode, AstrBot automatically searches the knowledge base before replying to user messages. It skips automatic retrieval for scheduled tasks.
+
+With Agentic retrieval enabled, the model can still query the knowledge base during a scheduled task. The model decides whether to search. For testing, explicitly ask it to query the knowledge base first.
 
 ### Adjust result counts
 

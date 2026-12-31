@@ -7,7 +7,16 @@ from typing import TYPE_CHECKING, Any
 
 from mcp.types import CallToolResult
 
-from astrbot.core.agent.events import AgentSessionRef, TurnResult, TurnStatus
+from astrbot.core.agent.events import (
+    AgentSessionRef,
+    ReasoningDelta,
+    RequestFinished,
+    RequestStarted,
+    RuntimeEventPayload,
+    TextDelta,
+    TurnResult,
+    TurnStatus,
+)
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool
@@ -15,6 +24,7 @@ from astrbot.core.agent.tool_executor import BaseFunctionToolExecutor
 from astrbot.core.agent_chat import ActiveChat, bind_chat_event
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
+from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
 from astrbot.core.config.runtime import current_message_config
 from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.star.star_handler import EventType
@@ -33,15 +43,18 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         request: ProviderRequest | None = None,
         *,
         context_observer: ConversationHistoryObserver | None = None,
+        stream_observers: LLMStreamObservers | None = None,
     ) -> None:
         """Bind hooks to the prepared native request when one is available.
 
         Args:
             request: Native request with conversation and tool settings.
             context_observer: Host observer for plugin context mutations.
+            stream_observers: Third-party stream to drain before the final response.
         """
         self._request = request
         self._context_observer = context_observer
+        self._stream_observers = stream_observers
 
     @staticmethod
     def _is_subagent(run_context: ContextWrapper[AstrAgentContext]) -> bool:
@@ -83,6 +96,8 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
     async def on_llm_response(self, run_context, llm_response) -> None:
         if self._is_subagent(run_context):
             return
+        if self._stream_observers is not None:
+            await self._stream_observers.finish()
         if llm_response.reasoning_content:
             # we will use this in result_decorate stage to inject reasoning content to chain
             run_context.context.event.set_extra(
@@ -157,6 +172,7 @@ class ChatCallbacks(BaseAgentRunHooks[None], BaseFunctionToolExecutor[None]):
         observer: ConversationHistoryObserver | None = None,
     ) -> None:
         self._host = ContextWrapper(context=context)
+        self._stream: LLMStreamObservers | None = None
         self._message_config = current_message_config.get()
         self.last_response: LLMResponse | None = None
         self._hooks = MainAgentHooks(request, context_observer=observer)
@@ -204,6 +220,30 @@ class ChatCallbacks(BaseAgentRunHooks[None], BaseFunctionToolExecutor[None]):
         with self._activate(run_context) as host:
             return await self._hooks.on_llm_request(host, request)
 
+    async def on_stream_event(self, payload: RuntimeEventPayload) -> None:
+        """Publish live model chunks only to the originating chat's observers.
+
+        Args:
+            payload: One event from the current native request.
+        """
+        if isinstance(payload, RequestStarted):
+            if payload.streaming and not self._hooks._is_subagent(self._host):
+                self._stream = LLMStreamObservers(self._host.context.event)
+        elif self._stream is not None:
+            if isinstance(payload, RequestFinished):
+                await self._stream.finish(cancel=payload.status == TurnStatus.CANCELLED)
+                self._stream = None
+            elif self._stream.active:
+                if isinstance(payload, TextDelta | ReasoningDelta):
+                    with bind_chat_event(self._host.context.event):
+                        await self._stream.publish(
+                            payload.text,
+                            reasoning=isinstance(payload, ReasoningDelta),
+                            position=(payload.message_id, payload.part_index),
+                        )
+                else:
+                    self._stream.flush()
+
     async def on_llm_response(self, run_context, llm_response) -> None:
         self.last_response = llm_response
         with self._activate(run_context) as host:
@@ -218,6 +258,9 @@ class ChatCallbacks(BaseAgentRunHooks[None], BaseFunctionToolExecutor[None]):
             await self._hooks.on_tool_end(host, tool, tool_args, tool_result)
 
     async def on_agent_done(self, run_context, llm_response) -> None:
+        if self._stream is not None:
+            await self._stream.finish(cancel=True)
+            self._stream = None
         with self._activate(run_context) as host:
             await self._hooks.on_agent_done(host, llm_response)
 

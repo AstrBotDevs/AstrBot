@@ -694,6 +694,15 @@ class SkillsService:
         if skill.source_type == "sandbox_only":
             raise SkillsServiceError("Sandbox preset skills are managed by the sandbox")
         await update_setting(skill.resource_ref, enabled=bool(active))
+        if skill.source_type == "plugin" and skill.active != bool(active):
+            from astrbot.core.star.star import PluginRuntimeKind, star_registry
+
+            if any(
+                plugin.root_dir_name == skill.plugin_name
+                and plugin.runtime_kind == PluginRuntimeKind.SDK
+                for plugin in star_registry
+            ):
+                await sync_skills_to_active_sandboxes()
         return {"name": name, "active": bool(active)}
 
     async def delete_skill(self, data: object) -> dict:

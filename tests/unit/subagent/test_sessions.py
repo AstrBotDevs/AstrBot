@@ -8,11 +8,17 @@ import pytest
 
 from astrbot.core.agent.input import FileInput, ImageInput, PlainInput
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.agent.runtime import AgentPermissions, AgentRole
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    AgentRole,
+    Principal,
+    PrincipalType,
+)
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.main_agent import subagent
-from astrbot.core.astr_agent_runtime.subagents.store import AgentState
+from astrbot.core.astr_agent_runtime.subagents.native import open_native_child
+from astrbot.core.astr_agent_runtime.subagents.store import AgentState, SubAgentStore
 from astrbot.core.astr_agent_runtime.tools.subagent import (
     CancelAgentTool,
     ListAgentsTool,
@@ -20,6 +26,57 @@ from astrbot.core.astr_agent_runtime.tools.subagent import (
     SpawnAgentTool,
     WaitAgentTool,
 )
+
+
+@pytest.mark.asyncio
+async def test_plugin_subagents_keep_their_owner_through_delivery_and_reload(
+    environment,
+):
+    env = environment
+    contexts = []
+    for plugin_id in ("test/weather", "test/other"):
+        event = copy.copy(env.event)
+        event.agent_principal = Principal(PrincipalType.PLUGIN, plugin_id)
+        wrapper = ContextWrapper(
+            context=AstrAgentContext(
+                context=env.context,
+                event=event,
+                agent_session=env.root.agent_session,
+                _subagents=env.service,
+            )
+        )
+        await subagent.begin_main_agent(
+            wrapper, conversation_id=env.conversation.cid, tools=ToolSet()
+        )
+        contexts.append(wrapper.context)
+    owner, other = contexts
+    created = await env.service.spawn(owner, [{"type": "plain", "text": "Work"}])
+    agent_id = created["agent_id"]
+    await env.service.wait(owner, [agent_id], 2000, "all")
+    for foreign in (other, env.root):
+        assert env.service.list(foreign) == []
+        with pytest.raises(ValueError, match="Unknown subagent"):
+            await env.service.cancel(foreign, agent_id)
+    event = await asyncio.wait_for(env.context.get_event_queue().get(), 2)
+    assert AgentPermissions.from_event(event) == owner.permissions
+    assert event.get_sender_id() == env.event.get_sender_id()
+    # Reject another plugin on both the cached and persisted session paths.
+    cid = created["conversation_id"]
+    for cached in (True, False):
+        if not cached:
+            await env.native._sessions[("subagent", cid)].close()
+        with pytest.raises(ValueError, match="principal"):
+            await open_native_child(
+                env.service, env.service._caller(other), session_id=cid
+            )
+    restored = SubAgentStore(env.db)
+    await restored.load()
+    assert (
+        restored.get(agent_id, owner.subagent_scope).current.permissions
+        == owner.permissions
+    )
+    assert restored.list(other.subagent_scope) == []
+    assert restored.list(env.scope) == []
 
 
 @pytest.mark.asyncio
@@ -184,9 +241,7 @@ async def test_group_members_share_agents_but_keep_each_inputs_caller(environmen
         ("bob", AgentRole.MEMBER),
         ("carol", AgentRole.ADMIN),
     ]
-    assert all(
-        input.tools.names() == ["plugin_tool"] for input in env.memory.inputs
-    )
+    assert all(input.tools.names() == ["plugin_tool"] for input in env.memory.inputs)
     assert all(input.skills == [] for input in env.memory.inputs)
     assert (await env.service.result(wrappers[0].context, agent["agent_id"]))[
         "result"

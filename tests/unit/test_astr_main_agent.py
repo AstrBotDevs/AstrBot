@@ -14,6 +14,7 @@ from astrbot.core import agent_input as core_input
 from astrbot.core import llm_error_messages as agent_errors
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.message import Message, dump_messages
+from astrbot.core.agent.prompt import render_sections
 from astrbot.core.agent.runners.base import AgentState
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent_wakeup import wake_main_agent
@@ -40,6 +41,7 @@ from astrbot.core.message.components import File, Image, Plain, Record, Reply, V
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     webchat as webchat_build,
 )
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider import Provider
@@ -50,6 +52,7 @@ from astrbot.core.star import agent_capabilities as plugins_build
 from astrbot.core.star.context import Context
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.plugin_scope import plugin_scope
 
 
 async def _apply_persona_capabilities(req, cfg, context, event):
@@ -146,6 +149,38 @@ def mock_conversation():
     return conv
 
 
+def test_plugin_sections_preserve_mixed_hook_order_and_ownership():
+    """Legacy suffixes stay in place across scoped replacements and removals."""
+    request = ProviderRequest(system_prompt="Initial")
+    with pytest.raises(RuntimeError, match="active plugin"):
+        request.set_system_section("style", "Unowned")
+    with plugin_scope("alice/one"):
+        request.set_system_section("style", "A")
+    request.system_prompt += " (legacy)"
+    with plugin_scope("bob/two"):
+        request.remove_system_section("style")
+        request.set_system_section("style", "B")
+    with plugin_scope("alice/one"):
+        request.set_system_section("style", "A2")
+        assert request.system_prompt == "Initial\n\nA2 (legacy)\n\nB"
+        assert render_sections(request.system_sections) == "A2\n\nB"
+        request.remove_system_section("style")
+    assert request.system_prompt == "Initial (legacy)\n\nB"
+    assert render_sections(request.system_sections) == "B"
+
+
+def test_legacy_rewrite_cannot_override_persisted_sections():
+    """Later declarations must respect direct writes and leave them temporary."""
+    request = ProviderRequest()
+    with plugin_scope("alice/one"):
+        request.set_system_section("style", "A")
+    request.system_prompt = "Rewritten"
+    with plugin_scope("bob/two"):
+        request.set_system_section("style", "B")
+    assert request.system_prompt == "Rewritten\n\nB"
+    assert render_sections(request.system_sections) == "A\n\nB"
+
+
 def test_provider_supports_modality_requires_explicit_list():
     provider = MagicMock(spec=Provider)
 
@@ -160,6 +195,19 @@ def test_provider_supports_modality_requires_explicit_list():
 
     provider.provider_config = {"modalities": "image"}
     assert not providers_build.supports_modality(provider, "image")
+
+
+def test_request_provider_rejects_unavailable_blocked_or_incompatible_input(
+    mock_provider,
+):
+    req = ProviderRequest(audio_urls=["voice.wav"])
+    with pytest.raises(ValueError, match="unavailable"):
+        providers_build.validate_request_provider(None, req)
+    with pytest.raises(ValueError, match="audio"):
+        providers_build.validate_request_provider(mock_provider, req)
+    mock_provider.provider_config["api_base"] = providers_build.decoded_blocked[0]
+    with pytest.raises(ValueError, match="blocked"):
+        providers_build.validate_request_provider(mock_provider, req)
 
 
 @pytest.fixture
@@ -200,7 +248,7 @@ def test_append_system_reminders_includes_weekday(mock_event):
         8,
         12,
         34,
-        tzinfo=datetime.timezone.utc,
+        tzinfo=datetime.UTC,
     )
 
     class FixedDateTime(datetime.datetime):
@@ -555,6 +603,22 @@ class TestApplyKb:
         assert dump_messages([message]) == [
             {"role": "user", "content": [{"type": "text", "text": "test question"}]}
         ]
+
+    @pytest.mark.asyncio
+    async def test_apply_kb_skips_automatic_retrieval_for_cron(self, mock_context):
+        event = MagicMock(spec=AgentWakeupEvent, source="cron")
+        req = ProviderRequest(prompt="Summarize the recent conversation")
+        config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=False)
+
+        with patch.object(
+            knowledge_base_build, "retrieve_knowledge_base", return_value="KB result"
+        ) as retrieve:
+            await knowledge_base_build.apply_knowledge_base(
+                event, req, mock_context, config
+            )
+
+        retrieve.assert_not_awaited()
+        assert not req.extra_user_content_parts
 
     @pytest.mark.asyncio
     async def test_apply_kb_with_agentic_mode(self, mock_event, mock_context):
@@ -1259,6 +1323,10 @@ class TestEnsurePersonaAndSkills:
                 req, {"computer_use_runtime": runtime}, mock_context, mock_event
             )
 
+        assert render_sections(req.system_sections) == req.system_prompt
+        assert [section.name for section in req.system_sections] == (
+            ["persona"] if allowed == [] else ["persona", "skills"]
+        )
         if allowed == []:
             assert "<skills_instructions>" not in req.system_prompt
             assert "</skills_instructions>" not in req.system_prompt
@@ -1811,6 +1879,7 @@ class TestBuildMainAgent:
         async def hook(event, kind, request, *, context_observer=None):
             request.prompt = "Plugin input"
             request.system_prompt = "Plugin instructions"
+            request.contexts.append({"role": "assistant", "content": "Hook addition"})
             return False
 
         with patch.object(
@@ -1836,10 +1905,12 @@ class TestBuildMainAgent:
         assert runner.run_context.context is None
         assert [message.role for message in runner.run_context.messages] == [
             "system",
+            "assistant",
             "user",
         ]
+        assert runner._usage_prefix_length == 1
         assert runner.run_context.messages[0].content == "Plugin instructions"
-        assert runner.run_context.messages[1].content[0].text == "Plugin input"
+        assert runner.run_context.messages[2].content[0].text == "Plugin input"
 
     @pytest.mark.asyncio
     async def test_build_main_agent_basic(
@@ -2399,6 +2470,7 @@ class TestBuildMainAgent:
 
         assert result is not None
         assert result.provider is image_provider
+        assert result.provider_request.provider_id == "image-provider"
         assert result.provider_request.image_urls == [valid_image_path]
         assert result.provider_request.model is None
         assert mock_runner.reset.call_args.kwargs["provider"] is image_provider
@@ -2866,6 +2938,51 @@ class TestBuildMainAgent:
         assert result.provider_request.prompt == (
             "Changed by the plugin" if call_request_hook else "Hello"
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("explicit", [False, True])
+    async def test_request_hook_routes_only_explicit_provider_overrides(
+        self, mock_event, mock_context, mock_provider, explicit
+    ):
+        fallback = MagicMock(spec=Provider)
+        fallback.provider_config = {"id": "backup"}
+        mock_context.get_provider_by_id.return_value = fallback
+        _setup_conversation_for_build(mock_context.conversation_manager)
+
+        async def request_hook(event, kind, req, *, context_observer=None):
+            req.provider_id = "backup"
+            if explicit:
+                req._provider_id_override = "backup"
+            req.model = "chosen-model"
+
+        with (
+            patch.object(builder_build, "call_event_hook", side_effect=request_hook),
+            patch.object(builder_build, "AstrAgentContext", SimpleNamespace),
+            patch.object(native_execution, "AgentRunner") as runner,
+            patch.dict(
+                "astrbot.core.utils.llm_metadata.LLM_METADATAS",
+                {"chosen-model": {"limit": {"context": 123456}}},
+            ),
+        ):
+            runner.return_value.reset = AsyncMock()
+            result = await ama.build_main_agent(
+                event=mock_event,
+                provider=mock_provider,
+                plugin_context=mock_context,
+                config=ama.MainAgentBuildConfig(
+                    tool_call_timeout=60,
+                    call_request_hook=True,
+                    fallback_provider_ids=["backup"],
+                ),
+            )
+
+        assert result is not None
+        assert result.provider is (fallback if explicit else mock_provider)
+        kwargs = runner.return_value.reset.await_args.kwargs
+        assert kwargs["provider"] is result.provider
+        assert kwargs["fallback_providers"] == ([] if explicit else [fallback])
+        assert kwargs["request"].model == "chosen-model"
+        assert kwargs["max_context_tokens"] == 123456
 
     @pytest.mark.asyncio
     async def test_build_main_agent_with_existing_request(
@@ -3750,7 +3867,6 @@ async def test_wakeup_collects_current_conversation_without_an_explicit_request(
         platform_name: Target adapter type with its normal prefix behavior.
         prompt: Input with or without the configured provider prefix.
     """
-    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
     from astrbot.core.platform.message_session import MessageSession
 
     history = [{"role": "user", "content": "Existing context"}]

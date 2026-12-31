@@ -105,6 +105,78 @@ async def test_output_observers_do_not_change_delivery_or_history(sdk, send_to_u
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "model_calls", "turn_sends", "fallback_sends"),
+    [
+        ({}, 2, 0, 1),
+        ({"send_to_user": True}, 1, 1, 0),
+        ({"send_to_user": True, "conversation_id": "missing"}, 1, 0, 1),
+    ],
+    ids=["default", "deliver", "rejected"],
+)
+async def test_only_accepted_delivery_replaces_default_reply(
+    sdk, monkeypatch, options, model_calls, turn_sends, fallback_sends
+):
+    """Let later handlers run and keep fallback unless a turn takes over delivery."""
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.process_stage.stage import ProcessStage
+    from astrbot.core.pipeline.respond.stage import RespondStage
+    from astrbot.core.pipeline.scheduler import PipelineScheduler
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.star import star_map
+    from astrbot.core.star.star_handler import StarHandlerMetadata
+
+    seen = []
+
+    async def submit(event):
+        submission = sdk.context.agent.run_turn(
+            umo=event.unified_msg_origin,
+            input_message=[PlainInput(text="Plugin turn")],
+            **options,
+        )
+        if options.get("conversation_id") == "missing":
+            with pytest.raises(ValueError, match="missing"):
+                await submission
+            return
+        run = await submission
+        assert (await run.result()).text == "Done"
+
+    async def observe(event):
+        seen.append(event)
+
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="delivery"))
+    event = AstrMessageEvent(
+        sdk.event.message_str,
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    event.is_at_or_wake_command = True
+    event.send = AsyncMock()
+    event.set_extra(
+        "activated_handlers",
+        [
+            StarHandlerMetadata.create(EventType.AdapterMessageEvent, handler)
+            for handler in (submit, observe)
+        ],
+    )
+    ctx = PipelineContext(
+        sdk.config, sdk.context._star_manager, "test", agent_runtimes=sdk.runtimes
+    )
+    scheduler = PipelineScheduler(ctx)
+    scheduler.stages = [ProcessStage(), RespondStage()]
+    for stage in scheduler.stages:
+        await stage.initialize(ctx)
+    await scheduler.execute(event)
+
+    assert seen == [event]
+    assert not event.is_stopped()
+    assert sdk.provider.text_chat.await_count == model_calls
+    assert sdk.platform_send.await_count == turn_sends
+    assert event.send.await_count == fallback_sends
+
+
+@pytest.mark.asyncio
 async def test_follow_up_queues_and_retains_conversation_and_output_policy(sdk):
     """Bind follow-ups to their original conversation and read newly saved history."""
     entered, release = asyncio.Queue(), asyncio.Event()
@@ -170,7 +242,9 @@ async def test_queued_input_rechecks_ai_admission(sdk):
 
 
 @pytest.mark.asyncio
-async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk, monkeypatch):
+async def test_disabled_automatic_output_does_not_intercept_explicit_sends(
+    sdk, monkeypatch
+):
     """Keep event, tool and Context sends explicit when automatic output is off."""
 
     from astrbot.core.astr_agent_runtime import hooks
@@ -195,7 +269,9 @@ async def test_disabled_automatic_output_does_not_intercept_explicit_sends(sdk, 
         return False
 
     monkeypatch.setattr(hooks, "call_event_hook", send_at_begin)
-    sdk.provider.text_chat.return_value = LLMResponse(role="assistant", completion_text="Final reply")
+    sdk.provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="Final reply"
+    )
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
         input_message=[PlainInput(text="Deliver results")],
@@ -386,6 +462,64 @@ async def test_queued_metadata_is_isolated_and_follow_up_starts_empty(sdk, monke
         "Follow-up": {},
     }
     assert metadata == {"companion": {"tags": ["submitted", "caller mutation"]}}
+
+
+@pytest.mark.asyncio
+async def test_bridge_turns_never_inherit_admin_permissions(sdk, monkeypatch):
+    """Keep SDK turns and their follow-ups separate from in-process authority."""
+    from astrbot_plugin import agents
+    from astrbot_plugin.events import UMO, MessageType
+
+    from astrbot.core.agent.runtime import AgentPermissions, Principal, PrincipalType
+    from astrbot.core.star.sdk_bridge.services.agent_session import AgentSessionService
+
+    observed = []
+
+    from astrbot.core.astr_agent_runtime import hooks
+
+    async def observe(event, kind, *args, **kwargs):
+        if kind == EventType.OnAgentBeginEvent:
+            observed.append(args[0].context.permissions)
+        return False
+
+    monkeypatch.setattr(hooks, "call_event_hook", observe)
+
+    async def respond(**kwargs):
+        assert current_message_event.get() is None
+        return LLMResponse(role="assistant", completion_text="Done")
+
+    sdk.provider.text_chat.side_effect = respond
+    sdk.event.role = "admin"
+    plugin = Principal(PrincipalType.PLUGIN, "test/weather")
+    bridge = AgentSessionService(
+        sdk.context, None, {"active": sdk.event}, plugin, tools=None
+    )
+    content = [agents.PlainInput("Work")]
+    payload = {
+        "umo": UMO("test", MessageType.PRIVATE, "alice"),
+        "input_message": content,
+        "send_to_user": False,
+    }
+    with event_context(sdk.event):
+        first = await bridge.handle(
+            "run_turn_from_event", {**payload, "source_event_id": "active"}
+        )
+        follow = await bridge.handle(
+            "follow_up", {"run_id": first, "input_message": content}
+        )
+        background = await bridge.handle("run_turn", payload)
+        for run_id in (first, follow, background):
+            await bridge.handle("result", {"run_id": run_id})
+        direct = await sdk.context.agent.run_turn(
+            umo=sdk.event.unified_msg_origin,
+            source_event=sdk.event,
+            input_message=[PlainInput(text="Direct")],
+            send_to_user=False,
+        )
+        await direct.result()
+    assert observed[:3] == [AgentPermissions(principal=plugin)] * 3
+    assert observed[3].is_admin
+    assert observed[3].principal == Principal(PrincipalType.USER, "alice")
 
 
 @pytest.mark.asyncio
@@ -583,7 +717,9 @@ async def test_portable_media_uses_the_normal_input_preprocessor(sdk, tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("delegated", [False, True])
-async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, delegated):
+async def test_native_sessions_persist_at_supported_execution_boundaries(
+    sdk, delegated
+):
     """Event-backed main sessions commit messages before the next model request."""
     from astrbot.core.agent.runtime import AgentInput
     from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -654,22 +790,32 @@ async def test_native_sessions_persist_at_supported_execution_boundaries(sdk, de
         if delegated:
             assert history_before_reply == []
         else:
-            assert [message["role"] for message in history_before_reply] == ["user", "assistant", "tool"]
+            assert [message["role"] for message in history_before_reply] == [
+                "user",
+                "assistant",
+                "tool",
+            ]
         release.set()
         if turn is not None:
             assert (await turn.result()).text == "Done"
             assert (await sdk.db.get_conversation_by_id(session.id)).token_usage == 0
             events = await sdk.db.conversation_store.events(session.id)
             assert [
-                event.type for event in events if event.type not in {"message.appended", "context.rebased"}
+                event.type
+                for event in events
+                if event.type not in {"message.appended", "context.rebased"}
             ] == [
                 "conversation.created",
                 "conversation.updated",
                 "turn.started",
+                "system_prompt.snapshot",
                 "conversation.updated",
                 "turn.finished",
             ]
-            assert next(event for event in events if event.type == "turn.started").event_id == "webchat-turn"
+            assert (
+                next(event for event in events if event.type == "turn.started").event_id
+                == "webchat-turn"
+            )
             assert events[-1].payload == {
                 "turn_id": "webchat-turn",
                 "status": "completed",
@@ -896,9 +1042,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
         sdk.memory.inputs[0].tools.get_tool("scoped_tool").resource_ref.source_id
         == plugin.plugin_id
     )
-    assert [entry.name for entry in sdk.memory.inputs[0].skills] == [
-        "scoped_skill"
-    ]
+    assert [entry.name for entry in sdk.memory.inputs[0].skills] == ["scoped_skill"]
     queued = await first.follow_up(input_message=[PlainInput(text="Second")])
     sdk.config["plugin_set"] = []
     sdk.memory.release.set()
@@ -933,7 +1077,7 @@ async def test_in_memory_native_session_isolates_tools_and_history(sdk):
             "system_prompt": "Private instructions",
             "tools": tools,
             "persistent": False,
-        }
+        },
     )
     tools.add_tool(ambient)
     sdk.event.role = "admin"
@@ -980,7 +1124,9 @@ async def test_in_memory_turn_can_only_narrow_session_tools(sdk):
 
     write = AsyncMock(return_value="ok")
     reader = FunctionTool(name="read", description="Read", parameters={})
-    writer = FunctionTool(name="write", description="Write", parameters={}, handler=write)
+    writer = FunctionTool(
+        name="write", description="Write", parameters={}, handler=write
+    )
     other = FunctionTool(name="other", description="Other", parameters={})
     session = await sdk.context.agent.open_session(
         runtime="astrbot", options={"tools": [reader, writer]}
@@ -1044,7 +1190,9 @@ async def test_host_serializes_first_chat_and_rejects_unowned_targets(sdk):
 
 
 @pytest.mark.asyncio
-async def test_session_runtime_is_selected_per_call_and_chat_ownership_is_preserved(sdk):
+async def test_session_runtime_is_selected_per_call_and_chat_ownership_is_preserved(
+    sdk,
+):
     """Creating sessions on the same host must not make them chat targets.
 
     Args:
@@ -1104,7 +1252,9 @@ async def test_custom_runtime_chat_hooks(sdk, monkeypatch, outcome):
             if kind == EventType.OnLLMResponseEvent:
                 args[0].completion_text = "final"
 
-        return [StarHandlerMetadata(kind, "test.plugin", "plugin", __name__, plugin, [])]
+        return [
+            StarHandlerMetadata(kind, "test.plugin", "plugin", __name__, plugin, [])
+        ]
 
     async def execute(turn):
         assert current_message_event.get() is None
@@ -1144,10 +1294,13 @@ async def test_custom_runtime_chat_hooks(sdk, monkeypatch, outcome):
     result = await asyncio.wait_for(turn.result(), 2)
     expected = [EventType.OnAgentBeginEvent, EventType.OnLLMRequestEvent]
     if outcome == "completed":
-        expected.extend([
-            EventType.OnUsingLLMToolEvent, EventType.OnLLMToolRespondEvent,
-            EventType.OnLLMResponseEvent,
-        ])
+        expected.extend(
+            [
+                EventType.OnUsingLLMToolEvent,
+                EventType.OnLLMToolRespondEvent,
+                EventType.OnLLMResponseEvent,
+            ]
+        )
         assert result.text == "final"
         assert seen[2][3] == (tool, {})
         assert seen[3][3] == (tool, {}, output)
