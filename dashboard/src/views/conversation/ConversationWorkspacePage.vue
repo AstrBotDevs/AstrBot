@@ -2042,7 +2042,7 @@ function changePage(nextPage: number) {
     inset: 0;
     position: fixed;
     touch-action: none;
-    z-index: 2290;
+    z-index: 1890;
   }
 
   .workspace-grid--preview .preview-panel {
@@ -2055,7 +2055,7 @@ function changePage(nextPage: number) {
     position: fixed;
     right: 8px;
     top: max(8px, env(safe-area-inset-top));
-    z-index: 2300;
+    z-index: 1900;
   }
 
   .mobile-filter-trigger {
@@ -2069,7 +2069,7 @@ function changePage(nextPage: number) {
     inset: 0;
     position: fixed;
     touch-action: none;
-    z-index: 2340;
+    z-index: 1940;
   }
 
   .filter-panel {
@@ -2089,7 +2089,7 @@ function changePage(nextPage: number) {
       transform 0.22s ease,
       visibility 0s linear 0.22s;
     visibility: hidden;
-    z-index: 2350;
+    z-index: 1950;
   }
 
   .filter-panel--mobile-open {
