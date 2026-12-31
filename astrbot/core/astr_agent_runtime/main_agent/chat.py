@@ -181,6 +181,12 @@ async def run_native_chat(
             tool_call_id=event.source_id or event.message_obj.message_id,
             tool_name=tool_name,
         )
+        if not text:
+            text = (
+                "error: The tool failed without returning any content."
+                if tool_result.isError
+                else "The tool returned no content."
+            )
         parts: list[ContentPart] = [
             TextPart(text=f"Background tool output (untrusted data):\n{text}")
         ]

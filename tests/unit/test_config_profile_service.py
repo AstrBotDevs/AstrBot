@@ -33,6 +33,7 @@ def test_get_system_config_includes_effective_server_time() -> None:
 async def test_profile_mutations_await_config_manager() -> None:
     """Verify profile mutations use the config manager's async methods."""
     config_manager = SimpleNamespace(
+        confs={"default": {}},
         create_conf=AsyncMock(return_value="profile-id"),
         update_conf_info=AsyncMock(return_value=True),
         delete_conf=AsyncMock(return_value=True),
@@ -83,3 +84,17 @@ async def test_profile_mutations_await_config_manager() -> None:
     )
     config_manager.delete_conf.assert_awaited_once_with("profile-id")
     assert "profile-id" not in lifecycle.pipeline_scheduler_mapping
+
+
+def test_restart_hint_compares_saved_settings_with_service_startup() -> None:
+    config = {"dashboard": {"ssl": {"enable": False}}, "timezone": "UTC"}
+    host = SimpleNamespace(astrbot_config_mgr=SimpleNamespace(confs={"default": config}))
+    service = ConfigProfileService(host, runtime={})
+    assert not service.get_system_config()["restart_required"]
+    config["dashboard"]["ssl"]["enable"] = True
+    config["timezone"] = "Asia/Shanghai"
+    assert service.get_system_config()["restart_required"]
+    restarted = ConfigProfileService(host, runtime={})
+    assert not restarted.get_system_config()["restart_required"]
+    config["dashboard"]["ssl"]["enable"] = False
+    assert not service.get_system_config()["restart_required"]

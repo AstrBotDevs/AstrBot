@@ -20,6 +20,60 @@ class ServiceRequirement:
     service_id: str
 
 
+def validate_service_id(service_id: str) -> None:
+    """Validate a local service name from a declaration or a runtime.
+
+    Args:
+        service_id: Local service ID in lowercase kebab case.
+
+    Raises:
+        ValueError: The ID cannot be used in a qualified service name.
+    """
+    if not isinstance(service_id, str) or not _SERVICE_NAME.fullmatch(service_id):
+        raise ValueError(
+            f"Invalid service name: {service_id!r}. Use lowercase kebab case."
+        )
+
+
+def validate_service_requirements(requirements: Sequence[ServiceRequirement]) -> None:
+    """Validate the dependencies of one component before attachment.
+
+    Args:
+        requirements: Required services and their distinct injection fields.
+
+    Raises:
+        ValueError: A field, plugin ID, or service ID is invalid or a field repeats.
+    """
+    if not requirements:
+        raise ValueError("Declare at least one service requirement")
+    fields: set[str] = set()
+    for requirement in requirements:
+        if (
+            not isinstance(requirement.field, str)
+            or not requirement.field.isidentifier()
+            or keyword.iskeyword(requirement.field)
+            or requirement.field.startswith("__")
+        ):
+            raise ValueError(f"Invalid service field: {requirement.field!r}")
+        if requirement.field in fields:
+            raise ValueError("Each required service must use a distinct field")
+        fields.add(requirement.field)
+        if not isinstance(requirement.plugin_id, str):
+            raise ValueError(f"Invalid plugin ID: {requirement.plugin_id!r}")
+        author, separator, plugin = requirement.plugin_id.partition("/")
+        if not separator or not all(
+            part
+            and part.isprintable()
+            and part == part.strip()
+            and "/" not in part
+            and ":" not in part
+            and part == part.lower()
+            for part in (author, plugin)
+        ):
+            raise ValueError(f"Invalid plugin ID: {requirement.plugin_id!r}")
+        validate_service_id(requirement.service_id)
+
+
 def requires_services[Component](
     requirements: Sequence[ServiceRequirement],
 ) -> Callable[[type[Component]], type[Component]]:
@@ -35,28 +89,7 @@ def requires_services[Component](
         ValueError: If a field, plugin ID, or service ID is invalid or a field repeats.
     """
     declared = tuple(requirements)
-    if not declared:
-        raise ValueError("Declare at least one service requirement")
-    for requirement in declared:
-        if (
-            not requirement.field.isidentifier()
-            or keyword.iskeyword(requirement.field)
-            or requirement.field.startswith("__")
-        ):
-            raise ValueError(f"Invalid service field: {requirement.field!r}")
-        author, separator, plugin = requirement.plugin_id.partition("/")
-        if not separator or not all(
-            part
-            and part.isprintable()
-            and part == part.strip()
-            and "/" not in part
-            and ":" not in part
-            and part == part.lower()
-            for part in (author, plugin)
-        ):
-            raise ValueError(f"Invalid plugin ID: {requirement.plugin_id!r}")
-        if not _SERVICE_NAME.fullmatch(requirement.service_id):
-            raise ValueError(f"Invalid service name: {requirement.service_id!r}")
+    validate_service_requirements(declared)
 
     def decorate(component: type[Component]) -> type[Component]:
         combined = (*component_requirements(component), *declared)
@@ -94,10 +127,7 @@ def service_contract[Contract](
     Raises:
         ValueError: If the ID or protocol declaration is invalid.
     """
-    if not _SERVICE_NAME.fullmatch(service_id):
-        raise ValueError(
-            f"Invalid service name: {service_id!r}. Use lowercase kebab case."
-        )
+    validate_service_id(service_id)
 
     def decorate(contract: type[Contract]) -> type[Contract]:
         if Protocol not in contract.__bases__ or _SERVICE_ID_ATTR in vars(contract):

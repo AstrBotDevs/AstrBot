@@ -12,6 +12,7 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from astrbot import logger
+from astrbot.core.agent.runtime import Principal, PrincipalType
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import CronJob
 from astrbot.core.platform.message_session import MessageSession
@@ -19,6 +20,24 @@ from astrbot.core.platform.message_type import MessageType
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
+
+
+def job_principal(job: CronJob) -> Principal:
+    """Resolve a task owner without attributing legacy tasks to an SDK plugin.
+
+    Args:
+        job: Persisted task, including legacy sender-only records.
+
+    Returns:
+        The saved owner, original chat user, or a job-specific system identity.
+    """
+    payload = job.payload or {}
+    if job.job_type == "active_agent" and "principal" in payload:
+        return Principal(**payload["principal"])
+    sender = payload.get("sender_id")
+    if sender is not None and str(sender) and payload.get("origin") != "api":
+        return Principal(PrincipalType.USER, str(sender))
+    return Principal(PrincipalType.SYSTEM, job.job_id)
 
 
 _CRONTAB_WEEKDAY_NAMES = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
@@ -593,16 +612,13 @@ class CronJobManager:
         from astrbot.core.agent_wakeup import wake_main_agent
 
         cfg = self.ctx.get_config(umo=umo)
-        role = (
-            "admin"
-            if (
-                payload.get("allow_admin_role") is not False
-                and (
-                    payload.get("origin", "tool") == "api"
-                    or payload.get("sender_id") in (cfg.get("admins_id") or [])
-                )
+        principal = job_principal(job)
+        admin = payload.get("allow_admin_role") is not False and (
+            (principal.type == PrincipalType.SYSTEM and payload.get("origin") == "api")
+            or (
+                principal.type == PrincipalType.USER
+                and principal.id in (cfg.get("admins_id") or [])
             )
-            else "member"
         )
         await wake_main_agent(
             self.ctx,
@@ -612,7 +628,8 @@ class CronJobManager:
             user_prompt=PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT.format(
                 cron_job=json.dumps(extras["cron_job"], ensure_ascii=False)
             ),
-            role=role,
+            role="admin" if admin else "member",
+            principal=principal,
             targetless=not delivery_umo,
         )
 

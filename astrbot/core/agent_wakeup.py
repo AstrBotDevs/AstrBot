@@ -12,7 +12,7 @@ from astrbot.core.star.context import Context
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
 
-    from astrbot.core.agent.runtime import AgentSessionRef
+    from astrbot.core.agent.runtime import AgentSessionRef, Principal
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 
@@ -24,6 +24,7 @@ async def wake_main_agent(
     source: WakeupSource,
     source_id: str | None = None,
     role: str = "member",
+    principal: "Principal | None" = None,
     stop_signal: asyncio.Event | None = None,
     agent_session: "AgentSessionRef | None" = None,
     tool_result: "tuple[str, CallToolResult] | None" = None,
@@ -39,6 +40,7 @@ async def wake_main_agent(
         source: Trigger mechanism, independent of the target session's platform.
         source_id: Cron job ID, background task ID, or invoking plugin ID.
         role: Initiating caller's resolved permission role.
+        principal: Owner of the scheduled or background work.
         stop_signal: Optional cancellation signal shared with a background task.
         agent_session: Original runtime conversation when selection must not drift.
         tool_result: Tool name and typed output, kept separate from trigger instructions.
@@ -80,6 +82,7 @@ async def wake_main_agent(
         source=source,
         source_id=source_id,
         role=role,
+        principal=principal,
         agent_session=agent_session,
         tool_result=tool_result,
         source_event=source_event,
