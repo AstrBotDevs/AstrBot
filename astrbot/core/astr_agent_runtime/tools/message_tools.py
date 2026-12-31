@@ -447,7 +447,9 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
         if tz_name:
             try:
                 tzinfo = ZoneInfo(tz_name)
-            except ZoneInfoNotFoundError:
+            except (ZoneInfoNotFoundError, ValueError):
+                # ValueError: malformed keys such as "../etc/passwd" or
+                # absolute paths, which ZoneInfo rejects before lookup.
                 logger.warning(
                     "Invalid timezone %r in config, falling back to system timezone.",
                     tz_name,
@@ -568,11 +570,19 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
             created_at = (
                 created_at.astimezone(tzinfo) if tzinfo else created_at.astimezone()
             )
+            time_text = created_at.strftime("%Y-%m-%d %H:%M")
+            if (
+                created_at.replace(fold=0).utcoffset()
+                != created_at.replace(fold=1).utcoffset()
+            ):
+                # Fall-back transition: this local time occurs twice, so
+                # append the UTC offset to keep the two hours apart.
+                time_text += created_at.strftime(" %z")
 
             matched.append(
                 {
                     "id": record.id,
-                    "time": created_at.strftime("%Y-%m-%d %H:%M"),
+                    "time": time_text,
                     "role": str(content.get("type", "user")).upper(),
                     "sender": display_name,
                     "text": text_value,
