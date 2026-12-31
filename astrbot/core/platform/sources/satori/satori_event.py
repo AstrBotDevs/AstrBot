@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
 
 class SatoriPlatformEvent(AstrMessageEvent):
+    _fallback_interval: float = 0.0
+
     def __init__(
         self,
         message_str: str,
@@ -307,57 +309,6 @@ class SatoriPlatformEvent(AstrMessageEvent):
             logger.error(f"Satori 消息发送异常: {e}")
 
         await super().send(message)
-
-    async def send_streaming(self, generator, use_fallback: bool = False):
-        try:
-            content_parts = []
-
-            async for chain in generator:
-                if isinstance(chain, MessageChain):
-                    if chain.type == "break":
-                        if content_parts:
-                            content = "".join(content_parts)
-                            temp_chain = MessageChain([Plain(text=content)])
-                            await self.send(temp_chain)
-                            content_parts = []
-                        continue
-
-                    for component in chain.chain:
-                        if isinstance(component, Plain):
-                            content_parts.append(component.text)
-                        elif isinstance(component, Image):
-                            if content_parts:
-                                content = "".join(content_parts)
-                                temp_chain = MessageChain([Plain(text=content)])
-                                await self.send(temp_chain)
-                                content_parts = []
-                            try:
-                                image_data_url = await self._image_to_data_url(
-                                    component
-                                )
-                                if image_data_url:
-                                    img_chain = MessageChain(
-                                        [
-                                            Plain(
-                                                text=f'<img src="{image_data_url}"/>',
-                                            ),
-                                        ],
-                                    )
-                                    await self.send(img_chain)
-                            except Exception as e:
-                                logger.error(f"图片转换为base64失败: {e}")
-                        else:
-                            content_parts.append(str(component))
-
-            if content_parts:
-                content = "".join(content_parts)
-                temp_chain = MessageChain([Plain(text=content)])
-                await self.send(temp_chain)
-
-        except Exception as e:
-            logger.error(f"Satori 流式消息发送异常: {e}")
-
-        return await super().send_streaming(generator, use_fallback)
 
     async def _convert_component_to_satori(self, component) -> str:
         """将单个消息组件转换为 Satori 格式"""

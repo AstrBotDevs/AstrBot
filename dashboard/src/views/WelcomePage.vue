@@ -2,7 +2,7 @@
   <div class="welcome-page">
     <header class="overview-header">
       <div>
-        <h1 class="overview-greeting">{{ greetingText }} <span>{{ greetingEmoji }}</span></h1>
+        <h1 class="overview-greeting">{{ greetingText }} <span aria-hidden="true">{{ greetingEmoji }}</span></h1>
       </div>
       <OverviewStatus />
     </header>

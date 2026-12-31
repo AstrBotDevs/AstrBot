@@ -32,7 +32,7 @@
       rounded="md"
     >
       <template v-slot:prepend>
-        <span class="language-flag">{{ lang.flag }}</span>
+        <span class="language-flag" aria-hidden="true">{{ lang.flag }}</span>
       </template>
       <v-list-item-title>{{ lang.name }}</v-list-item-title>
     </v-list-item>

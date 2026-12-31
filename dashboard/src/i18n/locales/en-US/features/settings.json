@@ -44,6 +44,16 @@
     }
   },
   "systemConfig": {
+    "unsaved": "Unsaved changes ({count})",
+    "discard": "Discard changes",
+    "save": "Save changes",
+    "saving": "Saving…",
+    "invalid": "Check the highlighted settings.",
+    "invalidCallback": "Enter an HTTP or HTTPS address without a query or fragment.",
+    "leaveTitle": "Save changes before leaving?",
+    "leaveMessage": "Leaving will discard any unsaved changes.",
+    "keepEditing": "Keep editing",
+    "leaveDiscard": "Discard",
     "restartRequired": "System config saved. Some changes only take effect after restarting AstrBot.",
     "groups": {
       "runtime": {

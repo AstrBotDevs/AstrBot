@@ -421,7 +421,8 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       minimax_tts_api: 'text_to_speech',
       volcengine_tts: 'text_to_speech',
       system_one_decision: 'decision',
-      openai_decision: 'decision'
+      openai_decision: 'decision',
+      gemini_decision: 'decision'
     }
     return oldVersionProviderTypeMapping[provider.type]
   }
@@ -452,6 +453,10 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
 
     if (source.provider === 'ollama' && source.ollama_disable_thinking === undefined) {
       source.ollama_disable_thinking = false
+    }
+
+    if (source.streaming_request === undefined) {
+      source.streaming_request = true
     }
 
     return source

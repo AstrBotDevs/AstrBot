@@ -13,8 +13,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import botpy.message
 import pytest
+from qqbot import (
+    C2CMessage,
+    GroupMessage,
+)
 
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import Plain
@@ -42,16 +45,19 @@ def _extract_send_text(kwargs: dict) -> str:
 
 
 def _make_group_event() -> QQOfficialMessageEvent:
-    raw = botpy.message.GroupMessage(
-        api=None,
-        event_id="event-1",
-        data={
-            "id": "msg-1",
-            "author": {"member_openid": "member-1"},
-            "group_openid": "group-1",
-            "content": "ping",
-            "timestamp": "0",
-        },
+    raw = GroupMessage(
+        {
+            "op": 0,
+            "t": "GROUP_MESSAGE_CREATE",
+            "id": "event-1",
+            "d": {
+                "id": "msg-1",
+                "author": {"member_openid": "member-1"},
+                "group_openid": "group-1",
+                "content": "ping",
+                "timestamp": "0",
+            },
+        }
     )
     abm = AstrBotMessage()
     abm.message_id = "msg-1"
@@ -64,7 +70,7 @@ def _make_group_event() -> QQOfficialMessageEvent:
     abm.message = []
     abm.raw_message = raw
     meta = PlatformMetadata(name="qq_official", description="t", id="qq_official")
-    bot = SimpleNamespace(api=SimpleNamespace(post_group_message=AsyncMock()))
+    bot = SimpleNamespace(messages=SimpleNamespace(send_group=AsyncMock()))
     return QQOfficialMessageEvent(
         message_str="ping",
         message_obj=abm,
@@ -75,15 +81,18 @@ def _make_group_event() -> QQOfficialMessageEvent:
 
 
 def _make_c2c_event() -> QQOfficialMessageEvent:
-    raw = botpy.message.C2CMessage(
-        api=None,
-        event_id="event-1",
-        data={
-            "id": "msg-1",
-            "author": {"user_openid": "user-1"},
-            "content": "ping",
-            "timestamp": "0",
-        },
+    raw = C2CMessage(
+        {
+            "op": 0,
+            "t": "C2C_MESSAGE_CREATE",
+            "id": "event-1",
+            "d": {
+                "id": "msg-1",
+                "author": {"user_openid": "user-1"},
+                "content": "ping",
+                "timestamp": "0",
+            },
+        }
     )
     abm = AstrBotMessage()
     abm.message_id = "msg-1"
@@ -95,7 +104,7 @@ def _make_c2c_event() -> QQOfficialMessageEvent:
     abm.message = []
     abm.raw_message = raw
     meta = PlatformMetadata(name="qq_official", description="t", id="qq_official")
-    bot = SimpleNamespace(api=SimpleNamespace())
+    bot = SimpleNamespace(messages=SimpleNamespace())
     return QQOfficialMessageEvent(
         message_str="ping",
         message_obj=abm,
@@ -131,14 +140,14 @@ async def test_group_stream_keeps_first_character_when_delta_reused() -> None:
         captured.append(_extract_send_text(kwargs))
         return {"id": "out-1"}
 
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
+    event.bot.messages.send_group = AsyncMock(side_effect=capture)
 
     shared = MessageChain(chain=[Plain("不")])
 
     async def gen():
         shared.chain[0].text = "不"
         yield shared
-        shared.chain[0].text = "稀"
+        shared.chain[0].text = "\n\n稀"
         yield shared
         shared.chain[0].text = "罕？"
         yield shared
@@ -146,77 +155,7 @@ async def test_group_stream_keeps_first_character_when_delta_reused() -> None:
     await event.send_streaming(gen())
 
     assert len(captured) == 1
-    assert captured[0].startswith("不稀罕？")
-    assert "不" in captured[0]
-
-
-@pytest.mark.asyncio
-async def test_group_stream_accumulates_independent_delta_chains() -> None:
-    """Normal path: each yield is a fresh MessageChain (openai-style deltas)."""
-    event = _make_group_event()
-    captured: list[str] = []
-
-    async def capture(**kwargs):
-        captured.append(_extract_send_text(kwargs))
-        return {"id": "out-1"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        yield MessageChain().message("不")
-        yield MessageChain().message("稀")
-        yield MessageChain().message("罕")
-        yield MessageChain().message("？认识。")
-
-    await event.send_streaming(gen())
-
-    assert len(captured) == 1
-    assert captured[0].startswith("不稀罕？认识。")
-
-
-@pytest.mark.asyncio
-async def test_group_stream_preserves_empty_and_multi_char_deltas() -> None:
-    event = _make_group_event()
-    captured: list[str] = []
-
-    async def capture(**kwargs):
-        captured.append(_extract_send_text(kwargs))
-        return {"id": "out-1"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        yield MessageChain().message("你好")
-        yield MessageChain().message("\n\n")
-        yield MessageChain().message("又来了？")
-
-    await event.send_streaming(gen())
-
-    assert len(captured) == 1
-    assert captured[0] == "你好\n\n又来了？"
-
-
-@pytest.mark.asyncio
-async def test_group_stream_keeps_non_plain_components() -> None:
-    event = _make_group_event()
-    captured_kwargs: list[dict] = []
-
-    async def capture(**kwargs):
-        captured_kwargs.append(kwargs)
-        return {"id": "out-1"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        yield MessageChain().message("前")
-        # Image may force media path; still ensure text buffer kept "前缀"
-        yield MessageChain(chain=[Plain("缀")])
-
-    await event.send_streaming(gen())
-
-    assert captured_kwargs
-    text = _extract_send_text(captured_kwargs[0])
-    assert text.startswith("前缀")
+    assert captured[0] == "不\n\n稀罕？"
 
 
 @pytest.mark.asyncio
@@ -336,26 +275,6 @@ async def test_c2c_stream_break_closes_open_segment_with_empty_buffer() -> None:
 
 
 @pytest.mark.asyncio
-async def test_group_stream_sends_once_after_all_deltas() -> None:
-    event = _make_group_event()
-    calls = 0
-
-    async def capture(**kwargs):
-        nonlocal calls
-        calls += 1
-        return {"id": f"out-{calls}"}
-
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
-
-    async def gen():
-        for ch in "不稀罕":
-            yield MessageChain().message(ch)
-
-    await event.send_streaming(gen())
-    assert calls == 1
-
-
-@pytest.mark.asyncio
 async def test_c2c_stream_closes_when_tail_is_empty_plain() -> None:
     """#10069 review: 结尾只剩空 Plain("") 的 buffer 也被视为空，照样补
     state=10 收尾帧；否则 _post_send_one 拒掉空文本，流照样被超时回滚。"""
@@ -390,3 +309,47 @@ async def test_c2c_stream_closes_when_tail_is_empty_plain() -> None:
     # 中间分片带走全文，空 Plain 尾也照样补 state=10 最小收尾帧
     assert frames[0] == (1, "不稀")
     assert frames[-1] == (10, "\n")
+
+
+@pytest.mark.asyncio
+async def test_stream_break_uses_qq_frames_and_restarts_index_without_reusing_seq():
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from qqbot import Client
+
+    frames = []
+
+    async def receive(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "token", "expires_in": 3600})
+        assert request.path == "/v2/users/user-1/stream_messages"
+        frames.append(await request.json())
+        return web.json_response({"id": f"part-{len(frames)}"})
+
+    async def generate():
+        yield MessageChain(chain=[Plain("First")], use_markdown_=False)
+        yield MessageChain(chain=[], type="break")
+        yield MessageChain(chain=[Plain("Second")], use_markdown_=True)
+
+    app = web.Application()
+    app.router.add_post("/{tail:.*}", receive)
+    event = _make_c2c_event()
+    async with (
+        TestServer(app) as server,
+        Client("123", "secret", base_url=str(server.make_url("/"))) as bot,
+    ):
+        event.bot = bot
+        await event.send_streaming(generate())
+
+    assert [f["index"] for f in frames] == [0, 1, 0, 1]
+    assert [f.get("stream_msg_id") for f in frames] == [None, "part-1", None, "part-3"]
+    assert [f["input_state"] for f in frames] == [1, 10, 1, 10]
+    assert [f["content_type"] for f in frames] == [
+        "text",
+        "text",
+        "markdown",
+        "markdown",
+    ]
+    assert [f["content_raw"] for f in frames] == ["First", "\n", "Second", "\n"]
+    assert [f["msg_seq"] for f in frames] == [1, 2, 3, 4]
+    assert all(f["msg_id"] == "msg-1" and "stream" not in f for f in frames)

@@ -1186,7 +1186,7 @@ onMounted(async () => {
                 t("core.common.language")
               }}</v-list-item-title>
               <template v-slot:append>
-                <span class="language-group-current">{{
+                <span class="language-group-current" aria-hidden="true">{{
                   currentLanguage?.flag
                 }}</span>
                 <v-icon size="18" class="language-group-arrow"
@@ -1215,7 +1215,7 @@ onMounted(async () => {
                 rounded="md"
               >
                 <template v-slot:prepend>
-                  <span class="language-flag">{{ lang.flag }}</span>
+                  <span class="language-flag" aria-hidden="true">{{ lang.flag }}</span>
                 </template>
                 <v-list-item-title>{{ lang.name }}</v-list-item-title>
               </v-list-item>
