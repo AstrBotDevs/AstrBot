@@ -992,3 +992,68 @@ class TestPlugin(Star):
             await manager.turn_off_plugin("plugin_beta")
         await asyncio.wait_for(original.wait_exited(), timeout=5)
         assert await pid("other") == other
+
+
+@pytest.mark.asyncio
+async def test_plugin_manager_reclaims_agent_runtimes_on_unload_and_failed_init(
+    manager: PluginManager,
+):
+    """PluginManager unregisters owned AgentRuntimes on disable and partial-init failure."""
+    root = Path(manager.plugin_store_path)
+    owner_dir = root / "runtime_owner"
+    owner_dir.mkdir()
+    (owner_dir / "metadata.yaml").write_text(
+        "name: runtime_owner\nauthor: Local\nversion: 1.0.0\ndesc: Runtime owner\n",
+        encoding="utf-8",
+    )
+    (owner_dir / "main.py").write_text(
+        """from astrbot.api.agents import AgentRuntime
+from astrbot.api.star import Star
+
+class _DummyRuntime(AgentRuntime):
+    closed = False
+    async def open_session(self, *, session_id=None, options=None):
+        raise NotImplementedError
+    async def close(self):
+        self.closed = True
+
+class Main(Star):
+    async def initialize(self):
+        self.rt = _DummyRuntime()
+        self.context.agent.register_runtime("owned_rt", self.rt)
+""",
+        encoding="utf-8",
+    )
+    assert await manager.load() == (True, None)
+    owned_rt = manager.context.agent._runtimes["owned_rt"]
+    await manager.turn_off_plugin("runtime_owner")
+    assert "owned_rt" not in manager.context.agent._runtimes
+    assert owned_rt.closed
+
+    fail_dir = root / "failing_owner"
+    fail_dir.mkdir()
+    (fail_dir / "metadata.yaml").write_text(
+        "name: failing_owner\nauthor: Local\nversion: 1.0.0\ndesc: Failing owner\n",
+        encoding="utf-8",
+    )
+    (fail_dir / "main.py").write_text(
+        """from astrbot.api.agents import AgentRuntime
+from astrbot.api.star import Star
+
+class _FailingRuntime(AgentRuntime):
+    closed = False
+    async def open_session(self, *, session_id=None, options=None):
+        raise NotImplementedError
+    async def close(self):
+        self.closed = True
+
+class Main(Star):
+    async def initialize(self):
+        self.context.agent.register_runtime("failing_rt", _FailingRuntime())
+        raise RuntimeError("startup failure after register_runtime")
+""",
+        encoding="utf-8",
+    )
+    ok, _ = await manager.reload("failing_owner", load_if_missing=True)
+    assert not ok
+    assert "failing_rt" not in manager.context.agent._runtimes

@@ -236,7 +236,10 @@ class SubAgentService:
         assert parent is not None
         content = parse_input_content(messages)
         messages = [item.model_dump(exclude_none=True) for item in content]
-        if not isinstance(runtime, str) or runtime not in self.runtimes:
+        target_runtime = (
+            self.runtimes.get(runtime) if isinstance(runtime, str) else None
+        )
+        if target_runtime is None:
             raise ValueError(f"Unknown agent runtime: {runtime}")
         options: dict[str, Any] = {"config": deepcopy(config or {})}
         if config_id is not None:
@@ -257,9 +260,12 @@ class SubAgentService:
             )
         else:
             with bind_chat_event(None):
-                session = await self.runtimes[runtime].open_session(
+                session = await target_runtime.open_session(
                     options={"profile": "subagent", **options}
                 )
+            if self._closing or self.runtimes.get(runtime) is not target_runtime:
+                await session.close()
+                raise RuntimeError(f"Agent runtime unavailable: {runtime}")
         conversation_id = session.id
         async with self._lifecycle_lock:
             if not isinstance(conversation_id, str) or not conversation_id:
@@ -658,6 +664,9 @@ class SubAgentService:
                         session_id=agent.conversation_id,
                         options={"profile": "subagent"},
                     )
+                if self._closing or self.runtimes.get(agent.runtime) is not runtime:
+                    await session.close()
+                    raise RuntimeError(f"Agent runtime unavailable: {agent.runtime}")
             if session.id != agent.conversation_id:
                 raise ValueError("Agent runtime returned a different session")
             session.runtime_name = agent.runtime

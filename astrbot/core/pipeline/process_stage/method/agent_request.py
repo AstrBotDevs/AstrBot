@@ -3,6 +3,7 @@ from contextlib import aclosing
 
 from astrbot import logger
 from astrbot.core.config.agent import normalize_agent
+from astrbot.core.config.runtime import current_message_config
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
@@ -79,8 +80,13 @@ class AgentRequestSubStage(Stage):
                 if self.third_party_sub_stage is None:
                     from .agent_sub_stages.third_party import ThirdPartyAgentSubStage
 
-                    self.third_party_sub_stage = ThirdPartyAgentSubStage()
-                    await self.third_party_sub_stage.initialize(self.ctx)
+                    stage_inst = ThirdPartyAgentSubStage()
+                    token = current_message_config.set(None)
+                    try:
+                        await stage_inst.initialize(self.ctx)
+                    finally:
+                        current_message_config.reset(token)
+                    self.third_party_sub_stage = stage_inst
                 stage = self.third_party_sub_stage
             else:
                 error_msg = f"Agent runtime unavailable: {runtime_name}"

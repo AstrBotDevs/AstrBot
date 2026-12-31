@@ -278,10 +278,15 @@ async def test_unregister_runtime_closes_live_sessions_and_guards_instance_ident
             assert late_closed and slow.closed
             assert ("slow", event.unified_msg_origin) not in service._external_chats
 
-            # Plugin scope ownership cleanup removes only that plugin's runtimes.
+            # Cross-plugin unregistration is rejected, while the owner plugin succeeds.
+            with plugin_scope("author/other"):
+                with pytest.raises(PermissionError, match="does not own"):
+                    await service.unregister_runtime("owned")
+            assert "owned" in runtimes
             await service._remove_plugin_runtimes("author/other")
             assert "owned" in runtimes
-            await service._remove_plugin_runtimes("author/demo")
+            with plugin_scope("author/demo"):
+                assert await service.unregister_runtime("owned", runtime=owned) is True
             assert "owned" not in runtimes and owned.closed
             assert "astrbot" in runtimes
 
@@ -290,6 +295,7 @@ async def test_unregister_runtime_closes_live_sessions_and_guards_instance_ident
                     event.unified_msg_origin, "test", event=event
                 )
             assert not session.closed
+            assert ("test", event.unified_msg_origin) in service._external_chats
 
             # Mismatched runtime identity must not evict an active replacement.
             assert (
@@ -300,19 +306,30 @@ async def test_unregister_runtime_closes_live_sessions_and_guards_instance_ident
 
             assert await service.unregister_runtime("test", runtime=first) is True
             assert "test" not in runtimes
+            assert ("test", event.unified_msg_origin) not in service._external_chats
             assert session.closed
             assert first.session is not None and first.session.process.returncode == 0
             with pytest.raises(RuntimeError, match="unavailable"):
                 await service.open_session(runtime="test")
 
             # Re-registering the same runtime name succeeds after unregistration,
-            # and plugin teardown still works after service.close().
+            # and plugin teardown still closes the runtime after service.close().
+            replacement_closed = False
+            original_close = replacement.close
+
+            async def track_close() -> None:
+                nonlocal replacement_closed
+                replacement_closed = True
+                await original_close()
+
+            replacement.close = track_close  # type: ignore[method-assign]
             service.register_runtime("test", replacement)
             reopened = await service.open_session(runtime="test")
             await service.close()
+            assert not replacement_closed
             assert await service.unregister_runtime("test", runtime=replacement) is True
             assert "test" not in runtimes
-            assert reopened.closed
+            assert reopened.closed and replacement_closed
     finally:
         release_open.set()
         await service.close()
