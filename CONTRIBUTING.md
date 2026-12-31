@@ -34,7 +34,7 @@
 
 #### PR 描述
 
-- 请使用英文描述您的 PR。
+- AI Agent 生成 PR 时应优先使用简体中文描述动机、改动和验证，并在 PR 正文底部使用 `<details><summary>English Content</summary>...</details>` 放入中文描述的完整英文译文。
 - 标题请使用 `fix: `, `feat: `, `docs: `, `style: `, `refactor: `, `test: `, `chore: ` 等语义化前缀，并简要描述更改内容。如：`fix: correct login page typo`。
 - 请不要提交 `*_SUMMARY.md`、`REPORT.md` 之类的报告文件或本地草稿。
 
@@ -63,10 +63,12 @@ uv run ruff check .
 
 测试是有成本的：新增测试会进入 `master` 的全量运行，也会在本模块被改动时再次运行；未经论证的测试 diff 会在评审中被删除。完整规则与理由见 [AGENTS.md](AGENTS.md#testing-policy)，要点如下：
 
-- **默认复用既有覆盖**：先看现有测试能否证明你的改动；能证明就不必新增。
-- **按风险配置，不按配额**：常规改动有很小的默认预算（修 bug 一个回归测试、新功能最多三个行为测试、重构最多一个特征测试）；权限与鉴权、并发、存储结构或迁移、协议与解析、金额/时间、调用方很多的共享接口属于高风险面，不受预算限制，按点得出名的失败模式写够即可。
-- **不要提交**：穷举枚举；断言实现细节的 mock 重测试；琐碎代码的测试；需要真实 API key 或启动整个应用的测试（确有必要时放 `tests/integration/` 并加 `@pytest.mark.slow`）。
+- **默认复用既有覆盖，不要求普通 bug fix 新增永久测试**：先跑受影响的既有测试，也可以使用一次性复现脚本验证修复前失败、修复后通过；脚本跑完即弃，不提交。
+- **仅在能明确命名会被静默破坏的风险时添加测试**：该行为应是现有覆盖无法合理捕获的；测试应复用现有文件和 fixture，聚焦可观察行为，并与修复体量相称。
+- **按风险裁量，不按配额或测试行数硬限制**：评审应主动删除穷举枚举、重复 setup、mock 重且断言实现细节的测试；测试行数只作为量级失衡的软性提示，不构成阻塞合并的理由。
+- **不要提交**：琐碎代码的测试；需要真实 API key 或启动整个应用的测试（确有必要时放 `tests/integration/` 并加 `@pytest.mark.slow`）。
 - **不得为了让改动通过而削弱既有测试**：改你的代码；因故意的行为变更而更新测试可以，在 PR 里说明。并始终运行本次改动涉及的既有测试，贴出结果。
+- **评审自动化只提供建议，不得把缺测试或覆盖率意见设为阻塞项**；引用旧提交快照中已删除或改写条款的意见应以当前 `master` 的 `AGENTS.md` 为准并直接处理。
 
 ##### PR 测试与全量触发
 
@@ -166,7 +168,7 @@ We use the `fix/` prefix for bug fixes and the `feat/` prefix for new features. 
 
 #### PR Description
 
-- Please use English to describe your PR.
+- AI agents should prefer Simplified Chinese for the motivation, changes, and verification, and place the complete English translation of the PR description in `<details><summary>English Content</summary>...</details>` at the bottom of the PR body.
 - Use semantic prefixes like `fix: `, `feat: `, `docs: `, `style: `, `refactor: `, `test: `, `chore: ` in the title, followed by a brief description of the changes, e.g., `fix: correct login page typo`.
 - Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
@@ -195,10 +197,12 @@ If you use VSCode, install the `Ruff` extension. The repository ships pre-commit
 
 Tests are not free: a new test runs in the full suite on `master` and again whenever its module is touched, and unjustified test diffs get deleted in review. The full rules and their rationale live in [AGENTS.md](AGENTS.md#testing-policy). In short:
 
-- **Default: reuse existing coverage** — if the current suite already proves your change, no new test is needed.
-- **Size to risk, not to a quota**: routine changes have a small default budget (one regression test for a bug fix, up to three behavioral tests for a feature, at most one characterization test for a refactor). Permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time, and shared interfaces with many callers are high-risk surfaces, where the budget does not apply and tests should cover the named failure modes.
-- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests that need real API keys or a running app (if unavoidable: `tests/integration/` with `@pytest.mark.slow`).
+- **Default: reuse existing coverage; ordinary bug fixes do not require a permanent test** — run the affected existing tests or use a throwaway reproduction that fails before the fix and passes after it.
+- **Add a test only when it guards a clear, named risk** that existing coverage cannot reasonably catch. Reuse existing files and fixtures, exercise observable behavior, and keep the test proportionate to the fix.
+- **Size to risk, not to a quota or test-line ratio**: reviewers should remove exhaustive enumeration, repeated setup, and mock-heavy assertions of implementation details. Test size is only a soft review signal and must not block merge.
+- **Never commit**: tests for trivial code or tests that need real API keys or a running app (if unavoidable: `tests/integration/` with `@pytest.mark.slow`).
 - **Never weaken an existing test** to make a change pass; updating tests for an intentional behavior change is fine, say so in the PR. Always run the affected tests and paste the results.
+- **Review automation is advisory, not blocking**: missing-test or coverage suggestions must not block merge or require extra changes. Resolve comments that cite deleted or rewritten rules from old snapshots and apply the current `master` policy in `AGENTS.md`.
 
 ##### PR Selective Testing
 
