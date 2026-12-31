@@ -16,6 +16,37 @@ async def helloworld(self, event: AstrMessageEvent):
     )  # 发送 URL 图片，务必以 http 或 https 开头
 ```
 
+### 在 QQ 官方私聊中更新同一条消息
+
+QQ 官方适配器的 WebSocket 和 Webhook 都支持在 C2C 私聊中更新一条进度消息。每次传入完整文本，普通的 `send_streaming()` 仍按增量发送。
+
+```python
+from qqbot import C2CMessage
+
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
+    QQOfficialMessageEvent,
+)
+
+
+@filter.command("progress")
+async def progress(self, event: AstrMessageEvent):
+    if not isinstance(event, QQOfficialMessageEvent) or not isinstance(
+        event.message_obj.raw_message, C2CMessage
+    ):
+        return
+
+    stream = await event.open_c2c_replace_stream("正在检索资料")
+    # Run the search here.
+    await stream.update("正在执行任务")
+    # Run the task here.
+    await stream.finish("任务完成")
+```
+
+首次发送成功后可将 `stream` 保存在本次任务的上下文中，供不同回调使用。相邻发送至少间隔 500 毫秒，`update()` 只保留待发送的最新全文，可能在实际发送前返回。`finish()` 等待最终发送完成，省略参数时保留最新全文。结束后不能继续编辑。
+
+请在收到原消息后的 5 分钟内完成更新和收尾。过期会抛出 `TimeoutError`，不会自动另发消息。后台发送失败会在下一次更新或结束时抛出。插件应处理这些异常，并在任务失败或取消时用相应状态收尾。
+
 ## 主动消息
 
 主动消息指的是机器人主动推送消息。某些平台可能不支持主动消息发送。

@@ -16,6 +16,37 @@ async def helloworld(self, event: AstrMessageEvent):
     )  # Send an image from URL, must start with http or https
 ```
 
+### Update one QQ Official private message
+
+Both the WebSocket and Webhook adapters support updating a single progress message in a QQ C2C chat. Pass the full text each time. Regular `send_streaming()` replies still append text.
+
+```python
+from qqbot import C2CMessage
+
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
+    QQOfficialMessageEvent,
+)
+
+
+@filter.command("progress")
+async def progress(self, event: AstrMessageEvent):
+    if not isinstance(event, QQOfficialMessageEvent) or not isinstance(
+        event.message_obj.raw_message, C2CMessage
+    ):
+        return
+
+    stream = await event.open_c2c_replace_stream("Searching for information")
+    # Run the search here.
+    await stream.update("Running the task")
+    # Run the task here.
+    await stream.finish("Task complete")
+```
+
+After the first send succeeds, keep `stream` in the current task's context to share it across callbacks. Sends are spaced at least 500 ms apart. `update()` keeps only the latest pending text and can return before delivery. `finish()` waits for the final send and keeps the latest full text if you omit its argument. A finished stream cannot be edited.
+
+Finish within five minutes of the original message. Expiry raises `TimeoutError` without sending a new message. Background delivery errors surface on the next update or finish. Handle these errors in the plugin and finish with an appropriate status if the task fails or is cancelled.
+
 ## Active Messages
 
 Active messages refer to the bot proactively pushing messages. Some platforms may not support active message sending.

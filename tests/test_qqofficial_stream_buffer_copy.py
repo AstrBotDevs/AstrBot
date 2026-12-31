@@ -10,6 +10,8 @@ reused/mutated that object. Fix: _append_stream_delta copies Plain text.
 
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -90,7 +92,7 @@ def _make_c2c_event() -> QQOfficialMessageEvent:
                 "id": "msg-1",
                 "author": {"user_openid": "user-1"},
                 "content": "ping",
-                "timestamp": "0",
+                "timestamp": datetime.now(UTC).isoformat(),
             },
         }
     )
@@ -353,3 +355,58 @@ async def test_stream_break_uses_qq_frames_and_restarts_index_without_reusing_se
     assert [f["content_raw"] for f in frames] == ["First", "\n", "Second", "\n"]
     assert [f["msg_seq"] for f in frames] == [1, 2, 3, 4]
     assert all(f["msg_id"] == "msg-1" and "stream" not in f for f in frames)
+
+
+@pytest.mark.asyncio
+async def test_replace_stream_keeps_identity_and_full_text_across_an_llm_reply():
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from qqbot import Client
+
+    frames = []
+    updated = asyncio.Event()
+
+    async def receive(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "token", "expires_in": 3600})
+        assert request.path == "/v2/users/user-1/stream_messages"
+        frame = await request.json()
+        frames.append(frame)
+        if frame["content_raw"] == "Running":
+            updated.set()
+        return web.json_response({"id": f"part-{len(frames)}"})
+
+    async def reply():
+        yield MessageChain(chain=[Plain("Answer")])
+
+    app = web.Application()
+    app.router.add_post("/{tail:.*}", receive)
+    event = _make_c2c_event()
+    async with (
+        TestServer(app) as server,
+        Client("123", "secret", base_url=str(server.make_url("/"))) as bot,
+    ):
+        event.bot = bot
+        progress = await event.open_c2c_replace_stream("Searching for data")
+        await progress.update("Queued")
+        await progress.update("Running")
+        await asyncio.wait_for(updated.wait(), timeout=5)
+        await event.send_streaming(reply())
+        await progress.finish("Done")
+        await progress.finish()
+
+    progress_frames = [f for f in frames if f["input_mode"] == "replace"]
+    assert [f["content_raw"] for f in progress_frames] == [
+        "Searching for data",
+        "Running",
+        "Done",
+    ]
+    assert [f["index"] for f in progress_frames] == [0, 1, 2]
+    assert [f["input_state"] for f in progress_frames] == [1, 1, 10]
+    assert [f.get("stream_msg_id") for f in progress_frames] == [
+        None,
+        "part-1",
+        "part-1",
+    ]
+    assert all(f["msg_seq"] == 1 and f["msg_id"] == "msg-1" for f in progress_frames)
+    assert [f["msg_seq"] for f in frames if f["input_mode"] == "append"] == [2, 3]

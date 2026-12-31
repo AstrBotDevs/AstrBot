@@ -2,6 +2,7 @@ import asyncio
 import base64
 import copy
 import os
+from datetime import datetime
 from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,6 +38,7 @@ from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import MediaResolver, file_uri_to_path, is_file_uri
 
 from .qqofficial_group_info import get_qq_group
+from .qqofficial_replace_stream import QQOfficialReplaceStream
 
 _INLINE_LIMIT = 5 * 1024**2
 
@@ -320,6 +322,50 @@ class QQOfficialMessageEvent(AstrMessageEvent, QQOfficialMediaSender):
     async def send(self, message: MessageChain) -> None:
         self.send_buffer = message
         await self._post_send()
+
+    async def open_c2c_replace_stream(self, text: str) -> QQOfficialReplaceStream:
+        """Start a progress message independent of the normal streaming reply.
+
+        Args:
+            text: Initial full message text.
+
+        Returns:
+            A stream bound to this inbound C2C message and its first QQ receipt.
+
+        Raises:
+            ValueError: The event is not a C2C message or lacks a target or text.
+            TimeoutError: The five-minute reply window has expired.
+            QQError: QQ rejected the first frame or did not return a stream ID.
+        """
+        source = self.message_obj.raw_message
+        if not isinstance(source, C2CMessage) or not source.sender_id or not source.id:
+            raise ValueError("A C2C message with a sender and message ID is required")
+
+        # Delayed webhook delivery must not extend the original reply window.
+        sent_at = float(self.message_obj.timestamp)
+        if source.timestamp.isdigit():
+            timestamp = int(source.timestamp)
+            sent_at = min(
+                sent_at, timestamp // 1000 if timestamp >= 10**12 else timestamp
+            )
+        elif source.timestamp:
+            try:
+                sent_at = min(
+                    sent_at, datetime.fromisoformat(source.timestamp).timestamp()
+                )
+            except (ValueError, OSError, OverflowError):
+                # Fall back to the local receipt time if QQ omitted a usable date.
+                pass
+
+        stream = QQOfficialReplaceStream(
+            self.bot,
+            source.sender_id,
+            source.id,
+            reply_numbers=self._reply_numbers,
+            expires_at=sent_at + 300,
+        )
+        await stream.update(text)
+        return stream
 
     async def _close_stream_segment(self, stream_payload: dict):
         """以 state=10 收尾当前流式段；流已开但 buffer 恰好为空时补最小收尾帧。
