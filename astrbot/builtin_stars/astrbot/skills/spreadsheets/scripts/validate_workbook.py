@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import csv
 import json
 import zipfile
@@ -26,6 +27,40 @@ _EXCEL_ERRORS = {
 }
 
 
+def _decode_delimited(content: bytes) -> str:
+    """Decode CSV or TSV bytes before delimiter and quote detection."""
+    if content.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return content.decode("utf-32")
+    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return content.decode("utf-16")
+    if content.startswith(codecs.BOM_UTF8):
+        return content.decode("utf-8-sig")
+
+    if b"\x00" in content:
+        # BOM-less UTF-16 can pass UTF-8 decoding. Look for aligned CSV
+        # separators and newlines, even in short or mostly non-ASCII files.
+        separators = b",\t;|\r\n"
+        has_be_separator = has_le_separator = False
+        view = memoryview(content)
+        for first, second in zip(view[::2], view[1::2], strict=False):
+            if first == 0 and second in separators:
+                has_be_separator = True
+            if second == 0 and first in separators:
+                has_le_separator = True
+        # A single stray NUL next to a delimiter is not enough evidence.
+        if has_be_separator == has_le_separator or content.count(b"\x00") < 2:
+            raise UnicodeError("Cannot determine the byte order of the delimited file.")
+        return content.decode("utf-16-be" if has_be_separator else "utf-16-le")
+
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        encoding = chardet.detect(content).get("encoding")
+        if not encoding:
+            raise
+        return content.decode(encoding)
+
+
 def _validate_delimited(path: Path, errors: list[str], warnings: list[str]) -> dict:
     """Validate row widths in a CSV or TSV file.
 
@@ -37,16 +72,11 @@ def _validate_delimited(path: Path, errors: list[str], warnings: list[str]) -> d
     Returns:
         Validation statistics.
     """
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        # Match csv_to_xlsx.py's fallback without replacing undecodable bytes.
-        content = path.read_bytes()
-        encoding = chardet.detect(content).get("encoding")
-        if not encoding:
-            raise
-        # Match read_text's universal newlines before sampling the delimiter.
-        text = content.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+    text = _decode_delimited(path.read_bytes())
+    if "\x00" in text:
+        raise UnicodeError("Unexpected NUL character in the delimited file.")
+    # Match read_text's universal newlines before sampling the delimiter.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
 
     try:
         dialect = csv.Sniffer().sniff(text[:8192], delimiters=",\t;|")
