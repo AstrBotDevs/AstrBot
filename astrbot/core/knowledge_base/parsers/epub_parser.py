@@ -5,6 +5,7 @@ import re
 
 from astrbot.core.knowledge_base.parsers.base import BaseParser, ParseResult
 
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", re.MULTILINE)
 _KEYS = (
     "Title|Author|Creator|Language|Publisher|Date|Modified|Identifier|ISBN|Description|"
     "Subject|Rights|Source|Series|标题|书名|作者|语言|出版社|日期|出版日期|标识符|简介|描述|"
@@ -131,7 +132,9 @@ def _img_alt(m: re.Match[str]) -> str:
     return alt
 
 
-def _sanitize(text: str) -> str:
+def _clean_prose(text: str, *, at_start: bool) -> str:
+    text = _strip_head(text) if at_start else _n(text)
+    text = _strip_links(text)
     out, prev_blank, prev = [], True, ""
     for raw in _n(text).split("\n"):
         line = _IMG_RE.sub(_img_alt, raw)
@@ -150,7 +153,30 @@ def _sanitize(text: str) -> str:
         out.append(line)
         prev_blank = False
         prev = norm
-    return "\n".join(out).strip()
+    cleaned = "\n".join(out).rstrip()
+    return cleaned.lstrip() if at_start else cleaned
+
+
+def _clean_epub(text: str) -> str:
+    """Clean prose without rewriting fenced examples emitted by MarkItDown."""
+
+    parts = []
+    pos = 0
+    fences = _FENCE_RE.finditer(text)
+    for opening in fences:
+        marker, info = opening.groups()
+        if marker.startswith("`") and "`" in info:
+            continue
+        parts.append(_clean_prose(text[pos : opening.start()], at_start=pos == 0))
+        for closing in fences:
+            if closing[1].startswith(marker) and not closing[2].strip():
+                pos = closing.end()
+                break
+        else:
+            pos = len(text)
+        parts.append(text[opening.start() : pos])
+    parts.append(_clean_prose(text[pos:], at_start=pos == 0))
+    return "\n\n".join(filter(None, parts))
 
 
 class EpubParser(BaseParser):
@@ -160,5 +186,5 @@ class EpubParser(BaseParser):
         from .markitdown_parser import MarkitdownParser
 
         result = await MarkitdownParser().parse(file_content, file_name)
-        text = _sanitize(_strip_links(_strip_head(result.text)))
+        text = _clean_epub(result.text)
         return ParseResult(text=text, media=result.media)

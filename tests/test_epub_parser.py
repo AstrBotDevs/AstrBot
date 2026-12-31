@@ -137,6 +137,13 @@ def _make_epub_bytes_with_generic_content() -> bytes:
     <p><a href="https://example.com/guide.html">External guide</a></p>
     <p><a href="//example.com/reference.xhtml#note-1">External reference</a></p>
     <img src="Image00000.jpg" alt="" />
+    <pre><code>123
+234</code></pre>
+    <p>123</p>
+    <pre><code>print("hi")
+print("hi")
+[1](#ref1)
+&amp;lt;div&amp;gt;</code></pre>
     <div>Inside div</div>
     <section>Inside section</section>
     <table>
@@ -221,6 +228,9 @@ async def test_epub_parser_preserves_generic_container_text():
     assert "Image00000.jpg" not in result.text
     assert "![](" not in result.text
     assert "\n\n\n" not in result.text
+    assert "```\n123\n234\n```" in result.text
+    assert result.text.count("123") == 1
+    assert 'print("hi")\nprint("hi")\n[1](#ref1)\n&lt;div&gt;' in result.text
     assert "Inside div" in result.text
     assert "Inside section" in result.text
     assert "| Cell A | Cell B |" in result.text
