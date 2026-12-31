@@ -764,7 +764,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if supports_streaming:
                 received_any = False
                 try:
-                    raw_stream = self.provider.text_chat_stream(**payload)
+                    stream_chat = self.provider.text_chat_stream
+                    stream_payload = payload
+                    if not streaming:
+                        with suppress(TypeError, ValueError):
+                            params = inspect.signature(stream_chat).parameters
+                            flag = params.get("buffered_output")
+                            if flag and flag.kind is inspect.Parameter.KEYWORD_ONLY:
+                                stream_payload = {**payload, "buffered_output": True}
+                    raw_stream = stream_chat(**stream_payload)
                 except NotImplementedError:
                     supports_streaming = False
                 else:
