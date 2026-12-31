@@ -43,18 +43,19 @@ uv run ruff check .
 
 Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. The question is not "did you write a test" but "does this test guard something that could break silently".
 
-- **Default: reuse existing coverage.** Add a test only when you can name the risk it guards — and when you can, adding it is encouraged, not merely tolerated.
-- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. Add as many focused tests as the named failure modes require there, and list those failure modes in the PR description — reviewers check the list, not the count.
-- **Write one when** a later change by someone else could silently alter behavior that no existing test guards, or when it fixes a bug that no existing test caught. The test should fail before the change and pass after it.
-- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Prove those locally instead: write a throwaway test, run it, delete it, paste the output in the PR.
-- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
+- **Default: reuse existing coverage.** Do not require or block a permanent regression test for an ordinary bug fix. Use the affected existing tests or other verifiable evidence instead.
+- **Add a test only when it has a clear, named guard.** A test is justified when it protects a behavior that existing coverage cannot reasonably catch. The test must fail before the fix and pass after it, and it should fit the existing test file and fixtures.
+- **Size tests to risk, not to a quota.** Test line count is a review signal, not a hard limit: avoid disproportionate test diffs, exhaustive enumeration, repeated setup, and mock-heavy assertions of implementation details. Keep each test focused on observable behavior.
+- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Paste local verification evidence in the PR when appropriate.
+- **Never commit** mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
 - **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
-- **Always run** the existing tests your change touches and paste the results in the PR.
+- **Always run** the existing tests or other verification your change touches and include the results in the PR.
+- **Review automation does not make a missing test blocking.** Suggestions to add or remove tests are advisory, not a reason to request changes or block merge.
 
 ## Pull requests
 
 - Title: conventional commit format (`fix:`, `feat:`, `docs:`, `chore:`, …).
-- Description: English.
+- Description: Use Simplified Chinese. Add the complete English translation of the PR description in a `<details><summary>English Content</summary>...</details>` block at the bottom of the PR body.
 - Use the repository's `PULL_REQUEST_TEMPLATE.md` and keep its sections; do not delete or reword the template fields.
 - Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
