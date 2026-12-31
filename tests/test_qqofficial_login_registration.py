@@ -3,13 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 from Crypto.Cipher import AES
+from qqbot import BindStatus, RegistrationError
+from qqbot.registration import decrypt_secret, generate_bind_key, parse_bind_result
 
 from astrbot.core.platform.sources.qqofficial.login_registration import (
-    QQOFFICIAL_BIND_STATUS_COMPLETED,
-    QQOFFICIAL_BIND_STATUS_EXPIRED,
-    QQOFFICIAL_BIND_STATUS_PENDING,
-    decrypt_qqofficial_secret,
-    generate_qqofficial_bind_key,
     qqofficial_login_result,
 )
 from astrbot.dashboard.services import platform_service
@@ -17,7 +14,7 @@ from astrbot.dashboard.services.platform_service import PlatformService
 
 
 def test_generate_qqofficial_bind_key_returns_base64_aes_key():
-    bind_key = generate_qqofficial_bind_key()
+    bind_key = generate_bind_key()
 
     assert len(base64.b64decode(bind_key)) == 32
 
@@ -30,19 +27,19 @@ def test_qqofficial_login_result_maps_completed_payload():
     encrypted_secret = base64.b64encode(nonce + ciphertext + tag).decode("ascii")
 
     result = qqofficial_login_result(
-        {
-            "data": {
-                "status": QQOFFICIAL_BIND_STATUS_COMPLETED,
+        parse_bind_result(
+            {
+                "status": BindStatus.COMPLETED,
                 "bot_appid": "123456789",
                 "bot_encrypt_secret": encrypted_secret,
             },
-        },
-        bind_key=bind_key,
+            bind_key=bind_key,
+        )
     )
 
     assert result == {
         "status": "created",
-        "qr_status": QQOFFICIAL_BIND_STATUS_COMPLETED,
+        "qr_status": BindStatus.COMPLETED,
         "appid": "123456789",
         "secret": "secret-value",
         "platform_id_suffix": "_123456789",
@@ -53,16 +50,14 @@ def test_qqofficial_login_result_maps_pending_and_expired_payloads():
     bind_key = base64.b64encode(bytes(range(32))).decode("ascii")
 
     assert qqofficial_login_result(
-        {"data": {"status": QQOFFICIAL_BIND_STATUS_PENDING}},
-        bind_key=bind_key,
-    ) == {"status": "pending", "qr_status": QQOFFICIAL_BIND_STATUS_PENDING}
+        parse_bind_result({"status": BindStatus.PENDING}, bind_key)
+    ) == {"status": "pending", "qr_status": BindStatus.PENDING}
 
     assert qqofficial_login_result(
-        {"data": {"status": QQOFFICIAL_BIND_STATUS_EXPIRED}},
-        bind_key=bind_key,
+        parse_bind_result({"status": BindStatus.EXPIRED}, bind_key)
     ) == {
         "status": "expired",
-        "qr_status": QQOFFICIAL_BIND_STATUS_EXPIRED,
+        "qr_status": BindStatus.EXPIRED,
         "message": "二维码已过期",
     }
 
@@ -70,8 +65,8 @@ def test_qqofficial_login_result_maps_pending_and_expired_payloads():
 def test_decrypt_qqofficial_secret_rejects_invalid_payload():
     bind_key = base64.b64encode(bytes(range(32))).decode("ascii")
 
-    with pytest.raises(ValueError):
-        decrypt_qqofficial_secret("invalid", bind_key)
+    with pytest.raises(RegistrationError):
+        decrypt_secret("invalid", bind_key)
 
 
 @pytest.mark.asyncio

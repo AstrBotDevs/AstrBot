@@ -2,6 +2,9 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
+from astrbot.core.exceptions import ConversationPersistenceError
+from astrbot.core.utils.event_id import new_event_id
+
 from ...provider.modalities import (
     log_context_sanitize_stats,
     sanitize_contexts_by_modalities,
@@ -11,22 +14,7 @@ from ..response import AgentResponse
 from .token_counter import EstimateTokenCounter, TokenCounter
 
 if TYPE_CHECKING:
-    from astrbot import logger
-else:
-    try:
-        from astrbot import logger
-    except ImportError:
-        import logging
-
-        logger = logging.getLogger("astrbot")
-
-from astrbot.core.exceptions import ConversationPersistenceError
-from astrbot.core.utils.event_id import new_event_id
-
-if TYPE_CHECKING:
     from astrbot.core.provider.provider import Provider
-
-from ..context.truncator import ContextTruncator
 
 
 @runtime_checkable
@@ -61,50 +49,6 @@ class ContextCompressor(Protocol):
             The compressed message list.
         """
         ...
-
-
-class TruncateByTurnsCompressor:
-    """Truncate by turns compressor implementation.
-    Truncates the message list by removing older turns.
-    """
-
-    def __init__(
-        self, truncate_turns: int = 1, compression_threshold: float = 0.82
-    ) -> None:
-        """Initialize the truncate by turns compressor.
-
-        Args:
-            truncate_turns: The number of turns to remove when truncating (default: 1).
-            compression_threshold: The compression trigger threshold (default: 0.82).
-        """
-        self.truncate_turns = truncate_turns
-        self.compression_threshold = compression_threshold
-
-    def should_compress(
-        self, messages: list[Message], current_tokens: int, max_tokens: int
-    ) -> bool:
-        """Check if compression is needed.
-
-        Args:
-            messages: The message list to evaluate.
-            current_tokens: The current token count.
-            max_tokens: The maximum allowed tokens.
-
-        Returns:
-            True if compression is needed, False otherwise.
-        """
-        if max_tokens <= 0 or current_tokens <= 0:
-            return False
-        usage_rate = current_tokens / max_tokens
-        return usage_rate > self.compression_threshold
-
-    async def __call__(self, messages: list[Message]) -> list[Message]:
-        truncator = ContextTruncator()
-        truncated_messages = truncator.truncate_by_dropping_oldest_turns(
-            messages,
-            drop_turns=self.truncate_turns,
-        )
-        return truncated_messages
 
 
 def _extract_system_messages(messages: list[Message]) -> list[Message]:
@@ -217,8 +161,15 @@ class LLMSummaryCompressor:
         """Use LLM to generate a summary of the conversation history.
 
         Uses round-based splitting to preserve user-assistant turn boundaries.
-        On LLM failure, returns the original messages unchanged (caller should
-        fall back to truncation).
+
+        Args:
+            messages: Conversation history including the active request.
+
+        Returns:
+            The summary and retained context, or the input if there is no history to summarize.
+
+        Raises:
+            RuntimeError: If the model fails or returns no summary.
         """
         from .round_utils import split_into_rounds
 
@@ -295,6 +246,14 @@ class LLMSummaryCompressor:
                     [*old_rounds, prefix],
                     [[*keep, *active[tail_start:]]],
                 )
+            elif active and active[-1] is not trailing:
+                # Keep images, steering and budget notices that arrived after the
+                # only tool batch. The chat model has not seen them yet.
+                end = len(active)
+                while end and active[end - 1] is not trailing:
+                    end -= 1
+                old_rounds = [*old_rounds, active[:end]]
+                recent_rounds = [active[end:]]
             else:
                 old_rounds, recent_rounds = message_rounds, []
             if not _has_summarizable(old_rounds):
@@ -335,43 +294,29 @@ class LLMSummaryCompressor:
         )
         log_context_sanitize_stats(sanitize_stats)
 
-        # Generate summary with a single request, retrying once text-only if
-        # multimodal context fails and media blocks can be stripped.
         response = None
         status = "failed"
         error_code = None
         event_id = new_event_id()
         try:
-            attempts = [sanitized_summary_contexts]
-            for idx, attempt_contexts in enumerate(attempts):
-                try:
-                    response = await self.provider.text_chat(
-                        contexts=attempt_contexts,
-                        request_max_retries=1,
-                    )
-                    error_code = None
-                    status = "failed" if response.role == "err" else "completed"
-                    summary_content = (response.completion_text or "").strip()
-                    if status == "completed":
-                        break
-                except asyncio.CancelledError:
-                    response, status = None, "cancelled"
-                    raise
-                except Exception as e:
-                    response, error_code = None, type(e).__name__
-                    logger.error(f"LLM context compression returned an error: {e}")
-
-                if idx == 0:
-                    text_only, stats = sanitize_contexts_by_modalities(
-                        sanitized_summary_contexts, ["text", "tool_use"]
-                    )
-                    if stats.fixed_image_blocks or stats.fixed_audio_blocks:
-                        logger.warning(
-                            "LLM context compression failed with media; retrying text-only."
-                        )
-                        attempts.append(text_only)
-            if status == "failed":
-                return messages
+            response = await self.provider.text_chat(
+                contexts=sanitized_summary_contexts,
+                request_max_retries=1,
+            )
+            summary_content = (response.completion_text or "").strip()
+            if response.role == "err":
+                raise RuntimeError(summary_content or "Summary model returned an error")
+            if not summary_content:
+                raise RuntimeError("Summary model returned an empty summary")
+            status = "completed"
+        except asyncio.CancelledError:
+            status = "cancelled"
+            raise
+        except Exception as exc:
+            error_code = type(exc).__name__
+            raise RuntimeError(
+                f"Context compression failed: {str(exc) or error_code}"
+            ) from exc
         finally:
             if self.request_event_emitter:
                 payload = {
@@ -401,10 +346,6 @@ class LLMSummaryCompressor:
                     raise ConversationPersistenceError(
                         "Summary response was not acknowledged"
                     ) from exc
-
-        if not summary_content:
-            logger.warning("LLM context compression returned an empty summary.")
-            return messages
 
         # Build result: system messages + summary pair + recent rounds
         result = _extract_system_messages(messages)

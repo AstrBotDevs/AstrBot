@@ -3,8 +3,8 @@ import os
 import uuid
 from typing import TypedDict, TypeVar
 
-from astrbot.core import AstrBotConfig, logger
-from astrbot.core.config.astrbot_config import ASTRBOT_CONFIG_PATH
+from astrbot.core import logger
+from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.config.runtime import current_message_config
 from astrbot.core.config.snapshot import AstrBotConfigSnapshot
@@ -25,13 +25,6 @@ class ConfInfo(TypedDict):
     path: str  # File name to the configuration file
 
 
-DEFAULT_CONFIG_CONF_INFO = ConfInfo(
-    id="default",
-    name="default",
-    path=ASTRBOT_CONFIG_PATH,
-)
-
-
 class AstrBotConfigManager:
     """A class to manage the system configuration of AstrBot, aka ACM"""
 
@@ -46,6 +39,9 @@ class AstrBotConfigManager:
         self.confs: dict[str, AstrBotConfig] = {}
         """uuid / "default" -> AstrBotConfig"""
         self.confs["default"] = default_config
+        self._default_info = ConfInfo(
+            id="default", name="default", path=default_config.config_path
+        )
         self.abconf_data: dict | None = None
         self._abconf_lock = asyncio.Lock()
 
@@ -129,7 +125,7 @@ class AstrBotConfigManager:
             try:
                 umo = str(MessageSession.from_str(umo))  # validate
             except Exception:
-                return DEFAULT_CONFIG_CONF_INFO
+                return self._default_info
 
         if follow_route:
             conf_id = None
@@ -146,7 +142,7 @@ class AstrBotConfigManager:
                 meta.pop("umop", None)
                 return ConfInfo(**meta, id=conf_id)
 
-        return DEFAULT_CONFIG_CONF_INFO
+        return self._default_info
 
     async def _save_conf_mapping(
         self,
@@ -251,7 +247,7 @@ class AstrBotConfigManager:
                 continue
             meta.pop("umop", None)
             conf_list.append(ConfInfo(**meta, id=uuid_))
-        conf_list.append(DEFAULT_CONFIG_CONF_INFO)
+        conf_list.append(self._default_info)
         return conf_list
 
     async def create_conf(

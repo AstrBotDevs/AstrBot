@@ -44,6 +44,16 @@
     }
   },
   "systemConfig": {
+    "unsaved": "未保存の変更が {count} 件あります",
+    "discard": "変更を破棄",
+    "save": "変更を保存",
+    "saving": "保存中…",
+    "invalid": "入力内容を確認してください。",
+    "invalidCallback": "クエリやフラグメントを含まない HTTP または HTTPS の URL を入力してください。",
+    "leaveTitle": "移動する前に変更を保存しますか？",
+    "leaveMessage": "このページを離れると未保存の変更は失われます。",
+    "keepEditing": "編集を続ける",
+    "leaveDiscard": "破棄",
     "restartRequired": "システム設定を保存しました。一部の設定は AstrBot の再起動後に反映されます。",
     "groups": {
       "runtime": {

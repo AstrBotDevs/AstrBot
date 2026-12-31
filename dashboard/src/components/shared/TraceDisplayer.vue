@@ -123,6 +123,7 @@ const selectedEvent = computed(() => {
 });
 
 const normalizedSearch = computed(() => searchText.value.trim().toLowerCase());
+const hasTraceQuery = computed(() => Boolean(normalizedSearch.value || selectedFilters.value.length));
 
 const filteredEvents = computed(() => {
   return events.value.filter((event) => {
@@ -570,9 +571,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     const newTraceIds = (data.traces || [])
       .map((trace) => trace.trace_id)
       .filter((traceId) => traceId && !eventIndex.has(traceId));
-    const isDefaultFirstPage = historyPage.value === 1
-      && !normalizedSearch.value
-      && selectedFilters.value.length === 0;
+    const isDefaultFirstPage = historyPage.value === 1 && !hasTraceQuery.value;
     processNewTraces((data.traces || []).map((trace) => ({ trace })));
     events.value = events.value.filter((event) => keep.has(event.span_id));
     if (isDefaultFirstPage) events.value = events.value.slice(0, pageSize.value);
@@ -657,9 +656,7 @@ function connectSSE() {
       if (payload?.type === "trace") {
         const traceId = payload.trace?.trace_id || payload.span?.trace_id || payload.span_id;
         const wasKnown = eventIndex.has(traceId);
-        const canInsertLive = historyPage.value === 1
-          && !normalizedSearch.value
-          && selectedFilters.value.length === 0;
+        const canInsertLive = historyPage.value === 1 && !hasTraceQuery.value;
         if (wasKnown || canInsertLive) {
           processNewTraces([payload]);
           if (!wasKnown && eventIndex.has(traceId)) {
@@ -958,7 +955,7 @@ onBeforeUnmount(() => {
         @click="fetchTraceHistory(true, true, true)"
       >
         <RefreshCw :size="16" aria-hidden="true" />
-        <span>{{ tm("refresh") }}</span>
+        <span class="trace-refresh-label">{{ tm("refresh") }}</span>
       </v-btn>
     </div>
 
@@ -982,9 +979,11 @@ onBeforeUnmount(() => {
       </aside>
     <div class="trace-explorer-body" :class="{ 'has-detail': selectedEvent }">
       <section ref="traceListElement" class="trace-list" :aria-label="tm('traceList')">
-        <div v-if="loading" class="trace-empty-state">{{ tm("loading") }}</div>
+        <div v-if="loading || (historyBusy && !traceRows.length)" class="trace-empty-state" role="status">
+          {{ tm("loading") }}
+        </div>
         <v-data-table-server
-          v-else
+          v-else-if="traceRows.length || (totalRecords && !historyError)"
           class="trace-list-table"
           :headers="traceHeaders"
           :items="traceRows"
@@ -995,7 +994,8 @@ onBeforeUnmount(() => {
           :items-per-page-options="[25, 50, 100]"
           :items-per-page-text="tm('pagination.perPage')"
           :page-text="tm('pagination.range')"
-          :no-data-text="tm('empty')"
+          :hide-default-header="!traceRows.length"
+          :no-data-text="tm('noMatches')"
           @update:options="({ page, itemsPerPage }) => {
             if (page === historyPage && itemsPerPage === pageSize) return;
             historyPage = itemsPerPage !== pageSize ? 1 : page;
@@ -1074,6 +1074,15 @@ onBeforeUnmount(() => {
             <span :title="tm('columns.spansHint')">{{ item.spans }}</span>
           </template>
         </v-data-table-server>
+        <div v-else-if="!historyError" class="trace-list-empty" role="status">
+          <span class="trace-empty-icon" aria-hidden="true">
+            <component :is="hasTraceQuery ? Search : Activity" :size="28" />
+          </span>
+          <strong>{{ hasTraceQuery ? tm("noMatches") : tm("empty") }}</strong>
+          <p v-if="hasTraceQuery">{{ tm("noMatchesHint") }}</p>
+          <p v-else-if="recordingEnabled">{{ tm("emptyHint") }}</p>
+          <p v-else>{{ tm("pausedHint", { start: tm("controls.start") }) }}</p>
+        </div>
       </section>
 
       <main v-if="selectedEvent" class="trace-detail" @keydown.esc.stop="selectEvent(null)">
@@ -1335,7 +1344,73 @@ onBeforeUnmount(() => {
   .trace-list-table :deep(.trace-list-row--entering) { animation: none; }
 }
 .trace-empty-state { align-items: center; color: var(--trace-muted); display: flex; flex-direction: column; font-size: 12px; gap: 8px; justify-content: center; min-height: 180px; }
+.trace-list-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 10px;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+}
+
+.trace-empty-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 8px;
+  border-radius: 18px;
+  background: rgba(var(--v-theme-primary), 0.1);
+  color: rgb(var(--v-theme-primary));
+}
+
+.trace-list-empty p {
+  max-width: 26em;
+  margin: 0;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 14px;
+  line-height: 1.7;
+  text-wrap: balance;
+}
 @media (max-width: 1100px) { .trace-detail { border-left: 1px solid var(--trace-border); bottom: 0; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12); max-width: none; min-width: 0; position: absolute; right: 0; top: 0; width: min(760px, 90%); z-index: 1; } }
 @media (max-width: 900px) { .trace-filter-panel { bottom: 0; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.18); left: 0; max-width: 85%; position: absolute; top: 0; width: 220px; z-index: 3; } .trace-filter-backdrop { background: rgba(var(--v-theme-on-surface), 0.12); border: 0; display: block; inset: 0; position: absolute; z-index: 2; } .trace-detail { padding: 15px; } .trace-stat-grid, .trace-stat-grid.has-tokens { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .trace-explorer-toolbar { flex-wrap: wrap; } .filter-toggle-btn { order: 1; } .trace-search { flex: 1 1 160px; max-width: none; order: 1; } .trace-recording-btn { order: 2; } .refresh-button { margin-left: auto; order: 2; } .trace-detail { width: 100%; } .trace-detail-time { display: none; } }
+@media (max-width: 640px) {
+  .trace-explorer-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-inline: 4px;
+  }
+
+  .trace-search {
+    flex: 1 0 100%;
+    order: -1;
+  }
+
+  .trace-recording-btn {
+    margin-inline-start: auto;
+  }
+
+  .trace-detail {
+    width: 100%;
+  }
+
+  .trace-detail-time {
+    display: none;
+  }
+}
+
+@media (max-width: 375px) {
+  .refresh-button {
+    min-width: 36px;
+    padding-inline: 0;
+  }
+
+  .trace-refresh-label {
+    display: none;
+  }
+}
 </style>

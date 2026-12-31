@@ -12,13 +12,18 @@ from astrbot.api.agents import PlainInput
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="Video analysis is complete. Explain the result briefly.")],
+    send_to_user=True,
 )
 result = await run.result()
 ```
 
-`run_turn()` submits a turn without waiting for completion. Turns in the same session execute serially. `await run.result()` waits for execution, history persistence, and output handling. AstrBot sends replies by default; do not send `result.text` again.
+`run_turn()` submits a turn without waiting for completion. Turns in the same session execute serially. `await run.result()` waits for execution, history persistence, and output handling.
 
-Pass `conversation_id=cid` to target an existing conversation that belongs to `umo`. Omitting it uses the current conversation.
+`send_to_user` defaults to `False`, leaving the output to your plugin. To keep the previous automatic delivery behavior, pass `send_to_user=True` as shown above. In that case, avoid sending `result.text` again. Both modes save conversation history.
+
+Once Core accepts a turn for automatic delivery, it skips the default LLM reply for the associated active message in the same chat. Other plugins can still handle that message. Omitting `send_to_user` or passing `False` leaves normal reply handling in place.
+
+Pass `conversation_id=cid` to target an existing conversation that belongs to `umo`. Omitting it uses the current conversation. (`session_id` remains as a deprecated alias for `conversation_id`; using it emits `DeprecationWarning`, and passing both with differing values raises `ValueError`.)
 
 Use `await run.cancel()` to stop execution. Cancelling a result waiter does not stop the turn.
 
@@ -30,6 +35,7 @@ Pass `metadata` to identify a plugin-triggered turn in existing hooks:
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="Check in with the user briefly.")],
+    send_to_user=True,
     metadata={
         "private_companion": {
             "kind": "proactive_message",
@@ -52,7 +58,7 @@ Metadata defaults to `{}` and is not inherited from `source_event` or by `follow
 
 ### Collect messages before sending
 
-Set `send_to_user=False` to collect prepared messages through `run.events()`, then process and send them from your plugin. Use this example inside an async plugin method:
+With the default settings, your plugin can collect prepared messages through `run.events()` before sending them. This handler replies directly to the current event and sends any messages for other chats to their respective destinations.
 
 ```py
 from astrbot.api.agents import PlainInput, TurnStatus, chain_from_content
@@ -60,7 +66,6 @@ from astrbot.api.agents import PlainInput, TurnStatus, chain_from_content
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="Summarize the video analysis.")],
-    send_to_user=False,
 )
 outputs = []
 async for agent_event in run.events():
@@ -71,9 +76,11 @@ result = await run.result()
 if result.status == TurnStatus.COMPLETED:
     # Review or transform the outputs before sending.
     for output in outputs:
-        await self.context.send_message(
-            output.target_umo, chain_from_content(output.content)
-        )
+        chain = chain_from_content(output.content)
+        if output.target_umo == event.unified_msg_origin:
+            await event.send(chain)
+        else:
+            await self.context.send_message(output.target_umo, chain)
 ```
 
 The `output.ready` payload is an `OutputReady` instance:

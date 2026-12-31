@@ -1,11 +1,13 @@
 import copy
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Generic
 
 import jsonschema
 import mcp
 from deprecated import deprecated
+from jsonschema.exceptions import best_match
 from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass
 from typing_extensions import TypeVar
@@ -19,6 +21,43 @@ TContext = TypeVar("TContext", default=Any)
 
 ParametersType = dict[str, Any]
 ToolExecResult = str | mcp.types.CallToolResult
+
+# Tool sets and permission wrappers revalidate the same schemas on every turn.
+# Reuse the fixed meta-schema, never a plugin's tool or permission decision.
+_PARAMETERS_VALIDATOR = jsonschema.Draft202012Validator(
+    jsonschema.Draft202012Validator.META_SCHEMA
+)
+
+
+def _plain_json(value: object) -> bool:
+    """Check whether a schema can be cached without coercing Python values.
+
+    Args:
+        value: A parameter schema or a nested member.
+
+    Returns:
+        True for plain JSON types. Tuples and non-string keys, for example,
+        would collide with lists and strings after JSON encoding.
+    """
+    if type(value) is dict:
+        return all(type(k) is str and _plain_json(v) for k, v in value.items())
+    if type(value) is list:
+        return all(map(_plain_json, value))
+    return type(value) in (str, int, float, bool, type(None))
+
+
+# Keep at most 4 MiB of encoded schemas even with many distinct plugins.
+@lru_cache(maxsize=1024)
+def _valid_parameters(encoded: bytes) -> bool:
+    """Check an immutable, size-limited schema snapshot.
+
+    Args:
+        encoded: Exact JSON of the current parameters, including nested values.
+
+    Returns:
+        Whether the snapshot conforms to the tool parameter meta-schema.
+    """
+    return _PARAMETERS_VALIDATOR.is_valid(json.loads(encoded))
 
 
 @dataclass
@@ -36,9 +75,23 @@ class ToolSchema:
 
     @model_validator(mode="after")
     def validate_parameters(self) -> "ToolSchema":
-        jsonschema.validate(
-            self.parameters, jsonschema.Draft202012Validator.META_SCHEMA
-        )
+        try:
+            if _plain_json(self.parameters):
+                encoded = json.dumps(
+                    self.parameters,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                if len(encoded) <= 4096 and _valid_parameters(encoded):
+                    return self
+        except (ValueError, RecursionError, OverflowError):
+            # Non-finite numbers and other non-JSON values use the original object.
+            pass
+        # Preserve jsonschema.validate's error selection and original instance.
+        error = best_match(_PARAMETERS_VALIDATOR.iter_errors(self.parameters))
+        if error is not None:
+            raise error
         return self
 
 

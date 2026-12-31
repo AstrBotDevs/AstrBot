@@ -312,7 +312,7 @@ const changePluginSource = () => {
   </PluginCard>
   <UninstallConfirmDialog
     v-model="showUninstallDialog"
-    :extension="extension"
+    :external="extension.external"
     @confirm="emit('uninstall', extension, $event)"
   />
 </template>
