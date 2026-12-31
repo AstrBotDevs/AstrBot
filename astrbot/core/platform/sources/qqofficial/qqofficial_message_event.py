@@ -2,6 +2,7 @@ import asyncio
 import base64
 import copy
 import os
+from collections.abc import Iterator, Mapping
 from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,8 @@ from qqbot import (
     ChannelMessage,
     Client,
     DirectMessage,
+    EventType,
+    GroupEvent,
     GroupMessage,
     Interaction,
 )
@@ -39,6 +42,53 @@ from astrbot.core.utils.media_utils import MediaResolver, file_uri_to_path, is_f
 from .qqofficial_group_info import get_qq_group
 
 _INLINE_LIMIT = 5 * 1024**2
+
+
+class QQGroupMemberNotice(Mapping[str, Any]):
+    """OneBot-compatible view of an SDK membership event for plugins."""
+
+    def __init__(self, event: GroupEvent, timestamp: int) -> None:
+        self.sdk_event = event
+        group_id = event.group_openid.strip()
+        member_id = event.member_openid.strip()
+        notice_type = (
+            "group_increase"
+            if event.name == EventType.GROUP_MEMBER_ADD
+            else "group_decrease"
+        )
+        self._fields = {
+            "post_type": "notice",
+            "notice_type": notice_type,
+            "sub_type": "",
+            "operator_id": "",
+            "self_id": "qq_official",
+            "group_id": group_id,
+            "user_id": member_id,
+            "time": timestamp,
+            "event_id": event.event_id or "",
+            "event_type": event.name.lower(),
+            "group_openid": group_id,
+            "member_openid": member_id,
+            "user_openid": event.user_openid,
+            "union_group_openid": event.union_group_openid,
+            "timestamp": timestamp,
+            "raw_data": event.raw_data,
+        }
+
+    def __getattr__(self, key: str) -> Any:
+        try:
+            return object.__getattribute__(self, "_fields")[key]
+        except KeyError:
+            raise AttributeError(key) from None
+
+    def __getitem__(self, key: str) -> Any:
+        return self._fields[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._fields)
+
+    def __len__(self) -> int:
+        return len(self._fields)
 
 
 class QQOfficialMediaSender:
@@ -275,7 +325,7 @@ class QQOfficialMessageEvent(AstrMessageEvent, QQOfficialMediaSender):
         )
         source = self.message_obj.raw_message
 
-        if isinstance(source, GroupMessage):
+        if isinstance(source, GroupMessage | QQGroupMemberNotice):
             return await get_qq_group(self.bot, group)
 
         if isinstance(source, ChannelMessage):
@@ -470,7 +520,12 @@ class QQOfficialMessageEvent(AstrMessageEvent, QQOfficialMediaSender):
 
         if not isinstance(
             source,
-            ChannelMessage | GroupMessage | DirectMessage | C2CMessage | Interaction,
+            ChannelMessage
+            | GroupMessage
+            | DirectMessage
+            | C2CMessage
+            | Interaction
+            | QQGroupMemberNotice,
         ):
             raise ValueError(
                 f"[QQOfficial] Cannot send reply: unsupported raw_message type {type(source).__name__}"
@@ -486,7 +541,9 @@ class QQOfficialMessageEvent(AstrMessageEvent, QQOfficialMediaSender):
             file_name,
         ) = await QQOfficialMessageEvent._parse_to_qqofficial(
             message_to_send,
-            allow_at_everyone=isinstance(source, GroupMessage | ChannelMessage)
+            allow_at_everyone=isinstance(
+                source, GroupMessage | ChannelMessage | QQGroupMemberNotice
+            )
             or (isinstance(source, Interaction) and source.scene in ("group", "guild")),
         )
         keyboard = None
@@ -553,12 +610,15 @@ class QQOfficialMessageEvent(AstrMessageEvent, QQOfficialMediaSender):
         if isinstance(source, Interaction):
             if source.event_id:
                 payload["event_id"] = source.event_id
-        else:
+        elif not isinstance(source, QQGroupMemberNotice):
             payload["msg_id"] = self.message_obj.message_id
         if keyboard:
             payload["keyboard"] = keyboard
 
-        if not isinstance(
+        if isinstance(source, QQGroupMemberNotice):
+            # Membership changes have no reply reference. Use the client's proactive sequence.
+            payload["msg_seq"] = next(self.bot.proactive_sequences)
+        elif not isinstance(
             source,
             ChannelMessage | DirectMessage,
         ) and not (isinstance(source, Interaction) and source.scene == "guild"):
@@ -589,7 +649,7 @@ class QQOfficialMessageEvent(AstrMessageEvent, QQOfficialMediaSender):
         ret = None
 
         match source:
-            case GroupMessage() | Interaction(scene="group"):
+            case GroupMessage() | Interaction(scene="group") | QQGroupMemberNotice():
                 if not source.group_openid:
                     raise ValueError("[QQOfficial] Group reply has no group_openid.")
 

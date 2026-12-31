@@ -1,0 +1,132 @@
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+from qqbot import GroupEvent, Intents
+
+from astrbot.api.event import MessageChain
+from astrbot.api.message_components import At, Plain
+from astrbot.api.platform import MessageType
+from astrbot.core.platform.sources.qqofficial.qqofficial_platform_adapter import (
+    QQOfficialPlatformAdapter,
+)
+
+
+def adapter(queue, **options):
+    return QQOfficialPlatformAdapter(
+        {
+            "id": "qq-test",
+            "appid": "123",
+            "secret": "secret",
+            "enable_group_c2c": True,
+            "enable_guild_direct_message": False,
+            **options,
+        },
+        {},
+        queue,
+    )
+
+
+def payload(name="GROUP_MEMBER_ADD", **fields):
+    return {
+        "op": 0,
+        "id": "evt",
+        "t": name,
+        "s": 1,
+        "d": {
+            "timestamp": 1784276757,
+            "group_openid": "group",
+            "member_openid": "member",
+            **fields,
+        },
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options", [{}, {"enable_group_c2c": False, "enable_group_member_event": True}]
+)
+async def test_membership_requires_both_switches(options):
+    queue = asyncio.Queue()
+    platform = adapter(queue, **options)
+    try:
+        assert not platform.intents & Intents.GROUP_MEMBER_EVENT
+        await platform.client.dispatch(payload())
+        assert queue.empty()
+    finally:
+        await platform.client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("GROUP_MEMBER_ADD", "group_increase"), ("GROUP_MEMBER_REMOVE", "group_decrease")],
+)
+async def test_member_notice_dispatch_and_proactive_send(name, kind, monkeypatch):
+    queue = asyncio.Queue()
+    platform = adapter(queue, enable_group_member_event=True)
+    client = platform.client
+    try:
+        assert platform.intents & Intents.GROUP_MEMBER_EVENT
+        platform.remember_session_message_id("group", "previous")
+        data = payload(name, user_openid="user", union_group_openid="union")
+        await client.dispatch(data)
+        await client.dispatch(data)
+        event = queue.get_nowait()
+        assert queue.empty()
+        assert platform._session_last_message_id["group"] == "previous"
+        assert platform._session_scene["group"] == "group"
+        msg = event.message_obj
+        assert msg.type == MessageType.GROUP_MESSAGE
+        assert msg.message == [] and msg.message_str == ""
+        raw = msg.raw_message
+        assert isinstance(raw.sdk_event, GroupEvent)
+        assert raw.post_type == "notice"
+        assert raw.notice_type == raw["notice_type"] == kind
+        assert raw.group_id == event.get_group_id() == msg.session_id == "group"
+        assert raw.user_id == event.get_sender_id() == "member"
+        assert raw.time == msg.timestamp == 1784276757
+        assert raw.event_type == name.lower()
+        assert raw.event_id == msg.message_id == "evt"
+        assert raw.operator_id == raw.sub_type == ""
+        assert raw.self_id == msg.self_id == "qq_official"
+        assert raw.get("user_openid") == "user"
+        assert dict(raw)["union_group_openid"] == "union"
+        assert raw.raw_data == data["d"]
+        send = AsyncMock(return_value={"id": "sent"})
+        monkeypatch.setattr(client.messages, "send_group", send)
+        await event.send(
+            MessageChain([At(qq="all"), Plain(" Welcome")]).use_markdown(False)
+        )
+        kwargs = send.await_args.kwargs
+        assert kwargs["group_openid"] == "group"
+        assert kwargs["content"] == "<qqbot-at-everyone /> Welcome"
+        assert "msg_id" not in kwargs and "event_id" not in kwargs
+        assert "msg_seq" in kwargs
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_invalid_identifiers_and_missing_event_metadata():
+    queue = asyncio.Queue()
+    platform = adapter(queue, enable_group_member_event=True)
+    try:
+        for fields in (
+            {"group_openid": " "},
+            {"member_openid": 123},
+            {"member_openid": []},
+        ):
+            await platform.client.dispatch(payload(**fields))
+        assert queue.empty()
+        ids = set()
+        for timestamp in (None, "invalid", -1, True):
+            data = payload(timestamp=timestamp)
+            del data["id"]
+            await platform.client.dispatch(data)
+            msg = queue.get_nowait().message_obj
+            assert msg.timestamp == msg.raw_message.time > 1
+            assert msg.message_id and msg.message_id not in ids
+            ids.add(msg.message_id)
+    finally:
+        await platform.client.close()

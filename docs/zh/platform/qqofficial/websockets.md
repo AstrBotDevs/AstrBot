@@ -104,6 +104,7 @@
 - appid: QQ 官方机器人中获取的 appid。
 - secret: QQ 官方机器人中获取的 secret。
 - 启用消息列表单聊(enable_group_c2c): 如果需要通过 QQ 消息列表私聊机器人，保持开启。
+- 启用群成员事件（`enable_group_member_event`）：默认关闭。开启 `enable_group_c2c` 且机器人具备 `GROUP_MEMBER_EVENT` 订阅权限后，勾选此项即可接收进退群通知。接收通知不要求群管理员身份。插件可通过 `event.message_obj.raw_message.notice_type` 区分入群（`group_increase`）和退群（`group_decrease`）。欢迎语按主动群消息发送，受平台权限和配额限制。
 - 启用频道私聊(enable_guild_direct_message): 如果需要频道私聊，保持开启。
 
 点击 `保存`。
