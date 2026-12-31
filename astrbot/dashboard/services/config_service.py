@@ -692,6 +692,31 @@ def save_config(
         _log_computer_config_changes(previous_config, post_config)
 
 
+_RESTART_SETTINGS = (
+    "http_proxy",
+    "no_proxy",
+    "pip_install_arg",
+    "pypi_index_url",
+    "disable_metrics",
+    "dashboard.ssl",
+    "dashboard.trust_proxy_headers",
+    "log_level",
+    "log_file_enable",
+    "log_file_path",
+    "log_file_max_mb",
+    "trace_enable",
+    "trace_db_path",
+    "trace_db_max_mb",
+    "trace_retention_days",
+)
+
+
+def _restart_settings(config: dict) -> list:
+    return [
+        _get_nested_value(config, tuple(key.split("."))) for key in _RESTART_SETTINGS
+    ]
+
+
 class ConfigProfileService:
     def __init__(
         self,
@@ -704,6 +729,9 @@ class ConfigProfileService:
         self.acm = core_lifecycle.astrbot_config_mgr
         self.db = db
         self.runtime = runtime
+        self._startup_settings = copy.deepcopy(
+            _restart_settings(self.acm.confs["default"])
+        )
 
     def get_profile_schema(self, *, redact_totp_secrets: bool = False) -> dict:
         return {
@@ -736,8 +764,14 @@ class ConfigProfileService:
             effective UTC offset in minutes.
         """
         data = self.get_system_schema(redact_totp_secrets=redact_totp_secrets)
+        data.update(self.get_system_status())
+        return data
+
+    def get_system_status(self) -> dict:
+        """Return the restart hint and current server clock for settings feedback."""
+        config = self.acm.confs["default"]
         server_utc_time = datetime.now(UTC)
-        timezone_name = str(data["config"].get("timezone") or "").strip()
+        timezone_name = str(config.get("timezone") or "").strip()
         if timezone_name:
             try:
                 configured_time = server_utc_time.astimezone(ZoneInfo(timezone_name))
@@ -746,11 +780,13 @@ class ConfigProfileService:
         else:
             configured_time = server_utc_time.astimezone()
         utc_offset = configured_time.utcoffset()
-        data["server_utc_time"] = server_utc_time.isoformat()
-        data["server_utc_offset_minutes"] = (
-            int(utc_offset.total_seconds() / 60) if utc_offset else 0
-        )
-        return data
+        return {
+            "restart_required": _restart_settings(config) != self._startup_settings,
+            "server_utc_time": server_utc_time.isoformat(),
+            "server_utc_offset_minutes": int(utc_offset.total_seconds() / 60)
+            if utc_offset
+            else 0,
+        }
 
     def list_profiles(self) -> dict:
         return {"info_list": self.acm.get_conf_list()}
