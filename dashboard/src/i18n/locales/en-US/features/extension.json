@@ -108,10 +108,12 @@
     "contents": "Plugin Handlers",
     "noContents": "No handlers",
     "notFound": "Plugin not found",
-    "docsTitle": "Documentation",
-    "docsEmpty": "No documentation",
+    "backToInstalled": "Back to Installed",
+    "backToMarket": "Back to Plugin Market",
+    "overview": "Overview",
+    "documentUnavailable": "Could not load this document.",
+    "retry": "Retry",
     "changelogTitle": "Changelog",
-    "changelogEmpty": "No changelog",
     "subCommandsCount": "{count} sub-commands",
     "handlerGroups": {
       "page": "Pages",
@@ -124,6 +126,53 @@
       "hooks": "Hooks",
       "functionTools": "Function Tools",
       "eventListeners": "Event Listeners"
+    },
+    "runtime": {
+      "title": "Runtime",
+      "refresh": "Refresh runtime status",
+      "unavailable": "Runtime status is unavailable. Try again shortly.",
+      "kind": "Runtime type",
+      "native": "In process",
+      "uptime": "Uptime",
+      "abnormal": "Unhealthy",
+      "states": {
+        "ready": "Healthy",
+        "starting": "Starting",
+        "waiting_connection": "Waiting for connection",
+        "waiting_dependency": "Waiting for dependencies",
+        "stopped": "Stopped",
+        "failed": "Load failed",
+        "restarting": "Restarting",
+        "disconnected": "Waiting for reconnection",
+        "circuit_open": "Circuit open"
+      },
+      "hints": {
+        "waiting_connection": "This plugin starts when the external Runner connects. If it takes longer than expected, check the remote process and network.",
+        "waiting_dependency": "This plugin starts automatically when the plugins it depends on are ready.",
+        "disconnected": "The external Runner disconnected. Check the remote process and network. Core is waiting for it to reconnect.",
+        "circuit_open": "Repeated Runner failures paused retries. Check the logs, then reload the plugin."
+      },
+      "calls": {
+        "active": "In progress",
+        "total": "Total calls",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      },
+      "versions": "Runner versions",
+      "supported": "SDK versions supported by Core",
+      "heartbeat": "Last heartbeat",
+      "missed": "{count} missed in a row",
+      "restarts": "Automatic restarts",
+      "reconnects": "Reconnections",
+      "retry": "Next retry",
+      "exitCode": "Last exit code",
+      "oldest": "Longest running calls (up to 5)",
+      "lastError": "Last error",
+      "heartbeat_timeout": "Runner heartbeat timed out",
+      "runner_exited": "Runner exited unexpectedly",
+      "runner_disconnected": "External Runner disconnected",
+      "UNSUPPORTED_SDK_VERSION": "This version of Core does not support the SDK version installed in the Runner.",
+      "sampling": "Updates every 5 seconds. Call counters reset when the plugin reloads."
     },
     "info": {
       "title": "Info",
@@ -139,6 +188,7 @@
       "pluginHomepage": "Plugin Homepage",
       "funding": "Funding",
       "fundingAfdian": "Afdian",
+      "links": "Related links",
       "repository": "Repository",
       "contributors": "Contributors",
       "issues": "Report issues",
@@ -204,8 +254,7 @@
       "checkConsole": "Please check console for details"
     },
     "config": {
-      "title": "Extension Configuration",
-      "noConfig": "This extension has no additional configuration",
+      "title": "{name} Configuration",
       "coreSettings": {
         "logLevel": "Log Level",
         "logLevelHint": "Only affects this plugin's log output. Takes effect immediately, no restart required.",
@@ -218,7 +267,8 @@
       "deleteConfig": "Also delete plugin configuration file",
       "deleteData": "Also delete plugin persistent data",
       "configHint": "Configuration file located in data/config directory",
-      "dataHint": "Deletes data in data/plugin_data and data/plugins_data, as well as KV preference data in the database"
+      "dataHint": "Deletes this plugin’s local data, key-value records, and uploaded attachments. Copies used by conversation history are kept.",
+      "externalHint": "Core will unregister this plugin. Even if you delete its data in Core, the external Runner keeps its files."
     },
     "install": {
       "sourceRequired": "Add this plugin source to continue to the installation confirmation. AstrBot will access this URL when you continue. Only add sources you trust.",
@@ -246,6 +296,53 @@
       "confirm": "Confirm Update",
       "changelogUnavailable": "Could not load the changelog.",
       "retryChangelog": "Retry"
+    },
+    "permissions": {
+      "skipped": "Skipped {count} plugins. All other updates completed.",
+      "changes": "New or changed permissions",
+      "inProcess": "In process",
+      "inProcessNotice": "This plugin runs in the AstrBot process and can access Core APIs and data directly. Only install plugins from sources you trust.",
+      "basic": "Basic permissions",
+      "special": "Special permissions",
+      "showIds": "Show permission IDs",
+      "hideIds": "Hide permission IDs",
+      "retained": "Unchanged permissions ({count})",
+      "targets": "Already allowed to reload {targets}",
+      "denied": "Not granted. Features that need this permission will be unavailable.",
+      "requiredDenied": "This required permission is unavailable. Installation is blocked.",
+      "unknown": "This version does not recognize this permission.",
+      "notice": "This list only covers AstrBot APIs. Local plugins can also access files and networks allowed by the operating system. Only install plugins you trust.",
+      "items": {
+        "agent.run": {"title": "Run agents", "description": "Start or resume agent turns that may use models and tools."},
+        "assets.transfer": {"title": "Transfer attachments", "description": "Upload files and read accessible attachments."},
+        "conversation.read": {"title": "Read conversation history", "description": "View saved conversations, including messages from other people."},
+        "conversation.write": {"title": "Manage conversations", "description": "Create, switch, edit or delete saved conversations."},
+        "llm.modify": {"title": "Modify model calls", "description": "Edit model requests, responses and tool results, and add or remove the plugin’s own system instructions."},
+        "llm.observe": {"title": "Inspect model activity", "description": "Read model requests, responses, agent activity and tool calls."},
+        "llm.tool.register": {"title": "Register model tools", "description": "Make plugin tools available for models to call."},
+        "message.modify": {"title": "Edit outgoing messages", "description": "Change messages before the bot sends them."},
+        "message.observe": {"title": "Inspect message processing", "description": "View outgoing and sent messages, as well as plugin errors."},
+        "message.receive": {"title": "Receive messages", "description": "Read incoming messages, attachments and sender information."},
+        "message.send": {"title": "Send messages", "description": "Send messages to chats through connected bots."},
+        "message.wait": {"title": "Wait for replies", "description": "Wait for and handle follow-up messages in a chat."},
+        "models.chat": {"title": "Generate chat replies", "description": "Send messages to a chat model and receive full or streamed replies. Charges may apply."},
+        "models.decision": {"title": "Ask decision models", "description": "Send input to a model to select an answer. Charges may apply."},
+        "models.embed": {"title": "Generate text embeddings", "description": "Send text to an embedding model. Charges may apply."},
+        "models.inspect": {"title": "View model providers", "description": "Granted by default. View providers and model metadata without running models or accessing credentials or conversations."},
+        "models.rerank": {"title": "Rerank search results", "description": "Send queries and results to a ranking model. Charges may apply."},
+        "models.synthesize": {"title": "Generate speech", "description": "Send text to a speech model to create audio. Charges may apply."},
+        "models.transcribe": {"title": "Transcribe audio", "description": "Send audio to a speech recognition model. Charges may apply."},
+        "persona.read": {"title": "Read personas", "description": "View all personas, their system prompts and the active persona for a session."},
+        "plugin.inspect": {"title": "Inspect plugins", "description": "View installed plugin details and load or unload events."},
+        "plugin.reload": {"title": "Reload other plugins", "description": "Restart plugins approved by the administrator. This may interrupt running tasks."},
+        "skill.provide": {"title": "Provide agent skills", "description": "Supply instructions and files that can influence the agent. Scripts still require execution permission."},
+        "render.image": {"title": "Render images", "description": "Convert text or HTML templates into images."},
+        "service.call": {"title": "Call plugin services", "description": "Use services exposed by other plugins and exchange data with them."},
+        "service.provide": {"title": "Provide plugin services", "description": "Expose functions for other plugins to call."},
+        "session.locale": {"title": "Read chat language", "description": "Check which language the bot uses to reply in a chat."},
+        "storage.kv": {"title": "Store plugin data", "description": "Read and write this plugin’s own key-value data."},
+        "web.route": {"title": "Register web routes", "description": "Expose HTTP endpoints in AstrBot and handle requests sent to them."}
+      }
     },
     "danger_warning": {
       "title": "Dangerous Plugin Warning",
@@ -475,6 +572,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm not properly registered"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ Official Bot (Websocket)",
+    "qq_official_webhook": "QQ Official Bot (Webhook)",
+    "lark": "Feishu (Lark)",
+    "weixin_oc": "Personal WeChat",
+    "wecom_ai_bot": "WeCom (Smart Bot)",
+    "wecom": "WeCom App & WeChat Customer Service",
+    "weixin_official_account": "WeChat Official Account",
+    "dingtalk": "DingTalk",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "LINE",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "Command Conflicts Detected",

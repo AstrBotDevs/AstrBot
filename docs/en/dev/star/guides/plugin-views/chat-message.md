@@ -14,8 +14,20 @@ import ReadingViewDemo from "../../../../../.vitepress/theme/components/ReadingV
 Download the [reading-list example plugin](/examples/astrbot_plugin_reading_view.zip) and send `/reading` in ChatUI to use the real card, or ask the model to call `open_reading_list`. The smaller counter example below explains registration and callbacks.
 
 
-`filter.ui_action` currently handles **view actions only**. Existing buttons continue to use `filter.button_action` and `ButtonInteraction`.
+Cards run in a restricted iframe and bundle assets with the plugin; user interactions return to Python through `filter.ui_action`. `filter.ui_action` currently handles **view actions only**. Existing buttons continue to use `filter.button_action` and `ButtonInteraction`.
 ## Register and create the component
+
+Directory layout:
+
+```text
+astrbot_plugin_view_demo/
+├── metadata.yaml
+├── main.py
+└── views/
+    └── counter/
+        ├── index.html
+        └── app.js
+```
 
 Add to `metadata.yaml`:
 
@@ -80,9 +92,26 @@ class ViewDemo(Star):
         )
 ```
 
-Keep the usual plugin `metadata.yaml`. The entry must be `views/<name>/index.html`, with relative scripts, styles, and assets inside that directory.
+Keep the usual plugin `metadata.yaml`. View `name` is unique within the plugin; the entry must be `views/<name>/index.html`, with relative scripts, styles, and assets inside that directory, and paths or symlinks must not escape the plugin directory.
 
-Providing `name` creates a new card, including from a UI callback. Omitting `name` replaces the current interaction's card data and requires a UI event. Creation requires nonempty `text` as a fallback. A local tool can directly `return event.view_result(name=..., data=..., text=...)`. The model receives `text`, and display `data` goes to the card. Import `ViewSpec` and `ViewResult` from `astrbot.api.interactive_ui` when you need the Python types.
+Providing `name` creates a new card each time, including from a UI callback. Omitting `name` replaces the current interaction's card data and requires a UI event (ordinary events cannot omit `name`). Creation requires nonempty `text` as a fallback for platforms without card support or when loading fails.
+
+A local tool can directly `return event.view_result(...)` without wrapping it in `ToolResult` or `View`:
+
+```python
+@filter.llm_tool(name="open_counter")
+async def open_counter(self, event: AstrMessageEvent):
+    """Open an interactive counter.
+
+    Returns:
+        A new card and a text result for the model.
+    """
+    return event.view_result(
+        name="counter", data={"count": 0}, text="Counter created.",
+    )
+```
+
+The tool's `text` enters the model context while `data` does not by default. Creating a card from an ordinary event does not invoke the model by itself. Import `ViewSpec` and `ViewResult` from `astrbot.api.interactive_ui` when you need the Python types.
 
 AstrBot sends new cards as `InteractiveView` components. Adapters translate authenticated user actions into `UIInteraction` components. Both types are available from `astrbot.api.message_components`. Custom adapters can enable `support_ui_interaction` in their registration and event metadata after implementing card rendering and action handling for their platform. Platforms without this capability use the text fallback.
 
@@ -132,7 +161,7 @@ button.onclick = async () => {
 };
 ```
 
-All targets use the same `/api/plugin/page/bridge-sdk.js`. Await `bridge.ready()` for context. `bridge.view.subscribe()` immediately supplies a snapshot and reports snapshot changes; it returns an unsubscribe function. Use the common `bridge.onContext()` for theme and locale updates. `bridge.view.action()` supplies instance, revision, and request identifiers automatically. Its Promise settles after callback execution and state commit, independently of any subsequent model generation. Errors have `code` and `message` fields.
+All targets use the same `/api/plugin/page/bridge-sdk.js`. Await `bridge.ready()` for context. `bridge.view.subscribe()` immediately supplies a snapshot and reports snapshot changes; it returns an unsubscribe function. Use the common `bridge.onContext()` for theme and locale updates. `bridge.view.action()` can only invoke actions declared on the current view, and supplies instance, revision, and request identifiers automatically. Its Promise settles after callback execution and state commit; if the callback triggers a model response, that response continues streaming into the chat stream without waiting for completion. Errors have `code` and `message` fields.
 
 The bridge injects `--astrbot-color-*` CSS tokens and updates `data-theme` automatically. See [Following user-selected colors](./bridge.md#following-user-selected-colors) for the token list. Theme changes do not start generation or change the card revision. 
 
@@ -161,7 +190,7 @@ Bundled Vue or React applications can also be used. Cards run in a sandbox witho
 
 Actor and conversation information remains on `AstrMessageEvent`. Treat `view.data` as read-only; yield `event.view_result(data=...)` to replace it. Display data is limited to one MiB and action input to 64 KiB. Both must be JSON-compatible.
 
-Handlers can also yield ordinary message results or explicitly request a model response with `event.request_llm(prompt=...)`. A handler chain can update its source card once and request the model once. These results are staged until successful callback completion; already sent messages and external side effects cannot be rolled back. Callbacks have a 120-second execution budget. An ID-less `@filter.ui_action()` receives only the owning plugin's view actions.
+Handlers can also yield `event.plain_result(...)` or `event.chain_result(...)`, or explicitly request a model response with `event.request_llm(prompt=...)` (and can also create another card when `name` is provided). A handler chain can update its source card once and request the model once. These results are staged until successful callback completion; already sent messages and external side effects cannot be rolled back. Callbacks have a 120-second execution budget. An ID-less `@filter.ui_action()` receives only the owning plugin's view actions and does not receive other plugins' or button events. Actions are checked against available handlers when the plugin loads.
 
 ## Persistence and boundaries
 
@@ -169,7 +198,7 @@ Handlers can also yield ordinary message results or explicitly request a model r
 - A card instance stays bound to the first message that stores it. Sending it to another conversation uses the text fallback. AstrBot backups include card state and action receipts.
 - Increment `version` for incompatible contracts. Older incompatible cards fall back to text; there is no automatic migration. Successful data replacement increments `revision`.
 - The backend checks session ownership, source message, plugin availability, session plugin configuration, and declared actions. Plugins must still enforce business permissions.
-- Concurrent actions reserve the instance exclusively. Stale input gets `REVISION_CONFLICT` and the latest snapshot. Completed duplicate requests replay their outcome; reusing an ID with different input fails.
+- Concurrent actions reserve execution for the same instance serially. Stale revisions return `REVISION_CONFLICT`; the SDK synchronizes the latest snapshot before reporting the error. Completed duplicate requests replay their outcome; reusing an ID with different input fails.
 - Use `interaction_id` for external business idempotency. An unknown outcome is never automatically executed again. The first version does not recover interrupted callbacks, archive old bundles, push background task updates, or route button events. Model generation uses the existing run lifecycle and is not automatically restarted after process failure.
 - Session deletion removes its view records. Removed or edited-away source messages can no longer authorize a card.
 

@@ -182,7 +182,9 @@ class ChatThreadMessageRequest(OpenModel):
 
 
 class CronJobRequest(OpenModel):
-    pass
+    interval_seconds: int | None = Field(
+        default=None, strict=True, ge=60, le=2_147_483_647, multiple_of=60
+    )
 
 
 class CommandUpdateRequest(BaseModel):
@@ -512,10 +514,11 @@ class BotConfigRequest(OpenModel):
 
 
 class BotRegistrationRequest(OpenModel):
-    action: Literal["start", "poll"] | str | None = None
+    action: Literal["start", "poll", "verify"] | str | None = None
     platform_config: dict[str, Any] | None = None
     registration_code: str | None = None
     device_code: str | None = None
+    verify_code: str | None = None
 
 
 class ProviderSourceRequest(OpenModel):
@@ -606,6 +609,13 @@ class PluginVersionSupportRequest(OpenModel):
     plugin_ids: list[str] | None = None
 
 
+class PluginInstallDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=128)
+    approve: bool = Field(strict=True)
+
+
 class PluginInstallRequest(OpenModel):
     repository: str | None = None
     url: str | None = None
@@ -618,10 +628,15 @@ class PluginInstallRequest(OpenModel):
     )
 
 
-class PluginValidateRepoRequest(OpenModel):
+class PluginValidateRepoRequest(BaseModel):
     repository: str | None = None
     url: str | None = None
     proxy: str | None = None
+    stage: bool = Field(default=False, strict=True)
+    download_url: str | None = None
+    install_method: str | None = None
+    registry_url: str | None = None
+    market_plugin_id: str | None = None
 
 
 class PluginSourceBindRequest(OpenModel):

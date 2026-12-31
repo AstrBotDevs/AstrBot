@@ -1,6 +1,6 @@
 [project]
 name = "AstrBot"
-version = "4.30.3"
+version = "4.30.5"
 description = "Easy-to-use multi-platform LLM chatbot and development framework"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -15,6 +15,7 @@ dependencies = [
   "aiosqlite>=0.21.0",
   "anthropic>=0.51.0",
   "apscheduler>=3.11.0",
+  "astrbot-plugin-sdk==0.0.1a1",
   "certifi>=2026.10.19",
   "chardet~=5.1.0",
   "loguru>=0.7.2",
@@ -39,12 +40,11 @@ dependencies = [
   "psutil>=5.8.0,<7.2.0",
   "py-cord>=2.6.1",
   "pydantic>=2.12.5",
-  "pydub>=0.25.1",
   "pyjwt>=2.10.1",
   "qrcode>=8.2",
   "quart>=0.20.0",
   "python-telegram-bot>=22.6",
-  "qq-botpy==1.2.1",
+  "qq-bot-python-sdk>=0.1.0,<1.0",
   "silk-python>=0.2.6",
   "slack-sdk>=3.35.0",
   "sqlalchemy[asyncio]>=2.0.41",
@@ -72,6 +72,7 @@ dependencies = [
   "pywin32>=306 ; sys_platform == 'win32'",
   "pyotp>=2.9.0",
   "reportlab>=5.0.0",
+  "uv>=0.9",
   "xlrd>=2.0.2",
   "opentelemetry-api>=1.45.1,<2",
   "opentelemetry-sdk>=1.45.1,<2",
@@ -80,10 +81,10 @@ dependencies = [
 [dependency-groups]
 dev = [
   "commitizen>=4.9.1",
-  "pytest>=8.4.1",
+  "pytest>=9.1.0",
   "pytest-asyncio>=1.1.0",
   "pytest-cov>=6.2.1",
-  "ruff==0.15.22",
+  "ruff==0.17.8",
 ]
 
 [project.scripts]
@@ -121,13 +122,18 @@ ignore = [
   "UP046",   # Preserve shared TypeVars and generic class definitions in the plugin API.
 ]
 
+[tool.ruff.format]
+# Skip Markdown code blocks so pure docs PRs (which bypass Python CI via select_tests.py)
+# cannot break subsequent Python PRs under Ruff 0.16+ Markdown formatting.
+exclude = ["*.md"]
+
 [tool.pyright]
-typeCheckingMode = "basic"
+typeCheckingMode = "standard"
+include = ["astrbot", "tests"]
 pythonVersion = "3.12"
-reportMissingTypeStubs = false
-reportMissingImports = false
-include = ["astrbot"]
-exclude = ["dashboard", "node_modules", "dist", "data", "tests"]
+venvPath = "."
+venv = ".venv"
+reportMissingModuleSource = "none"
 
 [tool.hatch.metadata]
 allow-direct-references = true

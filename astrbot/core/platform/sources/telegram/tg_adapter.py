@@ -2,16 +2,23 @@ import asyncio
 import os
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from contextlib import suppress
-from typing import TYPE_CHECKING, cast
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any, cast
 
-import httpx
 from apscheduler.events import EVENT_JOB_ERROR
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from telegram import BotCommand, Update
 from telegram.constants import ChatType
-from telegram.error import Forbidden, InvalidToken, NetworkError, TimedOut
+from telegram.error import (
+    BadRequest,
+    Conflict,
+    Forbidden,
+    InvalidToken,
+    NetworkError,
+    RetryAfter,
+)
 from telegram.ext import (
     ApplicationBuilder,
     CallbackQueryHandler,
@@ -56,67 +63,14 @@ if TYPE_CHECKING:
 from typing import override
 
 
-class _TelegramPollingRequest(HTTPXRequest):
-    """Detect pool exhaustion hidden by the SDK's timeout retry loop."""
-
-    def __init__(
-        self, recovery_requested: asyncio.Event, recovery_threshold: int
-    ) -> None:
-        """Create a request with the SDK's default polling pool size.
-
-        Args:
-            recovery_requested: Event observed by the adapter's recovery loop.
-            recovery_threshold: Consecutive pool timeouts needed to request recovery.
-        """
-        super().__init__(connection_pool_size=1)
-        self._recovery_requested = recovery_requested
-        self._recovery_threshold = recovery_threshold
-        self._consecutive_pool_timeouts = 0
-
-    async def do_request(self, *args, **kwargs) -> tuple[int, bytes]:
-        """Forward a request and signal repeated connection pool timeouts.
-
-        Args:
-            *args: Positional arguments forwarded to HTTPXRequest.do_request.
-            **kwargs: Keyword arguments forwarded to HTTPXRequest.do_request.
-
-        Returns:
-            The HTTP status code and response body from the SDK request.
-
-        Raises:
-            TimedOut: The original SDK timeout, with its HTTPX cause preserved.
-            Exception: Any other request error, unchanged.
-        """
-        try:
-            result = await super().do_request(*args, **kwargs)
-        except TimedOut as error:
-            # The SDK retries TimedOut without invoking the polling error callback.
-            if isinstance(error.__cause__, httpx.PoolTimeout):
-                self._consecutive_pool_timeouts += 1
-                if (
-                    self._consecutive_pool_timeouts == self._recovery_threshold
-                    and not self._recovery_requested.is_set()
-                ):
-                    logger.warning(
-                        "Telegram polling encountered %s consecutive pool timeouts; "
-                        "scheduling client rebuild.",
-                        self._consecutive_pool_timeouts,
-                    )
-                    self._recovery_requested.set()
-            else:
-                self._consecutive_pool_timeouts = 0
-            raise
-        except Exception:
-            self._consecutive_pool_timeouts = 0
-            raise
-        else:
-            self._consecutive_pool_timeouts = 0
-            return result
-
-
 @register_platform_adapter("telegram", "telegram 适配器")
 class TelegramPlatformAdapter(Platform):
     _FORUM_TOPIC_NAME_CACHE_MAX_SIZE = 1000
+    _POLL_TIMEOUT = 10
+    _POLL_WATCHDOG_TIMEOUT = 45.0
+    _BOOTSTRAP_TIMEOUT = 30.0
+    _SHUTDOWN_BUDGET = 9.0
+    _CONFLICT_BACKOFF_MAX = 30.0
 
     def __init__(
         self,
@@ -165,10 +119,9 @@ class TelegramPlatformAdapter(Platform):
             EVENT_JOB_ERROR,
         )
         self._terminating = False
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._polling_recovery_requested = asyncio.Event()
-        self._consecutive_polling_failures = 0
-        self._last_polling_failure_at = 0.0
+        self._stop_event = asyncio.Event()
+        self._next_update_id: int | None = None
+        self._allow_final_ack = True
         raw_delay = self.config.get("telegram_polling_restart_delay", 5.0)
         try:
             delay = float(raw_delay)
@@ -190,7 +143,8 @@ class TelegramPlatformAdapter(Platform):
         self._polling_restart_delay = delay
         self._polling_recovery_threshold = 3
         self._polling_failure_window = 60.0
-        self._application_started = False
+        self._active_poll_task: asyncio.Task[Any] | None = None
+        self._shutdown_task: asyncio.Task[None] | None = None
         self._forum_topic_names: dict[tuple[str, int | None], str] = {}
         self._build_application()
 
@@ -205,16 +159,17 @@ class TelegramPlatformAdapter(Platform):
         )  # max seconds - hard cap to prevent indefinite delay
 
     def _build_application(self) -> None:
+        self._api_request = HTTPXRequest(connection_pool_size=256)
+        self._polling_request = HTTPXRequest(connection_pool_size=1)
         self.application = (
             ApplicationBuilder()
             .token(self.config["telegram_token"])
             .base_url(self.base_url)
             .base_file_url(self.file_base_url)
-            .get_updates_request(
-                _TelegramPollingRequest(
-                    self._polling_recovery_requested, self._polling_recovery_threshold
-                )
-            )
+            .request(self._api_request)
+            .get_updates_request(self._polling_request)
+            .job_queue(None)
+            .updater(None)
             .build()
         )
         message_handler = TelegramMessageHandler(
@@ -224,55 +179,151 @@ class TelegramPlatformAdapter(Platform):
         self.application.add_handler(CallbackQueryHandler(self.callback_query_handler))
         self.application.add_handler(message_handler)
         self.client = self.application.bot
-        logger.debug(f"Telegram base url: {self.client.base_url}")
-
-    async def _start_application(self) -> None:
-        await self.application.initialize()
-        await self.application.start()
-
-        if self.enable_command_register:
-            await self.register_commands()
-
-        self._application_started = True
-
-    async def _shutdown_application(
-        self,
-        *,
-        delete_commands: bool,
-    ) -> None:
+        self._application_initialized = False
         self._application_started = False
+        self._webhook_deleted = False
 
-        updater = self.application.updater
-        if updater is not None:
+    @staticmethod
+    def _consume_task_exception(task: asyncio.Task[Any]) -> None:
+        if not task.cancelled():
             with suppress(Exception):
-                await updater.stop()
+                task.exception()
 
-        if delete_commands and self.enable_command_register:
+    @classmethod
+    async def _await_bounded(
+        cls, coro: Coroutine[Any, Any, Any], timeout: float
+    ) -> bool:
+        if timeout <= 0:
+            coro.close()
+            return False
+        task = asyncio.create_task(coro)
+        task.add_done_callback(cls._consume_task_exception)
+        done, _ = await asyncio.wait({task}, timeout=timeout)
+        if task in done:
             with suppress(Exception):
-                await self.client.delete_my_commands()
+                task.result()
+            return True
+        task.cancel()
+        return False
 
-        with suppress(Exception):
-            await self.application.stop()
+    async def _close_clients(self, deadline: float | None = None) -> None:
+        loop = asyncio.get_running_loop()
 
-        shutdown = getattr(self.application, "shutdown", None)
-        if shutdown is not None:
-            with suppress(Exception):
-                await shutdown()
+        def budget() -> float:
+            return 2.0 if deadline is None else max(deadline - loop.time(), 0.0)
 
-    async def _recreate_application(self) -> None:
+        if hasattr(self.client, "shutdown"):
+            await self._await_bounded(self.client.shutdown(), budget())
+        for req in (self._polling_request, self._api_request):
+            await self._await_bounded(req.shutdown(), budget())
+
+    async def _run_cancellable[T](
+        self, coro: Coroutine[Any, Any, T], *, timeout: float | None = None
+    ) -> T:
         if self._terminating:
-            self._polling_recovery_requested.clear()
-            return
+            coro.close()
+            raise asyncio.CancelledError
+        task = asyncio.create_task(coro)
+        task.add_done_callback(self._consume_task_exception)
+        stop_wait = asyncio.create_task(self._stop_event.wait())
+        self._active_poll_task = task
+        try:
+            done, _ = await asyncio.wait(
+                {task, stop_wait}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+            if task in done:
+                return task.result()
+            task.cancel()
+            await asyncio.wait({task}, timeout=min(1.0, self._SHUTDOWN_BUDGET * 0.2))
+            if stop_wait in done or self._terminating:
+                raise asyncio.CancelledError
+            raise TimeoutError
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+            raise
+        finally:
+            stop_wait.cancel()
+            if self._active_poll_task is task:
+                self._active_poll_task = None
 
-        logger.warning(
-            "Telegram polling hit repeated network errors; rebuilding the "
-            "Telegram application and HTTP client.",
-        )
-        await self._shutdown_application(delete_commands=False)
-        self._build_application()
-        self._consecutive_polling_failures = 0
-        self._last_polling_failure_at = 0.0
-        self._polling_recovery_requested.clear()
+    async def _sleep_if_running(self, delay: float) -> None:
+        if not self._terminating and delay > 0:
+            try:
+                await self._run_cancellable(asyncio.sleep(delay))
+            except asyncio.CancelledError:
+                if not self._terminating:
+                    raise
+
+    async def _shutdown_application(self) -> None:
+        if self._shutdown_task is None:
+            self._shutdown_task = asyncio.create_task(self._do_shutdown())
+        await asyncio.shield(self._shutdown_task)
+
+    async def _do_shutdown(self) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._SHUTDOWN_BUDGET
+        close_reserve = min(1.5, self._SHUTDOWN_BUDGET * 0.3)
+
+        def remaining() -> float:
+            return max(deadline - loop.time(), 0.0)
+
+        if self.scheduler.running:
+            with suppress(Exception):
+                self.scheduler.shutdown(wait=False)
+
+        poll_task = self._active_poll_task
+        if poll_task is not None and not poll_task.done():
+            poll_task.cancel()
+            await asyncio.wait(
+                {poll_task}, timeout=min(1.0, self._SHUTDOWN_BUDGET * 0.2)
+            )
+
+        graceful = True
+        if self._application_started:
+            self._application_started = False
+            stop_limit = min(4.0, max(remaining() - close_reserve, 0.0))
+            if not await self._await_bounded(self.application.stop(), stop_limit):
+                graceful = False
+                logger.warning(
+                    "Telegram application.stop() timed out; forcing shutdown."
+                )
+                fetcher = getattr(
+                    self.application, "_Application__update_fetcher_task", None
+                )
+                if isinstance(fetcher, asyncio.Task) and not fetcher.done():
+                    fetcher.cancel()
+                    await asyncio.wait(
+                        {fetcher},
+                        timeout=min(0.5, max(remaining() - close_reserve, 0.0)),
+                    )
+
+        if graceful and self._application_initialized:
+            if (
+                self._allow_final_ack
+                and self._next_update_id is not None
+                and remaining() > 2.5
+            ):
+                await self._await_bounded(
+                    self.client.get_updates(
+                        offset=self._next_update_id,
+                        timeout=0,
+                        read_timeout=1,
+                        connect_timeout=1,
+                        write_timeout=1,
+                        pool_timeout=0.5,
+                    ),
+                    min(1.0, remaining() - 2.0),
+                )
+            if self._terminating and self.enable_command_register and remaining() > 2.0:
+                await self._await_bounded(
+                    self.client.delete_my_commands(), min(1.0, remaining() - 1.5)
+                )
+
+        self._application_initialized = False
+        if hasattr(self.application, "shutdown"):
+            await self._await_bounded(self.application.shutdown(), remaining())
+        await self._close_clients(deadline)
 
     def _start_command_scheduler(self) -> None:
         if not self.enable_command_refresh or not self.enable_command_register:
@@ -310,102 +361,147 @@ class TelegramPlatformAdapter(Platform):
 
     @override
     async def run(self) -> None:
-        self._loop = asyncio.get_running_loop()
-        self._start_command_scheduler()
-
-        while not self._terminating:
-            try:
-                if not self._application_started:
-                    await self._start_application()
-
-                self._polling_recovery_requested.clear()
-                updater = self.application.updater
-                if updater is None:
-                    logger.error(
-                        "Telegram Updater is not initialized. Cannot start polling."
-                    )
-                    self._application_started = False
-                    await asyncio.sleep(self._polling_restart_delay)
-                    continue
-                logger.info("Starting Telegram polling...")
-                await updater.start_polling(error_callback=self._on_polling_error)
-                logger.info("Telegram Platform Adapter is running.")
-                while updater.running and not self._terminating:  # noqa: ASYNC110
-                    if self._polling_recovery_requested.is_set():
-                        await self._recreate_application()
-                        break
-                    await asyncio.sleep(1)
-                else:
-                    if not self._terminating:
-                        logger.warning(
-                            "Telegram polling loop exited unexpectedly, "
-                            f"retrying in {self._polling_restart_delay}s."
-                        )
-                    continue
-
-                if not self._terminating:
-                    await asyncio.sleep(self._polling_restart_delay)
-                    logger.info("Telegram polling restarted with a fresh client.")
-                    continue
-            except asyncio.CancelledError:
-                raise
-            except (Forbidden, InvalidToken) as e:
-                logger.error(
-                    f"Telegram token is invalid or unauthorized: {e}. Polling stopped."
-                )
-                break
-            except Exception as e:
-                logger.exception(
-                    "Telegram polling crashed with exception: "
-                    f"{type(e).__name__}: {e!s}. "
-                    f"Retrying in {self._polling_restart_delay}s.",
-                )
-                with suppress(Exception):
-                    await self._shutdown_application(delete_commands=False)
-                self._build_application()
-
-            if not self._terminating:
-                await asyncio.sleep(self._polling_restart_delay)
-
-    def _on_polling_error(self, error: Exception) -> None:
-        # Non-network errors (e.g. Conflict when two bot instances poll the
-        # same token) have a clear cause; log a concise message instead of a
-        # full traceback to avoid filling the log.
-        if not isinstance(error, NetworkError):
-            logger.error(
-                f"Telegram polling request failed: {type(error).__name__}: {error!s}"
-            )
-            return
-
-        logger.error(
-            f"Telegram polling request failed: {type(error).__name__}: {error!s}",
-            exc_info=error,
-        )
-
-        if self._loop is None:
-            return
-
-        now = self._loop.time()
-        if now - self._last_polling_failure_at > self._polling_failure_window:
-            self._consecutive_polling_failures = 0
-        self._last_polling_failure_at = now
-        self._consecutive_polling_failures += 1
-
-        if self._consecutive_polling_failures < self._polling_recovery_threshold:
-            return
-
-        logger.warning(
-            "Telegram polling encountered %s network failures within %.1fs; "
-            "scheduling client rebuild.",
-            self._consecutive_polling_failures,
-            self._polling_failure_window,
-        )
-        if self._loop.is_closed():
-            return
+        loop = asyncio.get_running_loop()
+        failures = 0
+        last_failure_at = 0.0
+        backoff = 1.0
         try:
-            self._loop.call_soon_threadsafe(self._polling_recovery_requested.set)
-        except RuntimeError:
-            return
+            while not self._terminating:
+                try:
+                    if not self._application_initialized:
+                        await self._run_cancellable(
+                            self.application.initialize(),
+                            timeout=self._BOOTSTRAP_TIMEOUT,
+                        )
+                        if self._terminating:
+                            break
+                        self._application_initialized = True
+                    if not self._application_started:
+                        if self._terminating:
+                            break
+                        await self.application.start()
+                        self._application_started = True
+                        if self.enable_command_register:
+                            await self._run_cancellable(self.register_commands())
+                        if self._terminating:
+                            break
+                        self._start_command_scheduler()
+                    if not self._webhook_deleted:
+                        await self._run_cancellable(
+                            self.client.delete_webhook(drop_pending_updates=False),
+                            timeout=self._BOOTSTRAP_TIMEOUT,
+                        )
+                        self._webhook_deleted = True
+                        logger.info("Telegram Platform Adapter is running.")
+
+                    if self._terminating:
+                        break
+                    await self._polling_request.initialize()
+                    updates = await self._run_cancellable(
+                        self.client.get_updates(
+                            offset=self._next_update_id,
+                            timeout=self._POLL_TIMEOUT,
+                        ),
+                        timeout=self._POLL_WATCHDOG_TIMEOUT,
+                    )
+                except asyncio.CancelledError:
+                    if self._terminating:
+                        break
+                    raise
+                except (Forbidden, InvalidToken):
+                    self._allow_final_ack = False
+                    msg = "Telegram token is invalid or unauthorized. Polling stopped."
+                    logger.error(msg)
+                    self.record_error(msg)
+                    break
+                except RetryAfter as e:
+                    self._allow_final_ack = False
+                    failures, last_failure_at = 0, 0.0
+                    delay = e.retry_after
+                    if isinstance(delay, timedelta):
+                        delay = delay.total_seconds()
+                    wait_s = max(float(delay), 0.0) + 0.5
+                    logger.warning(
+                        "Telegram rate-limited polling; sleeping %.1fs.", wait_s
+                    )
+                    await self._sleep_if_running(wait_s)
+                    continue
+                except (Conflict, BadRequest) as e:
+                    if isinstance(e, Conflict):
+                        self._allow_final_ack = False
+                    failures, last_failure_at = 0, 0.0
+                    logger.error(f"Telegram polling error: {type(e).__name__}: {e}")
+                    await self._sleep_if_running(backoff)
+                    backoff = min(self._CONFLICT_BACKOFF_MAX, backoff * 2)
+                    continue
+                except (NetworkError, TimeoutError) as e:
+                    if not self._webhook_deleted:
+                        logger.warning(
+                            "Telegram startup failed (%s: %s); retrying in %ss.",
+                            type(e).__name__,
+                            e,
+                            self._polling_restart_delay,
+                        )
+                        if not self._application_initialized:
+                            await self._close_clients()
+                        await self._sleep_if_running(self._polling_restart_delay)
+                        continue
+                    now = loop.time()
+                    if (
+                        last_failure_at
+                        and now - last_failure_at > self._polling_failure_window
+                    ):
+                        failures = 0
+                    last_failure_at, failures = now, failures + 1
+                    logger.warning(
+                        "Telegram polling failure %s/%s: %s: %s",
+                        failures,
+                        self._polling_recovery_threshold,
+                        type(e).__name__,
+                        e,
+                        exc_info=e if failures == 1 else False,
+                    )
+                    if failures < self._polling_recovery_threshold:
+                        await self._sleep_if_running(min(float(failures), 2.0))
+                        continue
+                    logger.warning(
+                        "Telegram polling hit %s consecutive network failures; "
+                        "recycling polling HTTP client.",
+                        failures,
+                    )
+                    await self._await_bounded(self._polling_request.shutdown(), 2.0)
+                    if not self._terminating:
+                        try:
+                            await self._polling_request.initialize()
+                        except Exception:
+                            logger.warning(
+                                "Failed to reinitialize Telegram polling HTTP client.",
+                                exc_info=True,
+                            )
+                        else:
+                            failures, last_failure_at = 0, 0.0
+                    await self._sleep_if_running(self._polling_restart_delay)
+                    continue
+                except Exception as e:
+                    logger.exception(
+                        "Telegram polling crashed (%s: %s); retrying in %ss.",
+                        type(e).__name__,
+                        e,
+                        self._polling_restart_delay,
+                    )
+                    if not self._application_initialized:
+                        await self._close_clients()
+                    await self._sleep_if_running(self._polling_restart_delay)
+                    continue
+
+                self._allow_final_ack = True
+                backoff, failures, last_failure_at = 1.0, 0, 0.0
+                if updates and not self._terminating:
+                    for update in updates:
+                        await self.application.update_queue.put(update)
+                    self._next_update_id = updates[-1].update_id + 1
+        finally:
+            await self._shutdown_application()
 
     async def register_commands(self) -> None:
         """收集所有注册的指令并注册到 Telegram"""
@@ -418,9 +514,9 @@ class TelegramPlatformAdapter(Platform):
                 )
                 if current_hash == self.last_command_hash:
                     return
-                self.last_command_hash = current_hash
                 await self.client.delete_my_commands()
                 await self.client.set_my_commands(commands)
+                self.last_command_hash = current_hash
 
         except Exception as e:
             logger.error(f"向 Telegram 注册指令时发生错误: {e!s}")
@@ -1117,10 +1213,8 @@ class TelegramPlatformAdapter(Platform):
     async def terminate(self) -> None:
         try:
             self._terminating = True
-            if self.scheduler.running:
-                self.scheduler.shutdown()
-            self._polling_recovery_requested.set()
-            await self._shutdown_application(delete_commands=True)
+            self._stop_event.set()
+            await self._shutdown_application()
 
             logger.info("Telegram adapter has been closed.")
         except Exception as e:

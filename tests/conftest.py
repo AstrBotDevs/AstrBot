@@ -28,8 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("TESTING", "true")
 os.environ.setdefault("ASTRBOT_TEST_MODE", "true")
 
-# Nested conftests can import astrbot.core before pytest_configure runs.
-# Its global config reads and may write cmd_config.json during import.
+# Select the test root before nested conftests can use the default database.
 _test_root = TemporaryDirectory(prefix="astrbot-pytest-")
 _test_env = pytest.MonkeyPatch()
 _test_env.setenv("ASTRBOT_ROOT", _test_root.name)
@@ -43,8 +42,9 @@ def pytest_configure(config):
 
 def pytest_sessionfinish():
     """Release pooled connections before Windows removes the isolated data root."""
-    if core := sys.modules.get("astrbot.core"):
-        asyncio.run(core.db_helper.engine.dispose())
+    storage = sys.modules.get("astrbot.core.storage")
+    if storage is not None and storage.db_helper.inited:
+        asyncio.run(storage.db_helper.engine.dispose())
 
 
 # ============================================================
@@ -234,7 +234,6 @@ def main_agent_build_config():
         sanitize_context_by_modalities=False,
         kb_agentic_mode=False,
         file_extract_enabled=False,
-        context_limit_reached_strategy="truncate_by_turns",
         llm_safety_mode=True,
         computer_use_runtime="local",
         add_cron_tools=True,
@@ -257,7 +256,46 @@ async def temp_db(temp_db_file: Path):
     finally:
         await db.engine.dispose()
         if temp_db_file.exists():
-            temp_db_file.unlink()
+            try:
+                temp_db_file.unlink()
+            except PermissionError:
+                pass
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def _initialized_sqlite_image(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """Snapshot the empty, migrated database once per test session.
+
+    Closing the last connection checkpoints the write-ahead log into the
+    main database file before we read it.
+    """
+    from astrbot.core.db.sqlite import SQLiteDatabase
+
+    path = tmp_path_factory.mktemp("sqlite") / "template.db"
+    db = SQLiteDatabase(str(path))
+    try:
+        await db.initialize()
+    finally:
+        await db.engine.dispose()
+    return path.read_bytes()
+
+
+@pytest_asyncio.fixture
+async def database(temp_db, _initialized_sqlite_image: bytes):
+    """Seed a fresh database or migrate an existing test database in place.
+
+    A complete copy already contains the migrated schema, so setting inited
+    prevents get_db() from repeating initialization. The engine still applies
+    per-connection PRAGMAs when it opens each connection.
+    """
+    try:
+        with Path(temp_db.db_path).open("xb") as db_file:
+            db_file.write(_initialized_sqlite_image)
+    except FileExistsError:
+        await temp_db.initialize()
+    else:
+        temp_db.inited = True
+    return temp_db
 
 
 # ============================================================
@@ -334,10 +372,3 @@ def provider_request():
         contexts=[],
         system_prompt="You are a helpful assistant.",
     )
-
-
-@pytest_asyncio.fixture
-async def database(temp_db):
-    """Provide an initialized SQLite database for event-storage tests."""
-    await temp_db.initialize()
-    return temp_db

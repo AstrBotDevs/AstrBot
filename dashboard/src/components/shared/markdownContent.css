@@ -1,0 +1,255 @@
+/**
+ * Shared Markdown surface styling.
+ *
+ * markstream-vue ships the structural rules (headings, tables, code blocks,
+ * lists). These rules only align colors and the raw-HTML structures used by
+ * README files with the surrounding Vuetify surfaces, so plugin READMEs,
+ * changelogs, announcements and release notes look the same everywhere.
+ */
+
+.astrbot-markdown-shell {
+  display: block;
+  min-width: 0;
+}
+
+.astrbot-markdown {
+  color: inherit;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+.astrbot-markdown a {
+  color: rgb(var(--v-theme-primary));
+  text-decoration: none;
+}
+
+.astrbot-markdown a:hover {
+  text-decoration: underline;
+}
+
+.astrbot-markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+/* Badge rows are laid out inline, so keep them small and unboxed. */
+.astrbot-markdown img[src*="shields.io"],
+.astrbot-markdown img[src*="badge"],
+.astrbot-markdown img[src*="badgen"] {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 2px 4px;
+  background-color: transparent;
+  border-radius: 0;
+}
+
+.astrbot-markdown [align="center"] {
+  text-align: center;
+}
+
+.astrbot-markdown [align="right"] {
+  text-align: right;
+}
+
+.astrbot-markdown details {
+  margin: 0.8em 0;
+  padding: 0 0.7em;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+  border-radius: 6px;
+  background-color: rgba(var(--v-theme-on-surface), 0.02);
+}
+
+.astrbot-markdown details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.45em 0;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.astrbot-markdown summary::-webkit-details-marker {
+  display: none;
+}
+
+.astrbot-markdown summary::before {
+  content: "▶";
+  font-size: 0.7em;
+  transition: transform 0.2s ease;
+}
+
+.astrbot-markdown details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+/*
+ * The renderer gives paragraphs and tables 1–2em flow margins. Inside a
+ * <details> box they stacked up with the block padding, leaving a large gap
+ * under the summary and above the closing border, so they are tightened here.
+ */
+.astrbot-markdown details .paragraph-node,
+.astrbot-markdown details .table-node,
+.astrbot-markdown details .blockquote,
+.astrbot-markdown details .gfm-code-block {
+  margin-top: 0.3em;
+  margin-bottom: 0.55em;
+}
+
+.astrbot-markdown details > summary + * {
+  margin-top: 0.2em;
+}
+
+.astrbot-markdown hr {
+  border: 0;
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+/*
+ * Table sizing follows GitHub: the table asks for its natural (max-content)
+ * width but never exceeds the card, and long cells wrap there. Without the
+ * per-cell minimum the browser shrinks text-only columns down to a single
+ * word (or worse) as soon as a long URL appears in a neighbour column, which
+ * stacks short cells into several lines.
+ */
+.astrbot-markdown-shell:not(.chat-markdown) .table-node {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  table-layout: auto;
+  overflow-x: auto;
+}
+
+.astrbot-markdown-shell:not(.chat-markdown) .table-node col {
+  width: auto !important;
+}
+
+.astrbot-markdown-shell:not(.chat-markdown) .table-node th,
+.astrbot-markdown-shell:not(.chat-markdown) .table-node td {
+  min-width: 6em;
+  overflow-wrap: break-word;
+}
+
+/*
+ * GitHub-flavored Markdown tables are static. The renderer ships an editor
+ * affordance (row highlight on hover plus a drag handle in every header cell
+ * that resizes columns), which makes documents look unlike GitHub, so both are
+ * disabled for document surfaces only: chat keeps them.
+ */
+.astrbot-markdown-shell:not(.chat-markdown) .table-node__resize-handle {
+  display: none;
+}
+
+.astrbot-markdown-shell:not(.chat-markdown)
+  .table-node-wrapper
+  .table-node
+  tbody
+  tr:hover {
+  background-color: transparent;
+}
+
+/* Zebra rows keep their stripe on hover; clearing it read as a hover effect. */
+.astrbot-markdown-shell:not(.chat-markdown)
+  .table-node-wrapper
+  .table-node
+  tbody
+  tr:nth-child(2n):hover {
+  background-color: hsl(var(--ms-muted) / 0.35);
+}
+
+/*
+ * Every surface keeps a single newline as a line break, matching how GitHub
+ * renders issue/PR comments (and how chat has always behaved). The renderer
+ * also defaults text nodes to `pre-wrap`; this keeps that behavior explicit
+ * after the Markdown rendering was unified.
+ */
+.astrbot-markdown .text-node {
+  white-space: pre-wrap;
+}
+
+/*
+ * Documents render fenced code the way plain Markdown does: one highlighted
+ * block, no header row, no language chip, no folding or overflow menu. A copy
+ * button appears on hover. Chat keeps the renderer's editor-style block.
+ */
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block {
+  position: relative;
+  margin: 1em 0;
+}
+
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__body {
+  margin: 0;
+}
+
+/* GFM typography: 85% of the surrounding text, 1.45 line height, 16px inset. */
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__body .shiki,
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__fallback {
+  margin: 0;
+  padding: 16px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 6px;
+  overflow-x: auto;
+  font-family:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+  font-size: 85%;
+  line-height: 1.45;
+  tab-size: 4;
+}
+
+/* Shiki paints its own theme background (github-light/github-dark); the plain
+   fallback used before highlighting settles keeps a neutral surface. */
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__fallback {
+  color: inherit;
+  white-space: pre;
+  background-color: rgba(var(--v-theme-on-surface), 0.045);
+}
+
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 6px;
+  background-color: rgb(var(--v-theme-surface));
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.15s ease,
+    color 0.15s ease;
+}
+
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block:hover .gfm-code-block__copy,
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__copy:focus-visible {
+  opacity: 1;
+}
+
+.astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__copy:hover {
+  color: rgb(var(--v-theme-primary));
+}
+
+/* Touch devices cannot hover, so the copy button stays visible there. */
+@media (hover: none) {
+  .astrbot-markdown-shell:not(.chat-markdown) .gfm-code-block__copy {
+    opacity: 1;
+  }
+}
+
+/*
+ * A table wider than the card scrolls horizontally, but the app fades its
+ * scrollbars out while idle, so a clipped table looks complete while columns
+ * sit off-screen. Keep the scrollbar visible on table scroll containers; the
+ * app's own scrollbar theme (thumb/track colours) still applies.
+ */
+.astrbot-markdown-shell:not(.chat-markdown) .table-node,
+.astrbot-markdown-shell:not(.chat-markdown) .table-node-wrapper {
+  --astrbot-scrollbar-opacity: 1;
+}

@@ -51,6 +51,8 @@ def _n(s: str) -> str:
 
 def _is_internal(href: str) -> bool:
     href = html.unescape(href).strip().lower()
+    if href.startswith("//") or re.match(r"^[a-z][a-z0-9+.-]*:", href):
+        return False
     return (
         href.startswith("#")
         or href.endswith(".html")
