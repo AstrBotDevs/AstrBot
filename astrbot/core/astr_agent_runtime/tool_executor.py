@@ -152,9 +152,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                         and netloc.lower() != "localhost"
                         and not is_windows_drive
                     ):
-                        logger.warning(
-                            "Blocked remote file URI in handoff image_urls: %s", item
-                        )
+                        logger.warning("Blocked remote file URI in handoff image_urls.")
                         dropped_count += 1
                         continue
                     candidate_path = file_uri_to_path(item)
@@ -175,9 +173,8 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 )
             except (OSError, ValueError, RuntimeError) as exc:
                 logger.warning(
-                    "Blocked or unresolved local path in handoff image_urls (%s): %s",
-                    item,
-                    exc,
+                    "Blocked or unresolved local path in handoff image_urls (%s).",
+                    type(exc).__name__,
                 )
                 dropped_count += 1
                 continue
