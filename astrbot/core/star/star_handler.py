@@ -16,6 +16,7 @@ from .star import star_map
 
 if TYPE_CHECKING:
     from .filter.command import CommandFilter
+    from .filter.command_group import CommandGroupFilter
 
 T = TypeVar("T", bound="StarHandlerMetadata")
 
@@ -353,7 +354,7 @@ class StarHandlerMetadata(Generic[H]):
         platforms: PlatformAdapterType | str | frozenset[str] | None = None,
         roles: frozenset[str] = frozenset(),
         regex: str | re.Pattern | None = None,
-        command: CommandFilter | None = None,
+        command: CommandFilter | CommandGroupFilter | None = None,
     ) -> None:
         """Apply message scope before parsing command arguments.
 
