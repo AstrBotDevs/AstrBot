@@ -45,6 +45,22 @@ async def test_markdown_chunker_keeps_child_context_after_long_ancestor() -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "overlap"), [(48, 20), (3, 2)])
+async def test_markdown_chunker_keeps_prose_budget_after_long_table_title(
+    size: int, overlap: int
+) -> None:
+    heading = "# " + "T" * 300
+    table = "| A |\n| - |\n| 1 |"
+    doc = f"{heading}\n{table}\n\n" + "X" * 100
+
+    chunks = await MarkdownChunker(chunk_size=size, chunk_overlap=overlap).chunk(doc)
+
+    assert chunks[0] == f"{heading}\n{table}"
+    assert chunks[-1].endswith("X")
+    assert all(len(chunk) <= size for chunk in chunks[1:])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("indent", ["", "  "])
 async def test_markdown_chunker_keeps_fence_with_info_string_inside_code(
     indent: str,
@@ -148,7 +164,8 @@ async def test_markdown_chunker_bounds_output_while_repeating_large_headers(
     header_size: int, chunk_size: int
 ) -> None:
     prefix = f"|{'H' * header_size}|\n|---|\n"
-    rows = [f"|{i}|" for i in range(512)]
+    # Keep the short rows within the target even at size 3.
+    rows = [f"|{chr(0x4E00 + i)}|" if chunk_size == 3 else f"|{i}|" for i in range(512)]
     oversized = f"|{'x' * (2 * header_size)}|"
     rows.insert(256, oversized)
     doc = prefix + "\n".join(rows)
@@ -164,6 +181,21 @@ async def test_markdown_chunker_bounds_output_while_repeating_large_headers(
         assert len(chunk) > len(prefix)
         actual_rows.extend(chunk[len(prefix) :].splitlines())
     assert actual_rows == rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "data"), [(64, "x" * 80), (3, "10")])
+async def test_markdown_chunker_isolates_row_shorter_than_oversized_header(
+    size: int, data: str
+) -> None:
+    prefix = f"|{'H' * 100}|\n|---|\n"
+    rows = ["|a|", f"|{data}|", "|b|"]
+
+    chunks = await MarkdownChunker(chunk_size=size, chunk_overlap=0).chunk(
+        prefix + "\n".join(rows)
+    )
+
+    assert chunks == [prefix + row for row in rows]
 
 
 def test_markdown_chunker_rejects_pipe_heavy_table_candidates() -> None:
@@ -198,6 +230,32 @@ async def test_markdown_chunker_keeps_heading_with_oversized_first_table_row() -
         f"{heading}\n{header}\n{rows[0]}",
         f"... Stats\n\n{header}\n{rows[1]}",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("heading", "size", "context"),
+    [("###### Stats", 34, "... Stats\n\n"), ("# Stats", 24, "")],
+)
+async def test_markdown_chunker_budgets_first_table_heading_separately(
+    heading: str, size: int, context: str
+) -> None:
+    prefix = "|A|\n|-|\n"
+    rows = ["|00000|", "|11111|", "|22222|"]
+    doc = heading + "\n" + prefix + "\n".join(rows)
+
+    chunks = await MarkdownChunker(
+        chunk_size=size,
+        chunk_overlap=0,
+        max_heading_depth=6,
+        include_heading_context=bool(context),
+    ).chunk(doc)
+
+    assert chunks == [
+        f"{heading}\n{prefix}{rows[0]}",
+        context + prefix + "\n".join(rows[1:]),
+    ]
+    assert all(len(chunk) <= size for chunk in chunks)
 
 
 @pytest.mark.asyncio
@@ -258,6 +316,23 @@ async def test_markdown_chunker_keeps_blockquoted_table_rows_with_header() -> No
         assert lines[:2] == [header, separator]
         actual_rows.extend(lines[2:])
     assert actual_rows == rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("marker", "indent"), [("- ", "  "), ("10. ", "    "), ("> * ", ">   ")]
+)
+async def test_markdown_chunker_preserves_list_table_and_stops_at_next_item(
+    marker: str, indent: str
+) -> None:
+    prefix = f"{marker}| A | B |\n{indent}| --- | --- |\n"
+    rows = [f"{indent}| {i} | {'x' * 20} |" for i in range(4)]
+    following = f"{marker}Other item | text"
+    doc = prefix + "\n".join([*rows, following])
+
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=10).chunk(doc)
+
+    assert chunks == [*(prefix + row for row in rows), following]
 
 
 @pytest.mark.asyncio
@@ -350,6 +425,33 @@ async def test_markdown_chunker_skips_table_lookalikes(
     assert chunks == await RecursiveCharacterChunker(
         chunk_size=48, chunk_overlap=0
     ).chunk(doc)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [
+        ("<PRE class='example'>\n\n# Example", "</pre>"),
+        ("<!--\n```", "-->"),
+        ("<div>", "</div>"),
+        ('<custom-box title="a > b">', "</custom-box>"),
+    ],
+)
+async def test_markdown_chunker_skips_raw_html_but_keeps_following_table(
+    opening: str, closing: str
+) -> None:
+    example = "| A | B |\n| - | - |\n" + "\n".join(f"| {i} | data |" for i in range(8))
+    html = f"{opening}\n{example}\n{closing}"
+    prefix = "| Name |\n| --- |\n"
+    rows = [f"| {i} {'x' * 20} |" for i in range(3)]
+    doc = html + "\n\n" + prefix + "\n".join(rows)
+
+    chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
+
+    expected = await RecursiveCharacterChunker(chunk_size=48, chunk_overlap=0).chunk(
+        html
+    )
+    assert chunks == [*expected, *(prefix + row for row in rows)]
 
 
 @pytest.mark.asyncio

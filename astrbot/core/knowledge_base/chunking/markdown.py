@@ -16,6 +16,38 @@ from .recursive import RecursiveCharacterChunker
 _MAX_TABLE_CELLS = 4096
 _LINE_BREAK = re.compile(r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]")
 _BLOCKQUOTE = re.compile(r"(?: {0,3}>[ \t]?)+")
+_LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )|[ \t])")
+
+# GFM HTML blocks 1–5 have explicit terminators. Block tags (type 6) and
+# standalone tags (type 7) run until a blank line, even past a closing tag.
+_BLANK_LINE = re.compile(r"^$")
+_HTML_BLOCKS = (
+    (
+        re.compile(r"<(?:script|pre|style|textarea)(?=[ \t>]|$)", re.IGNORECASE),
+        re.compile(r"</(?:script|pre|style|textarea)>", re.IGNORECASE),
+    ),
+    (re.compile(r"<!--"), re.compile(r"-->")),
+    (re.compile(r"<\?"), re.compile(r"\?>")),
+    (re.compile(r"<![A-Za-z]"), re.compile(r">")),
+    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
+    (
+        re.compile(
+            r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|"
+            r"center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|"
+            r"figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|"
+            r"hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|"
+            r"ol|optgroup|option|p|param|search|section|summary|table|tbody|"
+            r"td|tfoot|th|thead|title|tr|track|ul)(?=[ \t]|/?>|$)",
+            re.IGNORECASE,
+        ),
+        _BLANK_LINE,
+    ),
+)
+_HTML_TAG = re.compile(
+    r"</[A-Za-z][A-Za-z0-9-]*[ \t]*>|"
+    r"<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"""(?:[ \t]*=[ \t]*(?:'[^']*'|"[^"]*"|[^\s"'=<>`]+))?)*[ \t]*/?>"""
+)
 
 
 def _iter_lines(
@@ -186,26 +218,20 @@ class MarkdownChunker(BaseChunker):
                 )
 
             continuation = False
-            pending_heading = ""
-            for block, is_table in self._iter_blocks(section_text, continuation_size):
+            # A table immediately after the heading already has the current title.
+            first_path = continuation_path[:-1]
+            for block, is_table in self._iter_blocks(
+                section,
+                chunk_size,
+                first_table_size=chunk_size
+                - len(self._build_context_prefix(first_path)),
+                table_size=continuation_size,
+            ):
                 if is_table:
                     use_continuation_path = True
-                    if pending_heading:
-                        block = f"{pending_heading}\n{block}"
-                        pending_heading = ""
-                        # The original heading already supplies the current title.
-                        heading_path = continuation_path[:-1]
+                    if not continuation:
+                        heading_path = first_path
                     sub_chunks = [block]
-                elif (
-                    not continuation
-                    and section.title
-                    and has_body
-                    and "\n" not in block
-                ):
-                    # The body starts with a table. Keep the heading with its
-                    # first row, even when that row exceeds the target.
-                    pending_heading = block
-                    continue
                 else:
                     size = continuation_size if use_continuation_path else prose_size
                     sub_chunks = await self._fallback_chunker.chunk(
@@ -224,12 +250,23 @@ class MarkdownChunker(BaseChunker):
 
         return raw_chunks
 
-    def _iter_blocks(self, text: str, table_size: int) -> Iterator[tuple[str, bool]]:
+    def _iter_blocks(
+        self,
+        section: _Section,
+        chunk_size: int,
+        *,
+        first_table_size: int,
+        table_size: int,
+    ) -> Iterator[tuple[str, bool]]:
         """Yield prose for recursive splitting and table chunks with whole rows."""
+        text = section.text
         start = 0
         for table_start, table_end in self._find_table_ranges(text):
             prose = text[start:table_start].strip("\r\n")
-            if prose.strip():
+            heading = ""
+            if not start and section.title and "\n" not in prose:
+                heading = prose + "\n"
+            elif prose.strip():
                 yield prose, False
 
             rows = _iter_lines(text, table_start, table_end)
@@ -237,26 +274,41 @@ class MarkdownChunker(BaseChunker):
             # Repeat both lines even when they exceed chunk_size (#12189).
             prefix = f"{header}\n{separator}\n"
             row_size = max(0, table_size - len(prefix))
+            first_row_size = first_table_size - len(heading) - len(prefix)
             # When the prefix exceeds twice the space left for rows, batch
             # more data, up to a full prefix's worth as that space vanishes.
             min_data = max(0, len(prefix) - 2 * row_size)
             block = StringIO()
             for row in rows:
                 length = block.tell()
-                # A row large enough to fill a batch must stand alone even
-                # when the preceding short rows haven't reached min_data.
-                if (
-                    length
-                    and length + 1 + len(row) > row_size
+                # Only the first batch pays for the literal heading. Always
+                # keep its first row, even if those lines alone exceed the target.
+                combined = length + 1 + len(row)
+                # An oversized data row is kept whole in its own chunk, even
+                # when the header itself leaves no target space.
+                if len(row) > chunk_size:
+                    if length:
+                        yield heading + prefix + block.getvalue(), True
+                        heading = ""
+                        block = StringIO()
+                    yield heading + prefix + row, True
+                    heading = ""
+                    continue
+                full = (
+                    combined > first_row_size
+                    if heading
+                    else combined > row_size
                     and (length >= min_data or len(row) >= min_data)
-                ):
-                    yield prefix + block.getvalue(), True
+                )
+                if length and full:
+                    yield heading + prefix + block.getvalue(), True
+                    heading = ""
                     block = StringIO()
-                elif length:
+                if block.tell():
                     block.write("\n")
                 block.write(row)
             if block.tell():
-                yield prefix + block.getvalue(), True
+                yield heading + prefix + block.getvalue(), True
             start = table_end
 
         tail = text[start:].lstrip("\r\n") if start else text
@@ -264,32 +316,27 @@ class MarkdownChunker(BaseChunker):
             yield tail, False
 
     def _find_table_ranges(self, text: str) -> Iterator[tuple[int, int]]:
-        """Locate tables with at least one data row outside code blocks."""
+        """Locate tables with at least one data row outside code and raw HTML."""
         if "|" not in text:
             return
 
-        fences = self._find_fenced_code_ranges(text)
-        fence = next(fences, None)
-        offset = 0
         previous_columns = 0
         previous_start = 0
         table_start = None
         has_data_row = False
         # The empty sentinel closes a table at EOF.
-        for line in chain(_iter_lines(text, keepends=True), ("",)):
-            while fence is not None and fence[1] <= offset:
-                fence = next(fences, None)
-            if (
-                (fence is not None and fence[0] <= offset)
-                or "|" not in line
-                or not (cells := self._table_cells(line))
-            ):
+        lines = self._iter_markdown_lines(text)
+        for offset, line, new_block in chain(lines, ((len(text), "", False),)):
+            cells = self._table_cells(line) if "|" in line else []
+            if new_block or not cells:
                 if table_start is not None and has_data_row:
                     yield table_start, offset
                 table_start = None
                 has_data_row = False
                 previous_columns = 0
-            elif table_start is not None:
+                if not cells:
+                    continue
+            if table_start is not None:
                 has_data_row = True
             else:
                 if previous_columns == len(cells) and all(
@@ -298,22 +345,15 @@ class MarkdownChunker(BaseChunker):
                     table_start = previous_start
                 previous_columns = len(cells)
                 previous_start = offset
-            offset += len(line)
 
     @staticmethod
-    def _table_cells(line: str) -> list[str]:
-        """Split a table line on unescaped pipes, ignoring blockquote marks.
+    def _table_cells(text: str) -> list[str]:
+        """Split a table line on unescaped pipes after removing container markers.
 
         A pipe preceded by an odd number of backslashes is escaped cell
         content. After an even run it is a delimiter. Lines without a
         delimiter or with more than _MAX_TABLE_CELLS are treated as prose.
         """
-        # Only consume the optional space after each quote marker. Further
-        # indentation can introduce a code block inside the quote.
-        quote = _BLOCKQUOTE.match(line)
-        text = line[quote.end() :] if quote else line
-        if re.match(r" {4}| {0,3}\t", text):
-            return []
         text = text.strip()
         if re.match(r"#{1,6}[ \t]", text):
             return []  # A heading containing pipes cannot introduce a table.
@@ -449,15 +489,14 @@ class MarkdownChunker(BaseChunker):
     def _parse_sections(self, text: str) -> list[_Section]:
         """解析 Markdown 文本为章节列表
 
-        会跳过围栏代码块（``` 或 ~~~）内的内容，避免误匹配代码中的 # 字符。
+        Skip headings inside fenced code and raw HTML blocks.
 
         Returns:
             list[_Section]: 章节列表
 
         """
-        # 先标记围栏代码块的范围，解析时跳过
-        fenced_ranges = self._find_fenced_code_ranges(text)
-        fence = next(fenced_ranges, None)
+        if "#" not in text:
+            return []
 
         # Match Markdown headings up to max_heading_depth (do not partially match deeper hashes).
         heading_pattern = re.compile(
@@ -465,13 +504,12 @@ class MarkdownChunker(BaseChunker):
             re.MULTILINE,
         )
 
-        # 找到所有标题及其位置（排除代码块内的）
+        # Only match headings at their original position, outside containers.
         headings = []
-        for match in heading_pattern.finditer(text):
-            start = match.start()
-            while fence is not None and fence[1] <= start:
-                fence = next(fenced_ranges, None)
-            if fence is not None and fence[0] <= start:
+        for start, line, _ in self._iter_markdown_lines(text):
+            if not line.startswith("#") or not (
+                match := heading_pattern.match(text, start)
+            ):
                 continue
             level = len(match.group(1))
             title = match.group(2).strip()
@@ -530,41 +568,89 @@ class MarkdownChunker(BaseChunker):
         return sections
 
     @staticmethod
-    def _find_fenced_code_ranges(text: str) -> Iterator[tuple[int, int]]:
-        """Locate fenced code blocks, including those inside blockquotes."""
-        if "```" not in text and "~~~" not in text:
-            return
+    def _iter_markdown_lines(text: str) -> Iterator[tuple[int, str, bool]]:
+        """Yield source offsets, Markdown content and container boundaries.
 
-        fence_pattern = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
-        offset = start = fence_depth = 0
+        Strip quote and list prefixes only for recognition. Code and raw HTML
+        interrupt a table and hide any headings or block openers inside them.
+        """
+        fence_pattern = re.compile(r" {0,3}(`{3,}|~{3,})")
+        offset = quote_depth = list_indent = 0
         open_fence = ""
-        for line in _iter_lines(text, keepends=True):
+        html_end = None
+        in_paragraph = False
+        for raw in _iter_lines(text, keepends=True):
+            start = offset
+            offset += len(raw)
+            line = raw.rstrip()
             quote = _BLOCKQUOTE.match(line)
             depth = quote.group().count(">") if quote else 0
-            if open_fence and depth < fence_depth:
-                # Leaving the blockquote implicitly ends its code block.
-                yield start, offset
+            if quote:
+                line = line[quote.end() :]
+
+            # A deeper quote marker inside literal content is just text.
+            if depth > quote_depth and (open_fence or html_end):
+                if html_end and html_end.search(raw.rstrip()):
+                    html_end = None
+                yield start, "", True
+                continue
+
+            new_block = depth != quote_depth
+            quote_depth = depth
+            if new_block:
+                list_indent = 0
+            if list_indent and line:
+                if line.startswith(" " * list_indent):
+                    line = line[list_indent:]
+                else:
+                    new_block = True
+                    list_indent = 0
+
+            if new_block:
+                # Leaving a container implicitly closes its literal blocks.
                 open_fence = ""
-
-            match = fence_pattern.match(line, quote.end() if quote else 0)
-            if match:
-                fence = match.group(1)
-                if not open_fence:
-                    start = offset
-                    open_fence = fence
-                    fence_depth = depth
-                elif (
-                    depth == fence_depth
-                    and fence.startswith(open_fence)
-                    # A closing fence can only be followed by the line ending.
-                    and (
-                        match.end() == len(line)
-                        or _LINE_BREAK.fullmatch(line, match.end())
-                    )
-                ):
-                    yield start, offset + len(line)
+                html_end = None
+                in_paragraph = False
+            if open_fence:
+                # A closing fence must match the opener and have no info string.
+                match = fence_pattern.fullmatch(line)
+                if match and match.group(1).startswith(open_fence):
                     open_fence = ""
-            offset += len(line)
+                yield start, "", True
+                continue
+            if html_end:
+                if html_end.search(line):
+                    html_end = None
+                yield start, "", True
+                continue
 
-        if open_fence:
-            yield start, len(text)
+            marker = _LIST_MARKER.match(line)
+            # A short delimiter row such as "- | -" can resemble a bullet.
+            if marker and not re.fullmatch(r"[ \t:|-]+", line):
+                list_indent += marker.end()
+                line = line[marker.end() :]
+                new_block = True
+                in_paragraph = False
+
+            if re.match(r" {4}| {0,3}\t", line):
+                line = ""  # Indented code relative to the current container.
+            elif match := fence_pattern.match(line):
+                open_fence = match.group(1)
+                line = ""
+            elif line.lstrip(" ").startswith("<"):
+                tag = line.lstrip(" ")
+                for opener, end in _HTML_BLOCKS:
+                    if opener.match(tag):
+                        html_end = end
+                        break
+                else:
+                    # Only a standalone tag cannot interrupt a paragraph.
+                    if not in_paragraph and _HTML_TAG.fullmatch(tag):
+                        html_end = _BLANK_LINE
+                if html_end:
+                    if html_end.search(tag):
+                        html_end = None
+                    line = ""
+
+            yield start, line, new_block
+            in_paragraph = bool(line) and not re.match(r" {0,3}#{1,6}(?:[ \t]|$)", line)
