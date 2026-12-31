@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import json
 import sys
@@ -270,6 +271,36 @@ async def test_native_explicit_images_and_files_are_ordered_and_private(
             )
         ).history()
     )
+
+
+@pytest.mark.asyncio
+async def test_native_image_url_rejects_local_paths_and_file_uris(
+    environment, tmp_path
+):
+    """Explicit image url inputs must not bypass workspace path authorization."""
+    env = environment
+    secret = tmp_path / "secret.png"
+    PILImage.new("RGB", (4, 4), "red").save(secret)
+    b64 = base64.b64encode(secret.read_bytes()).decode()
+
+    for bad_url in (
+        str(secret),
+        secret.as_uri(),
+        "file://fileserver/share/secret.png",
+        "http:///etc/passwd",
+        "https://bad host/image.png",
+    ):
+        agent = await env.service.spawn(env.root, [{"type": "image", "url": bad_url}])
+        result = await _wait_all(env.service, env.root, agent["agent_id"])
+        assert result["agents"][0]["state"] == "failed"
+    assert env.provider.text_chat.await_count == 0
+
+    for good_url in (f"DATA:image/png;base64,{b64}", f"BASE64://{b64}"):
+        agent = await env.service.spawn(env.root, [{"type": "image", "url": good_url}])
+        result = await _wait_all(env.service, env.root, agent["agent_id"])
+        assert result["agents"][0]["state"] == "completed"
+        prompt = env.provider.text_chat.await_args.kwargs["contexts"][-1]["content"]
+        assert prompt[0]["image_url"]["url"].startswith("data:image/png;base64,")
 
 
 @pytest.mark.asyncio

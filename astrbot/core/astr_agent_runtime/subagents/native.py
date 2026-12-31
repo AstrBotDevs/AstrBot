@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from astrbot.core.agent.input import ImageInput, InputComponent, format_input_content
@@ -42,6 +43,7 @@ from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.resource_settings import resolve_tools, tool_ref
 from astrbot.core.star.star import star_map
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.image_ref_utils import normalize_external_image_url
 
 if TYPE_CHECKING:
     from astrbot.core.agent_chat import ActiveChat
@@ -194,21 +196,40 @@ async def native_user_message(
     """
 
     parts: list[ContentPart] = []
-    for item in content:
-        if isinstance(item, ImageInput):
-            reference = item.source
-            if item.path is not None:
-                resolver = SendMessageToUserTool()
-                reference, _ = await resolver._resolve_path_from_sandbox(
-                    ContextWrapper(context=caller.agent_context),
-                    item.path,
-                    component_type="image",
+    downloaded_paths: list[str] = []
+    try:
+        for item in content:
+            if isinstance(item, ImageInput):
+                if item.path is not None:
+                    resolver = SendMessageToUserTool()
+                    reference, downloaded = await resolver._resolve_path_from_sandbox(
+                        ContextWrapper(context=caller.agent_context),
+                        item.path,
+                        component_type="image",
+                    )
+                    if downloaded:
+                        downloaded_paths.append(reference)
+                else:
+                    normalized_url = normalize_external_image_url(item.source)
+                    if normalized_url is None:
+                        raise ValueError(
+                            "Image url must be an http://, https://, data:, or base64:// URL "
+                            "(use path for local or sandbox files)"
+                        )
+                    reference = normalized_url
+                parts.append(
+                    ImageURLPart(image_url=ImageURLPart.ImageURL(url=reference))
                 )
-            parts.append(ImageURLPart(image_url=ImageURLPart.ImageURL(url=reference)))
-        else:
-            parts.append(TextPart(text=format_input_content([item])))
-    data = await ProviderRequest(extra_user_content_parts=parts).assemble_context()
-    return Message.model_validate(data)
+            else:
+                parts.append(TextPart(text=format_input_content([item])))
+        data = await ProviderRequest(extra_user_content_parts=parts).assemble_context()
+        return Message.model_validate(data)
+    finally:
+        for path in downloaded_paths:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 async def run_native_child(
