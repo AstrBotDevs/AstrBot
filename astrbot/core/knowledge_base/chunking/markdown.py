@@ -142,34 +142,40 @@ class MarkdownChunker(BaseChunker):
             if prose_size < min_content_size:
                 heading_path = []
                 prose_size = chunk_size
-            prose_overlap = chunk_overlap * prose_size // chunk_size
 
-            # Unlike prose, a table continuation has no heading line of its own.
-            table_path = [*heading_path, section.title] if section.title else []
-            table_size = chunk_size - self._estimate_prefix_length(table_path)
-            mark_continuation = table_size >= min_content_size
+            # Only the initial prose block contains the section's heading line.
+            continuation_path = [*heading_path, section.title] if section.title else []
+            continuation_size = chunk_size - self._estimate_prefix_length(
+                continuation_path
+            )
+            mark_continuation = continuation_size >= min_content_size
             if not mark_continuation:
                 # Keep the current title in preference to ancestors and the marker.
                 title = section.title[: max(0, chunk_size - min_content_size - 2)]
-                table_path = [title] if title else []
-                table_size = chunk_size - len(self._build_context_prefix(table_path))
+                continuation_path = [title] if title else []
+                continuation_size = chunk_size - len(
+                    self._build_context_prefix(continuation_path)
+                )
 
             continuation = False
-            for block, is_table in self._iter_blocks(section_text, table_size):
+            use_marker = True
+            for block, is_table in self._iter_blocks(section_text, continuation_size):
                 if is_table:
-                    raw_chunks.append(
-                        (block, True, table_path, continuation and mark_continuation)
+                    # Keep the same context and budget for all subsequent prose.
+                    heading_path = continuation_path
+                    prose_size = continuation_size
+                    use_marker = mark_continuation
+                    sub_chunks = [block]
+                else:
+                    sub_chunks = await self._fallback_chunker.chunk(
+                        block,
+                        chunk_size=prose_size,
+                        chunk_overlap=chunk_overlap * prose_size // chunk_size,
                     )
-                    continuation = True
-                    continue
-
-                sub_chunks = await self._fallback_chunker.chunk(
-                    block,
-                    chunk_size=prose_size,
-                    chunk_overlap=prose_overlap,
-                )
                 for sub_chunk in sub_chunks:
-                    raw_chunks.append((sub_chunk, True, heading_path, continuation))
+                    raw_chunks.append(
+                        (sub_chunk, True, heading_path, continuation and use_marker)
+                    )
                     continuation = True
 
         return raw_chunks
@@ -185,12 +191,21 @@ class MarkdownChunker(BaseChunker):
             header, separator, *rows = text[table_start:table_end].splitlines()
             prefix = f"{header}\n{separator}\n"
             row_size = table_size - len(prefix)
+            # Repeat both lines even when they exceed chunk_size (#12189).
+            # To bound memory, stop only when extra copies would exceed both
+            # a million characters and 16 times the size of the data rows.
+            row_chars = table_end - table_start - len(prefix)
+            repeat_budget = max(1_000_000, 16 * row_chars)
             block = []
             length = 0
             for row in rows:
                 # Always accept the first row, even if it alone exceeds the budget.
                 if block and length + len(row) > row_size:
                     yield prefix + "\n".join(block), True
+                    repeat_budget -= len(prefix)
+                    if repeat_budget < 0:
+                        prefix = ""
+                        row_size = table_size
                     block = []
                     length = 0
                 block.append(row)
@@ -212,7 +227,8 @@ class MarkdownChunker(BaseChunker):
         fence = next(fences, None)
         ranges = []
         offset = 0
-        previous = ""
+        previous_columns = 0
+        previous_start = 0
         table_start = None
         body_start = 0
         lines = text.splitlines(keepends=True)
@@ -223,22 +239,21 @@ class MarkdownChunker(BaseChunker):
             if (
                 (fence is not None and fence[0] <= offset)
                 or re.match(r" {4}| {0,3}\t", line)
-                or not self._table_cells(line)
+                or "|" not in line
+                or not (cells := self._table_cells(line))
             ):
                 if table_start is not None and offset > body_start:
                     ranges.append((table_start, offset))
                 table_start = None
-                previous = ""
+                previous_columns = 0
             elif table_start is None:
-                if previous and "-" in line:
-                    cells = self._table_cells(line)
-                    header_cells = self._table_cells(previous)
-                    if len(header_cells) == len(cells) and all(
-                        re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells
-                    ):
-                        table_start = offset - len(previous)
-                        body_start = offset + len(line)
-                previous = line
+                if previous_columns == len(cells) and all(
+                    re.fullmatch(r":?-+:?", cell.strip()) for cell in cells
+                ):
+                    table_start = previous_start
+                    body_start = offset + len(line)
+                previous_columns = len(cells)
+                previous_start = offset
             offset += len(line)
         return ranges
 
@@ -253,6 +268,8 @@ class MarkdownChunker(BaseChunker):
         text = line.strip()
         while text.startswith(">"):
             text = text[1:].lstrip()
+        if re.match(r"#{1,6}[ \t]", text):
+            return []  # A heading containing pipes cannot introduce a table.
         cells = []
         current = []
         backslashes = 0
@@ -474,35 +491,39 @@ class MarkdownChunker(BaseChunker):
 
     @staticmethod
     def _find_fenced_code_ranges(text: str) -> list[tuple[int, int]]:
-        """找到所有围栏代码块的 (start, end) 范围"""
+        """Locate fenced code blocks, including those inside blockquotes."""
+        if "```" not in text and "~~~" not in text:
+            return []
+
         ranges: list[tuple[int, int]] = []
-        fence_pattern = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)", re.MULTILINE)
-        matches = list(fence_pattern.finditer(text))
+        quote_pattern = re.compile(r"(?: {0,3}>[ \t]?)+")
+        fence_pattern = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+        offset = start = fence_depth = 0
+        open_fence = ""
+        for line in text.splitlines(keepends=True):
+            quote = quote_pattern.match(line)
+            depth = quote.group().count(">") if quote else 0
+            if open_fence and depth < fence_depth:
+                # Leaving the blockquote implicitly ends its code block.
+                ranges.append((start, offset))
+                open_fence = ""
 
-        i = 0
-        while i < len(matches):
-            open_match = matches[i]
-            open_fence = open_match.group(1)
-            fence_char = open_fence[0]
-            fence_len = len(open_fence)
-
-            # 找到对应的关闭围栏
-            for j in range(i + 1, len(matches)):
-                close_match = matches[j]
-                close_fence = close_match.group(1)
-                # Only an opening fence can have an info string.
-                if (
-                    close_fence[0] == fence_char
-                    and len(close_fence) >= fence_len
-                    and not close_match.group(2).strip(" \t\r")
+            match = fence_pattern.match(line, quote.end() if quote else 0)
+            if match:
+                fence, info = match.groups()
+                if not open_fence:
+                    start = offset
+                    open_fence = fence
+                    fence_depth = depth
+                elif (
+                    depth == fence_depth
+                    and fence.startswith(open_fence)
+                    and not info.strip(" \t\r")
                 ):
-                    ranges.append((open_match.start(), close_match.end()))
-                    i = j + 1
-                    break
-            else:
-                # 没有找到关闭围栏，剩余部分都视为代码块
-                ranges.append((open_match.start(), len(text)))
-                break
-            continue
+                    ranges.append((start, offset + match.end()))
+                    open_fence = ""
+            offset += len(line)
 
+        if open_fence:
+            ranges.append((start, len(text)))
         return ranges

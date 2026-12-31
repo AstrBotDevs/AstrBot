@@ -81,10 +81,12 @@ async def test_markdown_chunker_keeps_weapon_table_rows_with_headers() -> None:
     actual_rows = []
     for chunk in chunks:
         assert len(chunk) <= 120
-        if chunk in (f"{title}\n{intro}", note):
+        if chunk == f"{title}\n{intro}":
             continue
         context, body = chunk.split("\n\n", 1)
         assert context == f"... {title.removeprefix('# ')}"
+        if body == note:
+            continue
         lines = body.splitlines()
         assert all(line.startswith("|") for line in lines)
         assert lines[:2] == [header, separator]
@@ -120,6 +122,23 @@ async def test_markdown_chunker_repeats_oversized_table_header_in_every_chunk() 
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_bounds_repeated_header_output() -> None:
+    prefix = f"|{'H' * 70_000}|\n|---|\n"
+    oversized = f"|{'x' * 100}|"
+    rows = [*(f"|{i}|" for i in range(64)), oversized, "|end|"]
+    doc = prefix + "\n".join(rows)
+
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
+
+    assert chunks[0] == prefix + rows[0]
+    assert sum(map(len, chunks)) <= len(doc) + 1_000_000
+    assert oversized in chunks
+    assert [
+        row for chunk in chunks for row in chunk.removeprefix(prefix).splitlines()
+    ] == rows
+
+
+@pytest.mark.asyncio
 async def test_markdown_chunker_keeps_oversized_table_row_in_its_own_chunk() -> None:
     prefix = "| 名称 | 说明 |\n| --- | --- |\n"
     exact = f"| 甲 | {'文本' * 43} |"
@@ -147,6 +166,12 @@ async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
     prefix = f"{context}{header}\n"
     assert all(len(chunk) <= 56 for chunk in chunks)
     assert chunks[1:] == [prefix + "\n".join(rows[:2]), prefix + rows[2]]
+
+    # Prose after a table also needs space for the current section title.
+    chunks = await chunker.chunk(doc + "\n\n" + "X" * 90)
+    assert all(len(chunk) <= 56 for chunk in chunks)
+    assert all(chunk.startswith(context) for chunk in chunks if "X" in chunk)
+    assert chunks[-1].endswith("X")
 
     # Only seven characters remain for data. Keep both prefixes on every row.
     chunks = await chunker.chunk(doc, chunk_size=42)
@@ -199,14 +224,40 @@ async def test_markdown_chunker_counts_pipes_by_backslash_parity() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("separator", ["| - | --- |", "| --- | :--: |", ":- | -:"])
+async def test_markdown_chunker_accepts_short_delimiters(separator: str) -> None:
+    header = f"| A | B |\n{separator}"
+    rows = [f"| {i} | {'x' * 18} |" for i in range(3)]
+    doc = "\n".join([header, *rows])
+
+    chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
+
+    assert chunks == [f"{header}\n{row}" for row in rows]
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_does_not_repeat_pipe_heading_as_table_header() -> None:
+    heading = "## Name | Value"
+    doc = "\n".join([heading, "--- | ---", *(f"{i} | data" for i in range(12))])
+
+    chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
+
+    assert len(chunks) > 1
+    assert sum(chunk.count(heading) for chunk in chunks) == 1
+    assert sum(chunk.count("--- | ---") for chunk in chunks) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("indent", "fence", "separator"),
     [
         (" ", "```", "| --- | --- |"),
         ("   ", "~~~", "| --- | --- |"),
+        ("> ", "```", "| --- | --- |"),
+        ("  > > ", "~~~", "| --- | --- |"),
         ("    ", "", "| --- | --- |"),
-        ("", "", "| - | --- |"),
-        ("", "", "| --- | :--: |"),
+        ("", "", "| : | --- |"),
+        ("", "", "| --- | :--x: |"),
     ],
 )
 async def test_markdown_chunker_skips_table_lookalikes(
@@ -214,9 +265,8 @@ async def test_markdown_chunker_skips_table_lookalikes(
 ) -> None:
     lines = ["| A | B |", separator, *(f"| {i} | data |" for i in range(8))]
     if fence:
-        doc = f"{indent}{fence}md\n" + "\n".join(lines) + f"\n{indent}{fence}"
-    else:
-        doc = "\n".join(indent + line for line in lines)
+        lines = [f"{fence}md", *lines, fence]
+    doc = "\n".join(indent + line for line in lines)
 
     chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
 
