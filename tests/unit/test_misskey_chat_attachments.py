@@ -1,0 +1,37 @@
+import asyncio
+
+import pytest
+
+import astrbot.api.message_components as Comp
+from astrbot.core.platform.sources.misskey.misskey_adapter import MisskeyPlatformAdapter
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("room", [False, True], ids=["direct", "room"])
+async def test_chat_message_keeps_attached_image(room: bool) -> None:
+    adapter = MisskeyPlatformAdapter({"id": "misskey-test"}, {}, asyncio.Queue())
+    adapter.bot_self_id = "bot-id"
+    image = {
+        "id": "file-id",
+        "name": "question.png",
+        "type": "image/png",
+        "url": "https://misskey.example/files/question.png",
+    }
+    data = {
+        "id": "message-id",
+        "fromUserId": "sender-id",
+        "fromUser": {"id": "sender-id", "username": "sender"},
+        "text": "How do I solve this?",
+        "fileId": image["id"],
+        "file": image,
+    }
+    if room:
+        message = await adapter.convert_room_message({**data, "toRoomId": "room-id"})
+    else:
+        message = await adapter.convert_chat_message(data)
+
+    text, attachment = message.message
+    assert isinstance(text, Comp.Plain)
+    assert text.text == data["text"]
+    assert isinstance(attachment, Comp.Image)
+    assert attachment.url == image["url"]

@@ -709,7 +709,9 @@ class MisskeyPlatformAdapter(Platform):
         if raw_text:
             message.message.append(Comp.Plain(raw_text))
 
-        files = raw_data.get("files", [])
+        files = raw_data.get("files") or []
+        if not files and isinstance(raw_data.get("file"), dict):
+            files = [raw_data["file"]]
         await process_files(message, files, include_text_parts=False)
 
         message.message_str = raw_text if raw_text else ""
@@ -756,7 +758,9 @@ class MisskeyPlatformAdapter(Platform):
             )
             message_parts.extend(text_parts)
 
-        files = raw_data.get("files", [])
+        files = raw_data.get("files") or []
+        if not files and isinstance(raw_data.get("file"), dict):
+            files = [raw_data["file"]]
         file_parts = await process_files(message, files)
         message_parts.extend(file_parts)
 
