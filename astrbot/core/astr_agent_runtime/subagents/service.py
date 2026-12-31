@@ -319,7 +319,7 @@ class SubAgentService:
                     )
                 raise
             self.store.agents[agent.agent_id] = agent
-            self._task_callers[(agent.agent_id, 1)] = caller
+            self._bind_turn_caller(agent.agent_id, 1, caller)
             self._schedule(agent, caller)
             return agent.describe()
 
@@ -360,11 +360,20 @@ class SubAgentService:
                     and previous.turn_id not in self._deliveries.get(agent.agent_id, {})
                 )
             )
+            owner = caller.owner_metadata()
+            previous_owner = agent.owner
             agent.next_turn_id += 1
             agent.turns.append(turn)
-            agent.owner = caller.owner_metadata()
-            await self.store.save(agent)
-            self._task_callers[(agent.agent_id, turn.turn_id)] = caller
+            agent.owner = owner
+            try:
+                await self.store.save(agent)
+            except BaseException:
+                if turn in agent.turns:
+                    agent.turns.remove(turn)
+                agent.next_turn_id -= 1
+                agent.owner = previous_owner
+                raise
+            self._bind_turn_caller(agent.agent_id, turn.turn_id, caller)
             chat = self._active.get(agent.agent_id)
             if (
                 chat is not None
@@ -397,7 +406,7 @@ class SubAgentService:
         try:
             if await receipt:
                 agent.turns.remove(turn)
-                self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+                self._release_turn_caller(agent.agent_id, turn.turn_id)
                 await self.store.save(agent)
         finally:
             del self._deliveries[agent.agent_id][turn.turn_id]
@@ -556,6 +565,17 @@ class SubAgentService:
 
             task.add_done_callback(completed)
 
+    def _bind_turn_caller(
+        self, agent_id: str, turn_id: int, caller: AgentCaller
+    ) -> None:
+        self._task_callers[(agent_id, turn_id)] = caller
+        active_event_registry.retain_temp_files(caller.event)
+
+    def _release_turn_caller(self, agent_id: str, turn_id: int) -> None:
+        caller = self._task_callers.pop((agent_id, turn_id), None)
+        if caller is not None:
+            active_event_registry.release_temp_files(caller.event)
+
     def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> None:
         """Terminate accepted inputs without resetting or discarding the conversation.
 
@@ -567,7 +587,7 @@ class SubAgentService:
         for turn in agent.turns:
             if not turn.finished:
                 turn.state, turn.error, turn.finished_at = state, error, time()
-                self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+                self._release_turn_caller(agent.agent_id, turn.turn_id)
 
     async def _flush_stopped(self, agent: AgentRecord) -> None:
         """Persist cancellation that happened before driver startup.
@@ -713,7 +733,12 @@ class SubAgentService:
         try:
             while (
                 turn := next(
-                    (item for item in agent.turns if item.state == AgentState.PENDING),
+                    (
+                        item
+                        for item in agent.turns
+                        if item.state == AgentState.PENDING
+                        and (agent.agent_id, item.turn_id) in self._task_callers
+                    ),
                     None,
                 )
             ) is not None:
@@ -773,16 +798,22 @@ class SubAgentService:
                     # Keep the active turn visible until steering receipts have
                     # retired their queue entries. Waiters must never snapshot
                     # an input that is about to merge into this turn.
-                    deliveries = list(self._deliveries.get(agent.agent_id, {}).values())
-                    if deliveries:
-                        await asyncio.gather(*deliveries, return_exceptions=False)
-                    turn.state, turn.result, turn.error = outcome, result, error
-                    turn.finished_at = time()
-                    self._task_callers.pop((agent.agent_id, turn.turn_id), None)
-                    await self.store.save(agent)
-                    async with self._changed:
-                        self._changed.notify_all()
-                    self.delivery.schedule(agent.scope)
+                    try:
+                        deliveries = list(
+                            self._deliveries.get(agent.agent_id, {}).values()
+                        )
+                        if deliveries:
+                            await asyncio.gather(*deliveries, return_exceptions=False)
+                    finally:
+                        turn.state, turn.result, turn.error = outcome, result, error
+                        turn.finished_at = time()
+                        self._release_turn_caller(agent.agent_id, turn.turn_id)
+                        try:
+                            await self.store.save(agent)
+                        finally:
+                            async with self._changed:
+                                self._changed.notify_all()
+                            self.delivery.schedule(agent.scope)
         finally:
             self._workers.pop(agent.agent_id, None)
             if (
@@ -798,7 +829,11 @@ class SubAgentService:
                     "Execution stopped before this input was processed",
                 )
                 await self.store.save(agent)
-            elif any(item.state == AgentState.PENDING for item in agent.turns):
+            elif any(
+                item.state == AgentState.PENDING
+                and (agent.agent_id, item.turn_id) in self._task_callers
+                for item in agent.turns
+            ):
                 self._schedule(agent, self._callers.get(agent.scope, caller))
 
     async def close(self) -> None:
