@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import cmp_to_key
 from html.parser import HTMLParser
 from pathlib import Path
@@ -19,7 +19,7 @@ import psutil
 from packaging.version import InvalidVersion, Version
 from sqlmodel import col, func, select
 
-from astrbot.core import DEMO_MODE, logger
+from astrbot.core import logger
 from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     get_process_sandbox_status,
 )
@@ -79,11 +79,13 @@ class StatService:
         core_lifecycle: AstrBotCoreLifecycle,
         config: AstrBotConfig,
         *,
+        demo_mode: bool,
         dashboard_static_folder: str | None = None,
     ) -> None:
         self.db_helper = db_helper
         self.core_lifecycle = core_lifecycle
         self.config = config
+        self.demo_mode = demo_mode
         self.dashboard_static_folder = dashboard_static_folder
         self.storage_cleaner = StorageCleaner(config)
 
@@ -94,7 +96,7 @@ class StatService:
         }
 
     async def restart_core(self) -> None:
-        if DEMO_MODE:
+        if self.demo_mode:
             raise StatServiceError(
                 "You are not permitted to do this operation in demo mode"
             )
@@ -117,7 +119,7 @@ class StatService:
             self.config,
         )
         if password_change_required:
-            return not DEMO_MODE
+            return not self.demo_mode
 
         storage_upgraded = await is_password_storage_upgraded(
             self.db_helper,
@@ -130,7 +132,7 @@ class StatService:
         password = get_dashboard_password_hash(self.config, upgraded=True)
         return (
             username == "astrbot" and is_default_dashboard_password(password)
-        ) and not DEMO_MODE
+        ) and not self.demo_mode
 
     async def get_version(self) -> dict:
         if is_desktop_session_auth_enabled():
@@ -263,8 +265,8 @@ class StatService:
             ):
                 end = start + timedelta(days=1)
                 # Platform counters use local timestamps; provider records use UTC.
-                start_utc = start.astimezone(timezone.utc).replace(tzinfo=None)
-                end_utc = end.astimezone(timezone.utc).replace(tzinfo=None)
+                start_utc = start.astimezone(UTC).replace(tzinfo=None)
+                end_utc = end.astimezone(UTC).replace(tzinfo=None)
                 messages = (
                     await session.execute(
                         select(func.coalesce(func.sum(PlatformStat.count), 0)).where(
@@ -343,12 +345,16 @@ class StatService:
                     platform_result = await session.execute(
                         select(PlatformStat)
                         .where(PlatformStat.timestamp >= window_start)
-                        .order_by(col(PlatformStat.timestamp)),
+                        .order_by(col(PlatformStat.timestamp), col(PlatformStat.id)),
                     )
-                    # Convert to (epoch_seconds, count, platform_id) tuples once.
                     rows = [
-                        (int(r.timestamp.timestamp()), r.count, r.platform_id)
-                        for r in platform_result.scalars().all()
+                        (
+                            int(row.timestamp.timestamp()),
+                            row.count,
+                            row.platform_id,
+                            row.platform_type,
+                        )
+                        for row in platform_result.scalars().all()
                     ]
                     total_messages = (
                         await session.execute(
@@ -367,8 +373,11 @@ class StatService:
                     message_time_based_stats.append([bucket_end, cnt])
 
                 per_platform: dict[str, int] = defaultdict(int)
-                for _, count, platform_id in rows:
+                platform_type_by_id: dict[str, str] = {}
+                for _, count, platform_id, platform_type in rows:
                     per_platform[platform_id] += count
+                    # The last row for an instance supplies its most recent type.
+                    platform_type_by_id[platform_id] = platform_type
                 result.update(
                     {
                         "message_count": total_messages,
@@ -376,6 +385,7 @@ class StatService:
                         "platform": [
                             {
                                 "name": platform_id,
+                                "platform_type": platform_type_by_id[platform_id],
                                 "count": count,
                                 "timestamp": int(window_start.timestamp()),
                             }
@@ -393,46 +403,46 @@ class StatService:
                     0, int(time.time()) - self.core_lifecycle.start_time
                 )
 
-            if "process" in requested:
-                process = psutil.Process()
-                process_cpu = await asyncio.to_thread(process.cpu_percent, 0.5)
-                cpu_percent = process_cpu / (psutil.cpu_count() or 1)
-                result.update(
-                    {
-                        "running": self.get_running_time_components(uptime_seconds),
-                        "start_time": self.core_lifecycle.start_time,
-                        "cpu_percent": round(cpu_percent, 1),
-                        "memory": {
-                            "process": process.memory_info().rss >> 20,
-                            "system": memory.total >> 20,
-                        },
-                        "thread_count": threading.active_count(),
-                    }
-                )
-
-            if "system" in requested:
-                try:
-                    # psutil's Windows extension requires a string rather than a Path.
-                    disk = await asyncio.to_thread(
-                        psutil.disk_usage, str(Path(get_astrbot_data_path()))
+                if "process" in requested:
+                    process = psutil.Process()
+                    process_cpu = await asyncio.to_thread(process.cpu_percent, 0.5)
+                    cpu_percent = process_cpu / (psutil.cpu_count() or 1)
+                    result.update(
+                        {
+                            "running": self.get_running_time_components(uptime_seconds),
+                            "start_time": self.core_lifecycle.start_time,
+                            "cpu_percent": round(cpu_percent, 1),
+                            "memory": {
+                                "process": process.memory_info().rss >> 20,
+                                "system": memory.total >> 20,
+                            },
+                            "thread_count": threading.active_count(),
+                        }
                     )
-                    disk_usage = {
-                        "used": disk.used,
-                        "total": disk.total,
-                        "percent": disk.percent,
+
+                if "system" in requested:
+                    try:
+                        # psutil's Windows extension requires a string rather than a Path.
+                        disk = await asyncio.to_thread(
+                            psutil.disk_usage, str(Path(get_astrbot_data_path()))
+                        )
+                        disk_usage = {
+                            "used": disk.used,
+                            "total": disk.total,
+                            "percent": disk.percent,
+                        }
+                    except OSError:
+                        disk_usage = None
+                    result["system"] = {
+                        "uptime_seconds": uptime_seconds,
+                        "cpu_percent": await asyncio.to_thread(psutil.cpu_percent, 0.1),
+                        "memory": {
+                            "used": memory.total - memory.available,
+                            "total": memory.total,
+                            "percent": memory.percent,
+                        },
+                        "disk": disk_usage,
                     }
-                except OSError:
-                    disk_usage = None
-                result["system"] = {
-                    "uptime_seconds": uptime_seconds,
-                    "cpu_percent": await asyncio.to_thread(psutil.cpu_percent, 0.1),
-                    "memory": {
-                        "used": memory.total - memory.available,
-                        "total": memory.total,
-                        "percent": memory.percent,
-                    },
-                    "disk": disk_usage,
-                }
 
             if "instances" in requested:
                 plugins = self.core_lifecycle.star_context.get_all_stars()
@@ -462,15 +472,15 @@ class StatService:
     @staticmethod
     def _ensure_aware_utc(value: datetime) -> datetime:
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     async def get_provider_token_stats(self, days: int) -> dict:
         try:
             if days not in (1, 3, 7):
                 days = 1
 
-            local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+            local_tz = datetime.now().astimezone().tzinfo or UTC
             now_local = datetime.now(local_tz)
             range_start_local = (now_local - timedelta(days=days)).replace(
                 minute=0, second=0, microsecond=0
@@ -479,7 +489,7 @@ class StatService:
                 hour=0, minute=0, second=0, microsecond=0
             )
             query_start_local = min(range_start_local, today_start_local)
-            query_start_utc = query_start_local.astimezone(timezone.utc)
+            query_start_utc = query_start_local.astimezone(UTC)
 
             async with self.db_helper.get_db() as session:
                 result = await session.execute(

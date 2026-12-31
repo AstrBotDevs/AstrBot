@@ -31,12 +31,12 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core import sp
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import (
     decode_button_callback,
     encode_button_callback_async,
 )
+from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
 from astrbot.core.utils.media_utils import (
@@ -78,7 +78,7 @@ class MyEventHandler(dingtalk_stream.EventHandler):
 
 
 @register_platform_adapter(
-    "dingtalk", "钉钉机器人官方 API 适配器", support_streaming_message=True
+    "dingtalk", "钉钉机器人官方 API 适配器", support_streaming_message=False
 )
 class DingtalkPlatformAdapter(Platform):
     def __init__(
@@ -185,7 +185,7 @@ class DingtalkPlatformAdapter(Platform):
             name="dingtalk",
             description="钉钉机器人官方 API 适配器",
             id=cast(str, self.config.get("id")),
-            support_streaming_message=True,
+            support_streaming_message=False,
             support_proactive_message=True,
         )
 

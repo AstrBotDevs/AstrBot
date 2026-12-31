@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TypeAlias
 from urllib.parse import unquote, urlparse, urlsplit
 from urllib.request import url2pathname
+from uuid import uuid4
 
 from aiohttp import ClientError
 from PIL import Image as PILImage
@@ -72,6 +73,7 @@ MEDIA_MIME_EXTENSIONS = {
 
 # Magic-byte prefixes for O(1) image MIME sniffing; unknown headers fall
 # back to the caller-provided default instead of decoding the file.
+_IMAGE_HEADER_SIZE = 32
 _IMAGE_MAGIC_MIME_TYPES = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -92,6 +94,7 @@ AUDIO_FORMAT_MIME_TYPES = {
     "amr": "audio/amr",
     "flac": "audio/flac",
     "mp3": "audio/mp3",
+    "mp4": "audio/mp4",
     "ogg": "audio/ogg",
     "opus": "audio/opus",
     "silk": "audio/silk",
@@ -123,7 +126,15 @@ Examples:
 
 
 @dataclass(slots=True)
-class ResolvedMediaData:
+class _MediaDataFields:
+    """Keep the public constructor, equality and serialization based on raw data."""
+
+    base64_data: str
+    mime_type: str
+    format: str | None = None
+
+
+class ResolvedMediaData(_MediaDataFields):
     """Base64 media bytes plus the metadata needed by provider payloads.
 
     Attributes:
@@ -132,9 +143,19 @@ class ResolvedMediaData:
         format: Optional normalized media format, such as ``wav`` for audio.
     """
 
-    base64_data: str
-    mime_type: str
-    format: str | None = None
+    __slots__ = ("_data",)
+
+    @property
+    def base64_data(self) -> str:
+        """Split a verified inline URL only when a caller needs the bare payload."""
+        if self._data.startswith("data:"):
+            # Keep just one representation, even after repeated raw reads.
+            self._data = self._data[self._data.index(",") + 1 :]
+        return self._data
+
+    @base64_data.setter
+    def base64_data(self, value: str) -> None:
+        self._data = value
 
     def to_bytes(self) -> bytes:
         """Decode the base64 payload, accepting missing padding."""
@@ -145,7 +166,10 @@ class ResolvedMediaData:
 
     def to_data_url(self) -> str:
         """Return a ``data:<mime>;base64,...`` URL for multimodal providers."""
-        return f"data:{self.mime_type};base64,{self.base64_data}"
+        prefix = f"data:{self.mime_type};base64,"
+        if self._data.startswith(prefix):
+            return self._data
+        return prefix + self.base64_data
 
 
 @dataclass(slots=True)
@@ -287,18 +311,19 @@ def _temp_media_path(media_type: str, suffix: str) -> Path:
 
 def _parse_base64_data_uri(data_uri: str) -> tuple[str | None, bytes]:
     """Parse a base64 data URI and return ``(mime_type, decoded_bytes)``."""
-    header, separator, payload = data_uri.partition(",")
-    if not separator or not header.lower().startswith("data:"):
+    separator = data_uri.find(",")
+    if separator < 0 or data_uri[:5].lower() != "data:":
         raise ValueError("invalid data URI")
 
-    header_body = header[5:]
+    header_body = data_uri[5:separator]
     header_parts = header_body.split(";") if header_body else []
     mime_type = header_parts[0].strip() if header_parts and header_parts[0] else None
     if not any(part.lower() == "base64" for part in header_parts[1:]):
         raise ValueError("data URI is not base64 encoded")
 
     return mime_type, _decode_base64_payload(
-        payload,
+        data_uri,
+        offset=separator + 1,
         error_message="invalid base64 data URI payload",
     )
 
@@ -308,14 +333,16 @@ def _decode_base64_payload(
     *,
     error_message: str,
     validate: bool = False,
+    offset: int = 0,
 ) -> bytes:
     """Decode a base64 payload while tolerating omitted padding.
 
     Args:
-        payload: Base64 payload without a data URI header.
+        payload: Base64 payload, optionally prefixed by a URI header.
         error_message: Message to use when decoding fails.
         validate: Whether to ask ``base64.b64decode`` to reject non-base64
             characters.
+        offset: Payload start, to avoid copying the complete encoded input.
 
     Returns:
         Decoded bytes.
@@ -323,7 +350,26 @@ def _decode_base64_payload(
     Raises:
         ValueError: Raised when the payload cannot be decoded.
     """
-    payload = "".join(payload.split())
+    # CPython holds the GIL during b64decode, even on a worker thread.
+    # Decode complete quartets in small batches. Keep the permissive decoder
+    # below for whitespace, non-alphabet characters and unusual padding.
+    chunk_size = 512 * 1024
+    if len(payload) - offset > chunk_size:
+        with io.BytesIO() as decoded:
+            for start in range(offset, len(payload), chunk_size):
+                block = payload[start : start + chunk_size]
+                if start + chunk_size < len(payload) and "=" in block:
+                    break
+                if len(block) % 4:
+                    block += "=" * (-len(block) % 4)
+                try:
+                    decoded.write(base64.b64decode(block, validate=True))
+                except ValueError:
+                    break
+            else:
+                return decoded.getvalue()
+
+    payload = "".join(payload[offset:].split())
     missing_padding = len(payload) % 4
     if missing_padding:
         payload += "=" * (4 - missing_padding)
@@ -426,10 +472,10 @@ def detect_image_mime_type(
 
     try:
         if isinstance(image_source, bytes):
-            header = image_source[:32]
+            header = image_source[:_IMAGE_HEADER_SIZE]
         else:
             with open(image_source, "rb") as image_file:
-                header = image_file.read(32)
+                header = image_file.read(_IMAGE_HEADER_SIZE)
     except OSError:
         return default_mime_type
 
@@ -442,6 +488,39 @@ def detect_image_mime_type(
         if header.startswith(magic):
             return mime_type
     return default_mime_type
+
+
+def _canonical_image_data_url_mime(ref: str) -> str | None:
+    """Identify inline images that would survive resolution byte for byte.
+
+    Args:
+        ref: Potential image data URL from a request or persisted history.
+
+    Returns:
+        The verified MIME type, or None if normal resolution is needed.
+    """
+    if not ref.startswith("data:image/"):
+        return None
+    # Scan the alphabet without slicing the full payload or caching the URL.
+    match = re.fullmatch(
+        r"data:image/[a-z0-9.+-]++;base64,([A-Za-z0-9+/]++={0,2})", ref
+    )
+    if not match:
+        return None
+    start = match.start(1)
+    if (len(ref) - start) % 4:
+        return None
+    # Only the final quartet can contain non-canonical padding bits.
+    if (
+        ref.endswith("=")
+        and base64.b64encode(base64.b64decode(ref[-4:])).decode() != ref[-4:]
+    ):
+        return None
+    # Decode only enough complete base64 quartets for the MIME sniffer.
+    header_chars = 4 * ((_IMAGE_HEADER_SIZE + 2) // 3)
+    header = base64.b64decode(ref[start : start + header_chars])
+    mime = detect_image_mime_type(header, default_mime_type=None)
+    return mime if mime and ref.startswith(f"data:{mime};base64,") else None
 
 
 async def detect_image_mime_type_async(
@@ -472,6 +551,65 @@ def _guess_mime_type(path: Path, fallback: str | None = None) -> str | None:
     return mimetypes.guess_type(path.name)[0] or fallback
 
 
+_BASE64_AUDIO_HEADER_CHARS = 64
+"""Base64 characters decoded for audio header sniffing (about 48 bytes)."""
+
+
+def detect_audio_mime_type(
+    data: bytes | None,
+    *,
+    default_mime_type: str = "audio/mpeg",
+) -> str:
+    """Detect an audio MIME type by sniffing the payload header.
+
+    Only the first bytes of the payload are inspected, so detection cost and
+    memory stay constant regardless of the payload size.
+
+    Args:
+        data: Encoded audio bytes, or ``None`` when no payload is available.
+        default_mime_type: MIME type to return when detection fails.
+
+    Returns:
+        The detected MIME type, or ``default_mime_type`` when the header does
+        not match a known audio format.
+    """
+
+    header = (data or b"")[:64]
+    format_name = _detect_audio_format_from_header(header)
+    if format_name == "mp3":
+        # ``audio/mp3`` is a legacy alias; emit the registered type.
+        return "audio/mpeg"
+    return AUDIO_FORMAT_MIME_TYPES.get(format_name, default_mime_type)
+
+
+def detect_audio_mime_type_from_base64(
+    base64_data: str | None,
+    *,
+    default_mime_type: str = "audio/mpeg",
+) -> str:
+    """Detect an audio MIME type from the leading base64 characters.
+
+    Decoding only the head keeps large payloads from being materialized twice.
+
+    Args:
+        base64_data: Raw base64 payload without a ``data:`` URI prefix.
+        default_mime_type: MIME type to return when detection fails.
+
+    Returns:
+        The detected MIME type, or ``default_mime_type`` when the header does
+        not match a known audio format.
+    """
+
+    prefix = (base64_data or "")[:_BASE64_AUDIO_HEADER_CHARS]
+    if not prefix:
+        return default_mime_type
+    try:
+        header = base64.b64decode(prefix + "=" * (-len(prefix) % 4))
+    except (binascii.Error, ValueError):
+        return default_mime_type
+    return detect_audio_mime_type(header, default_mime_type=default_mime_type)
+
+
 def _cleanup_paths(cleanup_paths: list[Path] | None) -> None:
     """Best-effort cleanup for temporary files created by the resolver."""
     for cleanup_path in cleanup_paths or []:
@@ -479,6 +617,24 @@ def _cleanup_paths(cleanup_paths: list[Path] | None) -> None:
             cleanup_path.unlink(missing_ok=True)
         except Exception as exc:
             logger.warning("Failed to cleanup %s: %s", cleanup_path, exc)
+
+
+async def _write_inline_media(path: Path, data: bytes) -> None:
+    """Finish the pending file write before cleaning up on cancellation.
+
+    Args:
+        path: New resolver-owned temporary path.
+        data: Decoded media payload.
+    """
+    write = asyncio.create_task(asyncio.to_thread(path.write_bytes, data))
+    try:
+        await asyncio.shield(write)
+    except (Exception, asyncio.CancelledError):
+        try:
+            await write
+        finally:
+            _cleanup_paths([path])
+        raise
 
 
 async def _materialize_media_ref(
@@ -524,23 +680,26 @@ async def _materialize_media_ref(
         cleanup_paths.append(target_path)
         try:
             await download_file(media_ref, str(target_path))
+            mime_type = _guess_mime_type(target_path)
+            if media_type == "image":
+                detected_mime_type = await detect_image_mime_type_async(
+                    target_path,
+                    default_mime_type=None,
+                )
+                if detected_mime_type:
+                    mime_type = detected_mime_type
+                    detected_suffix = _extension_from_mime_type(detected_mime_type)
+                    if (
+                        detected_suffix
+                        and target_path.suffix.lower() != detected_suffix
+                    ):
+                        detected_path = _temp_media_path("image", detected_suffix)
+                        target_path.rename(detected_path)
+                        cleanup_paths[-1] = detected_path
+                        target_path = detected_path
         except (Exception, asyncio.CancelledError):
             _cleanup_paths(cleanup_paths)
             raise
-        mime_type = _guess_mime_type(target_path)
-        if media_type == "image":
-            detected_mime_type = await detect_image_mime_type_async(
-                target_path,
-                default_mime_type=None,
-            )
-            if detected_mime_type:
-                mime_type = detected_mime_type
-                detected_suffix = _extension_from_mime_type(detected_mime_type)
-                if detected_suffix and target_path.suffix.lower() != detected_suffix:
-                    detected_path = _temp_media_path("image", detected_suffix)
-                    await asyncio.to_thread(target_path.rename, detected_path)
-                    cleanup_paths[-1] = detected_path
-                    target_path = detected_path
         return _LocalMediaFile(
             path=target_path,
             mime_type=mime_type,
@@ -566,7 +725,9 @@ async def _materialize_media_ref(
         return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
     if media_ref.startswith("data:"):
-        mime_type, media_bytes = _parse_base64_data_uri(media_ref)
+        mime_type, media_bytes = await asyncio.to_thread(
+            _parse_base64_data_uri, media_ref
+        )
         target_suffix = _extension_from_mime_type(mime_type) or suffix
         if media_type == "image" and target_suffix == suffix:
             detected_mime_type = await detect_image_mime_type_async(
@@ -578,11 +739,7 @@ async def _materialize_media_ref(
                 target_suffix = _extension_from_mime_type(detected_mime_type) or suffix
         target_path = _temp_media_path(media_type, target_suffix)
         cleanup_paths.append(target_path)
-        try:
-            await asyncio.to_thread(target_path.write_bytes, media_bytes)
-        except Exception:
-            _cleanup_paths(cleanup_paths)
-            raise
+        await _write_inline_media(target_path, media_bytes)
         return _LocalMediaFile(
             path=target_path,
             mime_type=mime_type,
@@ -590,8 +747,10 @@ async def _materialize_media_ref(
         )
 
     if media_ref.startswith("base64://"):
-        media_bytes = _decode_base64_payload(
-            media_ref.removeprefix("base64://"),
+        media_bytes = await asyncio.to_thread(
+            _decode_base64_payload,
+            media_ref,
+            offset=len("base64://"),
             error_message="invalid base64 media payload",
         )
         mime_type = None
@@ -604,11 +763,7 @@ async def _materialize_media_ref(
             target_suffix = _extension_from_mime_type(mime_type) or suffix
         target_path = _temp_media_path(media_type, target_suffix)
         cleanup_paths.append(target_path)
-        try:
-            await asyncio.to_thread(target_path.write_bytes, media_bytes)
-        except Exception:
-            _cleanup_paths(cleanup_paths)
-            raise
+        await _write_inline_media(target_path, media_bytes)
         return _LocalMediaFile(
             path=target_path,
             mime_type=mime_type,
@@ -627,11 +782,11 @@ async def _materialize_media_ref(
             raise ValueError(f"media reference is not a regular file: {media_ref}")
         return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
-    compact_media_ref = "".join(media_ref.split())
-    if compact_media_ref:
+    if media_ref and not media_ref.isspace():
         try:
-            media_bytes = _decode_base64_payload(
-                compact_media_ref,
+            media_bytes = await asyncio.to_thread(
+                _decode_base64_payload,
+                media_ref,
                 error_message="invalid bare base64 media payload",
                 validate=True,
             )
@@ -648,11 +803,7 @@ async def _materialize_media_ref(
                 target_suffix = _extension_from_mime_type(mime_type) or suffix
             target_path = _temp_media_path(media_type, target_suffix)
             cleanup_paths.append(target_path)
-            try:
-                await asyncio.to_thread(target_path.write_bytes, media_bytes)
-            except Exception:
-                _cleanup_paths(cleanup_paths)
-                raise
+            await _write_inline_media(target_path, media_bytes)
             return _LocalMediaFile(
                 path=target_path,
                 mime_type=mime_type,
@@ -673,6 +824,116 @@ async def _materialize_media_ref(
         describe_media_ref(media_ref),
     )
     return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
+
+
+@dataclass(frozen=True, slots=True)
+class MediaReference:
+    """Metadata fixed when an input is first exposed, before any later reads."""
+
+    id: str
+    filename: str | None
+    media_type: str | None
+    size: int | None
+
+
+@dataclass(slots=True, eq=False)
+class EventMedia:
+    """Share a single input and its conversions for the lifetime of one event."""
+
+    source: str = field(repr=False)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    path: Path | None = None
+    mime_type: str | None = None
+    audio_variants: dict[str, Path] = field(default_factory=dict)
+    local_stat: os.stat_result | None = None
+    reference: MediaReference | None = None
+    published: bool = False
+    preserve_on_handoff: bool = False
+
+
+class EventMediaStore:
+    """Index inbound media by source and resolved path within one event."""
+
+    __slots__ = ("_sources", "references")
+
+    def __init__(self) -> None:
+        self._sources: dict[str, EventMedia] = {}
+        # Keep caller-visible IDs separate from potentially untrusted source strings.
+        self.references: dict[str, EventMedia] = {}
+
+    def register(self, source: str, *, preserve_on_handoff: bool = False) -> EventMedia:
+        """Register an input without accessing its contents.
+
+        Args:
+            source: File path, URL or inline media from a message component.
+            preserve_on_handoff: Keep the caller's usual to_path() ownership
+                for newly registered sources. Existing ownership takes precedence.
+
+        Returns:
+            The shared entry for this source.
+        """
+        source = file_uri_to_path(source)
+        if (entry := self._sources.get(source)) is None:
+            self._sources[source] = entry = EventMedia(
+                source, preserve_on_handoff=preserve_on_handoff
+            )
+        return entry
+
+    def get(self, source: str) -> EventMedia | None:
+        """Look up an input without registering outgoing or standalone media.
+
+        Args:
+            source: Original source or a resolved local path.
+
+        Returns:
+            The matching entry, if registered.
+        """
+        return self._sources.get(file_uri_to_path(source))
+
+    def bind(self, entry: EventMedia, path: Path, mime_type: str | None) -> None:
+        """Keep a source reusable after a component switches to its local path.
+
+        Args:
+            entry: Original input and its converted variants.
+            path: Resolved file, possibly borrowed from a platform.
+            mime_type: Detected or declared content type.
+        """
+        entry.path = path
+        entry.mime_type = mime_type
+        entry.audio_variants.clear()
+        self._sources[str(path)] = entry
+
+    def expose(
+        self,
+        entry: EventMedia,
+        *,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> MediaReference:
+        """Issue a stable reference or share it with a waiting event.
+
+        Args:
+            entry: Validated input, published result or matched follow-up.
+            filename: Display name available before reading the file.
+            media_type: Declared MIME type, if known.
+
+        Returns:
+            The original snapshot even if a later read revealed more metadata.
+        """
+        if entry.reference is None:
+            entry.reference = MediaReference(
+                id=f"evt_{uuid4().hex}",
+                filename=filename,
+                media_type=media_type,
+                size=entry.local_stat.st_size if entry.local_stat else None,
+            )
+        self.references[entry.reference.id] = entry
+        return entry.reference
+
+    def clear(self) -> None:
+        """Expire all entries, including aliases held by in-flight readers."""
+        self._sources.clear()
+        self.references.clear()
 
 
 class MediaResolver:
@@ -709,19 +970,97 @@ class MediaResolver:
         *,
         target_format: str | None = None,
         preserve_mp3: bool = False,
+        keep_path: bool = False,
     ) -> ResolvedMediaFile:
         """Materialize the source and apply media-type-specific conversion.
 
         For audio, ``target_format`` controls the output format, including the
-        QQ / Wechat / Wecom ``tencent_silk`` upload format. When it is not set, audio
-        resolves to WAV unless ``preserve_mp3`` is true and the source already
-        appears to be MP3.
+        QQ / Wechat / Wecom ``tencent_silk`` upload format. When it is not set,
+        audio resolves to WAV unless ``preserve_mp3`` is true and the payload
+        itself is MP3, which is detected from the magic bytes rather than from
+        the file name (``base64://`` payloads and suffix-less CDN URLs carry no
+        usable extension).
         """
-        local_file = await _materialize_media_ref(
-            self.media_ref,
-            media_type=self.media_type,
-            default_suffix=self.default_suffix,
-        )
+        from astrbot.core.platform.astr_message_event import current_message_event
+
+        event = current_message_event.get()
+        source = self.media_ref
+        if event is None or (entry := event._media.get(source)) is None:
+            local_file = await _materialize_media_ref(
+                self.media_ref,
+                media_type=self.media_type,
+                default_suffix=self.default_suffix,
+            )
+            return await self._convert_file(local_file, target_format, preserve_mp3)
+
+        # Only inbound sources opt in. Standalone resolves and outgoing files
+        # retain their caller-owned as_path()/to_path() lifetime.
+        async with entry.lock:
+            if event._media.get(source) is not entry:
+                raise ValueError("Media event has expired")
+            if entry.path is None or not entry.path.is_file():
+                local_file = await _materialize_media_ref(
+                    self.media_ref,
+                    media_type=self.media_type,
+                    default_suffix=self.default_suffix,
+                )
+                if event._media.get(source) is not entry:
+                    _cleanup_paths(local_file.cleanup_paths)
+                    raise ValueError("Media event has expired")
+                for path in local_file.cleanup_paths:
+                    event.track_temporary_local_file(str(path.resolve()))
+                event._media.bind(
+                    entry, local_file.path.resolve(), local_file.mime_type
+                )
+
+            # The converter may dispose of intermediate files. It borrows the
+            # original so cancellation or a second format cannot delete it.
+            assert entry.path is not None
+            resolved = await self._convert_file(
+                _LocalMediaFile(entry.path, entry.mime_type),
+                target_format,
+                preserve_mp3,
+                entry,
+            )
+            if event._media.get(source) is not entry:
+                resolved.cleanup()
+                raise ValueError("Media event has expired")
+            for path in resolved.cleanup_paths:
+                event.track_temporary_local_file(str(path.resolve()))
+            if resolved.cleanup_paths:
+                resolved.path = resolved.path.resolve()
+            resolved.detach()
+            # Observing an input through the Bridge must not shorten the lifetime
+            # of a path handed to Core. Borrowed reads stay event-scoped.
+            if keep_path and entry.preserve_on_handoff and source == entry.source:
+                event.untrack_temporary_local_file(str(resolved.path))
+            # Adapters can announce a file before it exists. Allow later retries.
+            if (
+                self.media_type == "audio"
+                and resolved.format
+                and resolved.path.is_file()
+            ):
+                entry.audio_variants[resolved.format] = resolved.path
+            return resolved
+
+    async def _convert_file(
+        self,
+        local_file: _LocalMediaFile,
+        target_format: str | None,
+        preserve_mp3: bool,
+        entry: EventMedia | None = None,
+    ) -> ResolvedMediaFile:
+        """Convert a resolved input while tracking only files owned by this call.
+
+        Args:
+            local_file: Source with its owned temporary paths.
+            target_format: Optional explicit audio format.
+            preserve_mp3: Keep MP3 input if no format was requested.
+            entry: Optional event cache for previously converted audio.
+
+        Returns:
+            The converted media and any files requiring cleanup.
+        """
         cleanup_paths = list(local_file.cleanup_paths)
         resolved_path = local_file.path
         mime_type = local_file.mime_type or _guess_mime_type(resolved_path)
@@ -730,12 +1069,26 @@ class MediaResolver:
         try:
             if self.media_type == "audio":
                 audio_format = target_format
+                detected_source_format = ""
                 if not audio_format:
-                    audio_format = (
-                        "mp3" if preserve_mp3 and resolved_format == "mp3" else "wav"
-                    )
+                    if preserve_mp3:
+                        detected_source_format = await asyncio.to_thread(
+                            _get_audio_magic_type, str(resolved_path)
+                        )
+                        audio_format = (
+                            "mp3" if detected_source_format == "mp3" else "wav"
+                        )
+                    else:
+                        audio_format = "wav"
 
-                if audio_format == "tencent_silk":
+                # Explicit WAV, default audio and non-MP3 Record exports all
+                # need the same output. Cache by format after probing the input.
+                cached = entry.audio_variants.get(audio_format) if entry else None
+                if detected_source_format == "mp3":
+                    resolved_path = local_file.path
+                elif cached is not None and cached.is_file():
+                    resolved_path = cached
+                elif audio_format == "tencent_silk":
                     intermediate_cleanup_paths = list(cleanup_paths)
                     silk_path = _temp_media_path("audio", ".silk")
                     try:
@@ -749,15 +1102,13 @@ class MediaResolver:
                             raise ValueError(
                                 "Tencent Silk conversion returned empty duration"
                             )
-                    except Exception:
+                    except (Exception, asyncio.CancelledError):
                         _cleanup_paths([*intermediate_cleanup_paths, silk_path])
                         raise
 
                     _cleanup_paths(intermediate_cleanup_paths)
                     cleanup_paths = [silk_path]
                     resolved_path = silk_path
-                    resolved_format = audio_format
-                    mime_type = AUDIO_FORMAT_MIME_TYPES[resolved_format]
                 else:
                     if audio_format == "wav":
                         converted_audio_path = Path(
@@ -776,11 +1127,9 @@ class MediaResolver:
                     if converted_audio_path != resolved_path:
                         cleanup_paths.append(converted_audio_path)
                     resolved_path = converted_audio_path
-                    resolved_format = audio_format
-                    mime_type = AUDIO_FORMAT_MIME_TYPES.get(
-                        resolved_format, "audio/wav"
-                    )
-        except Exception:
+                resolved_format = audio_format
+                mime_type = AUDIO_FORMAT_MIME_TYPES.get(resolved_format, "audio/wav")
+        except (Exception, asyncio.CancelledError):
             _cleanup_paths(cleanup_paths)
             raise
 
@@ -830,6 +1179,7 @@ class MediaResolver:
         resolved = await self._resolve_path(
             target_format=target_format,
             preserve_mp3=preserve_mp3,
+            keep_path=True,
         )
         resolved.detach()
         return str(resolved.path.resolve())
@@ -875,20 +1225,29 @@ class MediaResolver:
             strict: Raise on invalid or unreadable media instead of returning
                 ``None`` where the resolver can safely ignore the reference.
             target_format: Optional output format for audio conversion.
-            preserve_mp3: Keep existing MP3 audio as MP3 when no target format is
-                provided; otherwise audio defaults to WAV.
+            preserve_mp3: Keep MP3 payloads in their original container when no
+                target format is provided. The format is detected from the payload
+                magic bytes, so ``base64://`` payloads and suffix-less URLs are
+                handled correctly; other audio is converted to WAV.
             default_mime_type: Fallback MIME type for legacy image base64 payloads
                 whose bytes cannot be identified.
         """
         if self.media_type == "image":
+            if mime_type := _canonical_image_data_url_mime(self.media_ref):
+                return ResolvedMediaData(
+                    base64_data=self.media_ref, mime_type=mime_type
+                )
             # Resolve outside as_path(): an image reference that cannot be
             # materialized must degrade to None in non-strict mode, which payload
             # assembly relies on to skip bad image refs.
             try:
                 resolved = await self._resolve_path(target_format=target_format)
-            except (OSError, ValueError) as exc:
-                # ValueError covers non-regular sources, which is_recoverable_image_error
-                # already treats as skippable.
+            except Exception as exc:  # noqa: BLE001
+                # Declared-recoverable image errors are not limited to OSError
+                # and ValueError: DownloadFileHTTPError and aiohttp ClientError
+                # are RuntimeError subclasses, and image sniffing can raise
+                # SyntaxError, EOFError or struct.error. Anything outside that
+                # set still propagates, strict or not.
                 if strict or not is_recoverable_image_error(exc):
                     raise
                 return None
@@ -914,10 +1273,15 @@ class MediaResolver:
                 is_remote_or_data_ref = self.media_ref.startswith(
                     ("http://", "https://", "data:")
                 ) or is_file_uri(self.media_ref)
-                if not is_legacy_base64_ref and not is_remote_or_data_ref:
+                if (
+                    not mime_type
+                    and not is_legacy_base64_ref
+                    and not is_remote_or_data_ref
+                ):
                     try:
-                        _decode_base64_payload(
-                            "".join(self.media_ref.split()),
+                        await asyncio.to_thread(
+                            _decode_base64_payload,
+                            self.media_ref,
                             error_message="invalid bare base64 media payload",
                             validate=True,
                         )
@@ -1051,6 +1415,21 @@ def is_recoverable_image_error(error: Exception) -> bool:
 
 MODEL_IMAGE_MAX_BYTES = 512 * 1024
 """Model input image files must be strictly smaller than this limit."""
+
+
+def model_image_max_size(provider_settings: dict) -> int:
+    """Resolve the same size limit for input and tool images.
+
+    Args:
+        provider_settings: Effective provider settings for this request.
+
+    Returns:
+        The normalized longest edge in pixels.
+    """
+    options = provider_settings.get("image_compress_options")
+    return normalize_model_image_max_size(
+        options.get("max_size") if isinstance(options, dict) else None
+    )
 
 
 def normalize_model_image_max_size(value: object) -> int:
@@ -1359,9 +1738,10 @@ async def resolve_audio_ref_to_base64_data(
 ) -> ResolvedMediaData:
     """Resolve an audio reference to base64 data.
 
-    Audio is converted to WAV by default. Pass preserve_mp3=True for legacy
-    provider payloads that intentionally keep MP3 input unchanged.
-    ``target_format`` overrides both defaults when provided.
+    Audio is converted to WAV by default. Pass ``preserve_mp3=True`` for payloads
+    that intentionally keep MP3 input unchanged (detected from the magic bytes,
+    so references without a usable file name work too); ``target_format``
+    overrides both defaults when provided.
     """
 
     audio_data = await MediaResolver(
@@ -1899,8 +2279,62 @@ async def ensure_jpeg(image_path: str, output_path: str | None = None) -> str:
         raise
 
 
-def _get_audio_magic_type(audio_path: str) -> str:
+def _detect_audio_format_from_header(header: bytes) -> str:
     """Detect common audio formats from magic bytes.
+
+    Args:
+        header: Leading bytes of an audio payload (64 bytes is enough).
+
+    Returns:
+        A normalized format name such as ``wav``, ``mp3``, ``opus``, ``silk``, or
+        an empty string when the type cannot be detected.
+    """
+
+    if len(header) < 12:
+        return ""
+
+    if header[:4] == b"RIFF" and header[8:12] == b"WAVE":
+        return "wav"
+
+    if header[:4] == b"#!AM":
+        return "amr"
+
+    if header[:4] == b"OggS":
+        if b"OpusHead" in header:
+            return "opus"
+        return "ogg"
+
+    if header[:3] == b"fLa":
+        return "flac"
+
+    if header[:3] == b"ID3":
+        return "mp3"
+
+    # MP4 family: the ``ftyp`` box starts at offset 4, and audio-only files use
+    # brands such as ``M4A ``.
+    if header[4:8] == b"ftyp":
+        return "mp4"
+
+    if header.startswith(b"#!SILK_V3"):
+        return "silk"
+
+    # Tencent SILK may have a leading 0x02 or 0x03 marker before the header.
+    if header.startswith((b"\x02#!SILK_V3", b"\x03#!SILK_V3")):
+        return "silk"
+
+    if header[0] == 0xFF:
+        # ADTS AAC and MPEG audio share the 0xFFF sync word; the layer bits in
+        # the second byte tell them apart.
+        if header[1] & 0xF6 == 0xF0:
+            return "aac"
+        if header[1] & 0xE0 == 0xE0:
+            return "mp3"
+
+    return ""
+
+
+def _get_audio_magic_type(audio_path: str) -> str:
+    """Detect common audio formats from a local file's magic bytes.
 
     Args:
         audio_path: Local audio path to inspect.
@@ -1923,37 +2357,7 @@ def _get_audio_magic_type(audio_path: str) -> str:
         )
         return ""
 
-    if len(header) < 12:
-        return ""
-
-    if header[:4] == b"RIFF" and header[8:12] == b"WAVE":
-        return "wav"
-
-    if header[:4] == b"#!AM":
-        return "amr"
-
-    if header[:4] == b"OggS":
-        if b"OpusHead" in header:
-            return "opus"
-        return "ogg"
-
-    if header[:3] == b"fLa":
-        return "flac"
-
-    if header[:3] == b"ID3" or header[:2] == b"\xff\xfb":
-        return "mp3"
-
-    if header[:4] == b"ftyp" and b"mp4" in header[:8]:
-        return "mp4"
-
-    if header.startswith(b"#!SILK_V3"):
-        return "silk"
-
-    # Tencent SILK may have a leading 0x02 or 0x03 marker before the header.
-    if header.startswith((b"\x02#!SILK_V3", b"\x03#!SILK_V3")):
-        return "silk"
-
-    return ""
+    return _detect_audio_format_from_header(header)
 
 
 async def extract_video_cover(

@@ -56,15 +56,19 @@ export type BotConfigRequest = {
 };
 
 export type BotRegistrationRequest = {
-    action: 'start' | 'poll';
+    action: 'start' | 'poll' | 'verify';
     platform_config?: DynamicConfig;
     registration_code?: string;
     device_code?: string;
+    /**
+     * Digits shown by WeChat for the current QR challenge.
+     */
+    verify_code?: string;
     qrcode?: string;
     [key: string]: unknown | string | DynamicConfig;
 };
 
-export type action = 'start' | 'poll';
+export type action = 'start' | 'poll' | 'verify';
 
 export type ChatChunkUploadRequest = {
     upload_id: string;
@@ -285,7 +289,14 @@ export type CronJobPatchRequest = CronJobRequest;
 
 export type CronJobRequest = {
     name?: string;
+    /**
+     * Five-field Cron expression. Empty for interval or one-shot jobs.
+     */
     cron_expression?: string;
+    /**
+     * Fixed elapsed interval in whole minutes, expressed in seconds. Mutually exclusive with cron_expression and run_once=true/run_at. The server persists a UTC interval_anchor_at and first runs one interval after it. Restart and enable/disable preserve this anchor; changing the interval resets it. Send null to clear an interval when switching to Cron or a one-shot schedule. Omitting this field in a patch preserves the existing interval.
+     */
+    interval_seconds?: (number) | null;
     timezone?: string;
     session?: string;
     note?: string;
@@ -298,7 +309,7 @@ export type CronJobRequest = {
     payload?: {
         [key: string]: unknown;
     };
-    [key: string]: unknown | string | boolean;
+    [key: string]: unknown | string | number | boolean;
 };
 
 export type DynamicConfig = {
@@ -330,6 +341,35 @@ export type HTTPValidationError = {
 export type ImMessageRequest = {
     umo: string;
     message: (string | Array<MessagePart>);
+};
+
+export type InstalledPlugin = {
+    name: (string) | null;
+    root_dir_name: (string) | null;
+    activated: boolean;
+    external?: boolean;
+    /**
+     * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+     */
+    failed: boolean;
+    /**
+     * The load error for a failed plugin.
+     */
+    error?: string;
+    /**
+     * The plugin's standalone views.
+     */
+    views?: Array<{
+        name: string;
+        title?: string;
+        description?: string;
+        /**
+         * Signed WebUI image URL for this view. Clients can use it directly as an image source.
+         */
+        icon_url?: string;
+        [key: string]: unknown | string;
+    }>;
+    [key: string]: unknown | string | boolean;
 };
 
 export type JsonSchema = {
@@ -519,8 +559,8 @@ export type PersonaRequest = {
     system_prompt: string;
     begin_dialogs?: Array<(string)>;
     folder_id?: string;
-    tools?: Array<(string)>;
-    skills?: Array<(string)>;
+    tools?: Array<(string | SourceSelectionGroup)> | null;
+    skills?: Array<(string | SourceSelectionGroup)> | null;
     custom_error_message?: string;
     [key: string]: unknown | string;
 };
@@ -545,6 +585,25 @@ export type PluginConfigFileDeleteRequest = {
     path: string;
 };
 
+export type PluginPermissionReview = {
+    runtime_kind: 'in_process' | 'sdk';
+    token: string;
+    name: string;
+    author: string;
+    version: string;
+    previous_version: (string) | null;
+    capabilities: Array<{
+        id: string;
+        type: 'basic' | 'special';
+        required: boolean;
+        granted: boolean;
+        added: boolean;
+        targets: Array<(string)>;
+    }>;
+};
+
+export type runtime_kind = 'in_process' | 'sdk';
+
 export type PluginRepositoryInstallRequest = {
     /**
      * GitHub shorthand, HTTP(S), SSH, or SCP-style Git repository locator.
@@ -556,11 +615,59 @@ export type PluginRepositoryInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
     market_plugin_id?: string;
 };
+
+/**
+ * Timestamps use Unix seconds. Durations use monotonic seconds. Counters reset on plugin reload.
+ */
+export type PluginRuntimeStatus = {
+    kind: 'in_process' | 'sdk';
+    state: 'starting' | 'waiting_connection' | 'waiting_dependency' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
+    started_at: (number) | null;
+    uptime_seconds: (number) | null;
+    calls: {
+        total: number;
+        failed: number;
+        cancelled: number;
+        active: number;
+        oldest: Array<{
+            id: string;
+            operation: string;
+            elapsed_seconds: number;
+        }>;
+    };
+    last_error: {
+        at: number;
+        code: string;
+        operation?: string;
+        invocation_id?: string;
+    } | null;
+    runner?: {
+        transport: 'stdio' | 'websocket';
+        protocol_version: (number) | null;
+        sdk_version: (string) | null;
+        supported_sdk_versions: string;
+        last_heartbeat_at: (number) | null;
+        missed_heartbeats: number;
+        restart_count: number;
+        next_retry_at: (number) | null;
+        last_exit_code: (number) | null;
+    };
+};
+
+export type kind = 'in_process' | 'sdk';
+
+export type state = 'starting' | 'waiting_connection' | 'waiting_dependency' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
+
+export type transport2 = 'stdio' | 'websocket';
 
 export type PluginSourceBindRequest = {
     install_method?: string;
@@ -589,6 +696,10 @@ export type PluginUrlInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
@@ -599,6 +710,14 @@ export type PluginValidateRepoRequest = {
     repository?: string;
     url?: string;
     proxy?: string;
+    /**
+     * Retain the validated package for confirmation instead of only inspecting metadata.
+     */
+    stage?: boolean;
+    download_url?: string;
+    install_method?: string;
+    registry_url?: (string) | null;
+    market_plugin_id?: string;
 };
 
 export type PluginVersionSupportRequest = {
@@ -700,11 +819,30 @@ export type SkillPatchRequest = {
     enabled?: boolean;
     display_name?: string;
     description?: string;
+    resource_key?: string;
 };
 
 export type SkillUploadRequest = {
     file: (Blob | File);
     overwrite?: boolean;
+};
+
+export type SourceSelectionGroup = {
+    kind: 'tool' | 'skill';
+    source: 'plugin' | 'mcp' | 'local' | 'astrbot';
+    source_id?: (string) | null;
+    items: Array<(string)> | null;
+};
+
+export type kind2 = 'tool' | 'skill';
+
+export type source = 'plugin' | 'mcp' | 'local' | 'astrbot';
+
+/**
+ * The package is held for ten minutes.
+ */
+export type StagedPlugin = {
+    permission_review: PluginPermissionReview;
 };
 
 export type StatsDailyUsage = {
@@ -760,6 +898,7 @@ export type T2iTemplateRequest = {
 
 export type ToolPermissionPatch = {
     permission: 'admin' | 'member';
+    resource_key?: string;
 };
 
 export type permission = 'admin' | 'member';
@@ -1926,7 +2065,11 @@ export type ListPluginsData = {
     };
 };
 
-export type ListPluginsResponse = (SuccessEnvelope);
+export type ListPluginsResponse = ({
+    status: "ok";
+    message?: (string) | null;
+    data: Array<InstalledPlugin>;
+});
 
 export type ListPluginsError = unknown;
 
@@ -2093,6 +2236,18 @@ export type UninstallPluginResponse = (SuccessEnvelope);
 
 export type UninstallPluginError = unknown;
 
+export type GetPluginRuntimeData = {
+    path: {
+        plugin_id: string;
+    };
+};
+
+export type GetPluginRuntimeResponse = (((SuccessEnvelope & {
+    data?: PluginRuntimeStatus;
+}) | ErrorEnvelope));
+
+export type GetPluginRuntimeError = unknown;
+
 export type GetPluginConfigData = {
     path: {
         plugin_id: string;
@@ -2242,7 +2397,11 @@ export type UpdatePluginData = {
     };
 };
 
-export type UpdatePluginResponse = (SuccessEnvelope);
+export type UpdatePluginResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type UpdatePluginError = unknown;
 
@@ -2250,7 +2409,11 @@ export type UpdatePluginsData = {
     body: PluginBatchUpdateRequest;
 };
 
-export type UpdatePluginsResponse = (SuccessEnvelope);
+export type UpdatePluginsResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type UpdatePluginsError = unknown;
 
@@ -2266,9 +2429,28 @@ export type ValidatePluginRepoData = {
     body: PluginValidateRepoRequest;
 };
 
-export type ValidatePluginRepoResponse = (SuccessEnvelope);
+export type ValidatePluginRepoResponse = (((SuccessEnvelope & {
+    data?: (StagedPlugin | {
+    name: string;
+    version: string;
+    author?: string;
+    repo?: string;
+    astrbot_version_supported: boolean;
+    astrbot_support_message?: (string) | null;
+});
+}) | ErrorEnvelope));
 
 export type ValidatePluginRepoError = unknown;
+
+export type ValidatePluginUploadData = {
+    body: PluginUploadInstallRequest;
+};
+
+export type ValidatePluginUploadResponse = (((SuccessEnvelope & {
+    data?: StagedPlugin;
+}) | ErrorEnvelope));
+
+export type ValidatePluginUploadError = unknown;
 
 export type ListFailedPluginsResponse = (SuccessEnvelope);
 
@@ -2299,11 +2481,26 @@ export type ReloadFailedPluginResponse = (SuccessEnvelope);
 
 export type ReloadFailedPluginError = unknown;
 
+export type InstallPluginData = {
+    body: {
+        token: string;
+        approve: boolean;
+    };
+};
+
+export type InstallPluginResponse = ((SuccessEnvelope | ErrorEnvelope));
+
+export type InstallPluginError = unknown;
+
 export type InstallPluginFromGithubData = {
     body: PluginRepositoryInstallRequest;
 };
 
-export type InstallPluginFromGithubResponse = (SuccessEnvelope);
+export type InstallPluginFromGithubResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromGithubError = unknown;
 
@@ -2311,7 +2508,11 @@ export type InstallPluginFromGitData = {
     body: PluginRepositoryInstallRequest;
 };
 
-export type InstallPluginFromGitResponse = (SuccessEnvelope);
+export type InstallPluginFromGitResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromGitError = unknown;
 
@@ -2319,7 +2520,11 @@ export type InstallPluginFromUrlData = {
     body: PluginUrlInstallRequest;
 };
 
-export type InstallPluginFromUrlResponse = (SuccessEnvelope);
+export type InstallPluginFromUrlResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromUrlError = unknown;
 
@@ -2327,7 +2532,11 @@ export type InstallPluginFromUploadData = {
     body: PluginUploadInstallRequest;
 };
 
-export type InstallPluginFromUploadResponse = (SuccessEnvelope);
+export type InstallPluginFromUploadResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromUploadError = unknown;
 
@@ -2590,6 +2799,10 @@ export type ListCommandConflictsError = unknown;
 export type ListToolsData = {
     query?: {
         enabled?: boolean;
+        /**
+         * Include saved permissions and disabled-tool entries for unregistered tool names.
+         */
+        include_saved?: boolean;
         origin?: 'plugin' | 'mcp';
     };
 };
@@ -2598,8 +2811,22 @@ export type ListToolsResponse = (SuccessEnvelope);
 
 export type ListToolsError = unknown;
 
+export type DeleteSavedToolSettingsData = {
+    query: {
+        resource_key?: string;
+        tool_name: string;
+    };
+};
+
+export type DeleteSavedToolSettingsResponse = (SuccessEnvelope);
+
+export type DeleteSavedToolSettingsError = unknown;
+
 export type SetToolEnabledData = {
-    body: EnabledPatch;
+    body: {
+        enabled: boolean;
+        resource_key?: string;
+    };
     path: {
         tool_id: string;
     };
@@ -2769,6 +2996,7 @@ export type UpdateSkillByNameData = {
         skill_name: string;
         enabled?: boolean;
         active?: boolean;
+        resource_key?: string;
         [key: string]: unknown | string | boolean;
     };
 };
@@ -2800,6 +3028,10 @@ export type DownloadSkillByNameError = unknown;
 export type ListSkillFilesByNameData = {
     query: {
         path?: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2811,6 +3043,10 @@ export type ListSkillFilesByNameError = unknown;
 export type GetSkillFileByNameData = {
     query: {
         path: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2824,6 +3060,10 @@ export type UpdateSkillFileByNameData = {
         skill_name: string;
         path: string;
         content: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
     };
 };
 
@@ -3157,6 +3397,16 @@ export type RetrieveKnowledgeBaseData = {
 export type RetrieveKnowledgeBaseResponse = (SuccessEnvelope);
 
 export type RetrieveKnowledgeBaseError = unknown;
+
+export type ListKnowledgeTasksData = {
+    path: {
+        kb_id: string;
+    };
+};
+
+export type ListKnowledgeTasksResponse = (SuccessEnvelope);
+
+export type ListKnowledgeTasksError = unknown;
 
 export type GetKnowledgeTaskData = {
     path: {

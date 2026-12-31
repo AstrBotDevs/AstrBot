@@ -12,6 +12,12 @@ from astrbot.core.persona_error_reply import (
 )
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
+from astrbot.core.resource_settings import (
+    PersonaSelection,
+    ResourceRef,
+    resolve_tools,
+    selected_members,
+)
 from astrbot.core.skills.skill_manager import (
     SkillInfo,
     SkillManager,
@@ -19,6 +25,7 @@ from astrbot.core.skills.skill_manager import (
 )
 from astrbot.core.star import agent_capabilities as plugins
 from astrbot.core.star.context import Context
+from astrbot.core.star.star import PluginRuntimeKind
 
 from .config import MainAgentBuildConfig
 from .workspace import resolve_workspace_path
@@ -98,7 +105,7 @@ async def apply_persona(
         req.system_prompt = ""
 
     if event.get_extra("enable_inline_genui"):
-        req.system_prompt += CHATUI_INLINE_GENUI_SYSTEM_PROMPT
+        req._set_core_section("genui", CHATUI_INLINE_GENUI_SYSTEM_PROMPT)
 
     if not req.conversation:
         return
@@ -121,8 +128,9 @@ async def apply_persona(
     if persona:
         # Inject persona system prompt
         if prompt := persona["prompt"]:
-            req.system_prompt += (
-                f"\n<persona_instructions>\n{prompt}\n</persona_instructions>\n"
+            req._set_core_section(
+                "persona",
+                f"\n<persona_instructions>\n{prompt}\n</persona_instructions>\n",
             )
         if begin_dialogs := copy.deepcopy(persona.get("_begin_dialogs_processed")):
             req.contexts[:0] = begin_dialogs
@@ -130,7 +138,7 @@ async def apply_persona(
         use_webchat_special_default
         and event.get_extra("enable_default_system_prompt") is not False
     ):
-        req.system_prompt += CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT
+        req._set_core_section("persona", CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT)
 
     await apply_skills(
         req,
@@ -143,27 +151,12 @@ async def apply_persona(
 
     tmgr = plugin_context.get_llm_tool_manager()
 
-    # inject toolset in the persona
-    if (persona and persona.get("tools") is None) or not persona:
-        persona_toolset = (
-            ToolSet(tools=list(plugin_tools.tools))
-            if plugin_tools is not None
-            else tmgr.get_full_tool_set()
-        )
-        for tool in list(persona_toolset):
-            if not tool.active:
-                persona_toolset.remove_tool(tool.name)
-    else:
-        persona_toolset = ToolSet()
-        if persona["tools"]:
-            for tool_name in persona["tools"]:
-                tool = (
-                    plugin_tools.get_tool(tool_name)
-                    if plugin_tools is not None
-                    else tmgr.get_func(tool_name)
-                )
-                if tool and tool.active:
-                    persona_toolset.add_tool(tool)
+    candidates = (
+        plugin_tools.tools if plugin_tools is not None else tmgr.get_registered_tools()
+    )
+    persona_toolset = ToolSet(
+        tools=resolve_tools(persona.get("tools") if persona else None, candidates)
+    )
     if not req.func_tool:
         req.func_tool = persona_toolset
     else:
@@ -180,7 +173,9 @@ def apply_safety_instructions(
         req: Request receiving the system instructions.
     """
     if config.safety_mode_strategy == "system_prompt":
-        req.system_prompt = f"{LLM_SAFETY_MODE_SYSTEM_PROMPT}\n\n{req.system_prompt}"
+        req._set_core_section(
+            "safety", f"{LLM_SAFETY_MODE_SYSTEM_PROMPT}\n\n", prepend=True
+        )
     else:
         logger.warning(
             "Unsupported llm_safety_mode strategy: %s.",
@@ -194,7 +189,7 @@ async def apply_skills(
     plugin_context: Context,
     event: AstrMessageEvent,
     *,
-    allowed_skills: list[str] | None = None,
+    allowed_skills: PersonaSelection = None,
     plugin_skills: list[SkillInfo] | None = None,
 ) -> None:
     """Compose runtime skills and authorized plugin skills under persona selection.
@@ -204,7 +199,7 @@ async def apply_skills(
         cfg: Session settings controlling execution and plugin availability.
         plugin_context: Host services for workspace resolution.
         event: Owner of this runtime input.
-        allowed_skills: Persona selection; None permits all, an empty list none.
+        allowed_skills: Persona selection for configurable skills.
         plugin_skills: Core-authorized contributions, or None for legacy SDK lookup.
     """
     runtime = cfg.get("computer_use_runtime", "none")
@@ -212,15 +207,34 @@ async def apply_skills(
     skill_manager = None
     try:
         skill_manager = SkillManager()
-        skills = skill_manager.list_skills(active_only=True, runtime=runtime)
+        skills = skill_manager.list_skills(
+            active_only=True, runtime=runtime, include_same_names=True
+        )
         if plugin_skills is not None:
+            # An SDK reconnect may replace or withdraw a cached directory
+            # between authorization and prompt construction.
+            sdk_slots = {
+                p.root_dir_name
+                for p in plugins.star_registry
+                if getattr(p, "runtime_kind", None) == PluginRuntimeKind.SDK
+            }
+            authorized = {(s.plugin_name, s.resource_ref) for s in plugin_skills}
             skills = sorted(
-                [skill for skill in skills if skill.source_type != "plugin"]
-                + list(plugin_skills),
+                [
+                    s
+                    for s in skills
+                    if s.source_type != "plugin"
+                    or (
+                        s.plugin_name in sdk_slots
+                        and (s.plugin_name, s.resource_ref) in authorized
+                    )
+                ]
+                + [s for s in plugin_skills if s.plugin_name not in sdk_slots],
                 key=lambda skill: skill.name,
             )
         skills = plugins.filter_skills(skills, cfg)
     except Exception:
+        skills = []
         logger.exception("Failed to list skills while preparing LLM request.")
     workspace_skills: list[SkillInfo] = []
     if runtime == "local" and skill_manager:
@@ -231,25 +245,58 @@ async def apply_skills(
         workspace_skills.extend(skill_manager.list_workspace_skills(workspace_root))
 
     if skills or workspace_skills:
-        if allowed_skills is not None:
-            if not allowed_skills:
-                skills = []
-            else:
-                allowed = set(allowed_skills)
-                skills = [skill for skill in skills if skill.name in allowed]
-        if workspace_skills and allowed_skills != []:
-            skills_by_name = {skill.name: skill for skill in skills}
-            for skill in workspace_skills:
-                skills_by_name[skill.name] = skill
-            skills = [skills_by_name[name] for name in sorted(skills_by_name)]
+        sandbox_presets = [
+            skill
+            for skill in skills
+            if runtime == "sandbox" and skill.source_type == "sandbox_only"
+        ]
+        configurable_skills = [
+            skill for skill in skills if skill.source_type != "sandbox_only"
+        ]
+        by_ref = {skill.resource_ref: skill for skill in configurable_skills}
+        if allowed_skills is None:
+            # Workspace skills still take precedence for matching names.
+            workspace_names = {skill.name for skill in workspace_skills}
+            selected_skills = [
+                skill for skill in by_ref.values() if skill.name not in workspace_names
+            ]
+            selected_skills.extend(workspace_skills)
+        else:
+            by_name = {}
+            for skill in configurable_skills:
+                by_name.setdefault(skill.name, skill)
+            members = list(selected_members(allowed_skills, "skill", by_ref))
+            explicit_names = {
+                ref.name for ref in members if isinstance(ref, ResourceRef)
+            }
+            explicit_skills = {
+                ref: by_ref[ref]
+                for ref in members
+                if isinstance(ref, ResourceRef) and ref in by_ref
+            }
+            # A qualified selection takes precedence over legacy and workspace names.
+            legacy_skills = {
+                name: by_name[name]
+                for name in members
+                if isinstance(name, str)
+                and name in by_name
+                and name not in explicit_names
+            }
+            if allowed_skills:
+                for skill in workspace_skills:
+                    if skill.name not in explicit_names:
+                        legacy_skills[skill.name] = skill
+            selected_skills = [*legacy_skills.values(), *explicit_skills.values()]
+        skills = sorted(
+            [*selected_skills, *sandbox_presets],
+            key=lambda skill: skill.name,
+        )
         if skills:
-            req.system_prompt += (
-                f"\n<skills_instructions>\n{build_skills_prompt(skills)}\n"
-            )
+            skill_prompt = f"\n<skills_instructions>\n{build_skills_prompt(skills)}\n"
             if runtime == "none":
-                req.system_prompt += (
+                skill_prompt += (
                     "User has not enabled the Computer Use feature. "
                     "You cannot use shell or Python to perform skills. "
                     "If you need to use these capabilities, ask the user to enable Computer Use in the AstrBot WebUI -> Config."
                 )
-            req.system_prompt += "\n</skills_instructions>\n"
+            req._set_core_section("skills", skill_prompt + "\n</skills_instructions>\n")

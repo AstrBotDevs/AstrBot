@@ -1,19 +1,43 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
+
+from .runtime.status import PluginActivity
+
+PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
 
 star_registry: list[StarMetadata] = []
 star_map: dict[str, StarMetadata] = {}
 """key 是模块路径，__module__"""
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from packaging.specifiers import SpecifierSet
+
     from astrbot.core.message.interactive_ui import ViewSpec
 
     from . import Star
+
+
+class PluginContributor(TypedDict):
+    name: str
+    contact: NotRequired[dict[str, str]]
+
+
+type PluginFunding = dict[str, str | list[str]]
+
+
+class PluginRuntimeKind(StrEnum):
+    """Core runtime responsible for an installation, independent of transport."""
+
+    IN_PROCESS = "in_process"
+    SDK = "sdk"
 
 
 @dataclass
@@ -53,6 +77,17 @@ class StarMetadata:
     activated: bool = True
     """是否被激活"""
 
+    import_deferred: bool = field(default=False, init=False, repr=False, compare=False)
+    """Only the disabled plugin's manifest has been registered."""
+
+    startup_state: Literal["waiting_dependency", "starting"] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    """Pending initialization, including time spent waiting for other plugins."""
+
+    initialized: bool = field(default=False, init=False, repr=False, compare=False)
+    """Whether the active plugin instance completed initialization."""
+
     config: AstrBotConfig | None = None
     """插件配置"""
 
@@ -71,11 +106,35 @@ class StarMetadata:
     astrbot_version: str | None = None
     """插件要求的 AstrBot 版本范围（PEP 440 specifier，如 >=4.13.0,<4.17.0）"""
 
+    dependencies: dict[str, SpecifierSet] = field(default_factory=dict)
+    """Required plugins keyed by normalized author/name."""
+
     i18n: dict[str, dict] = field(default_factory=dict)
     """插件自带的国际化文案，按 locale 分组。"""
 
     views: list[ViewSpec] = field(default_factory=list)
-    """插件注册的 Views 元数据。"""
+    """Declared views, resolved to available entries when the runtime loads."""
+
+    contributors: list[PluginContributor] = field(default_factory=list)
+    links: dict[str, str | PluginFunding] = field(default_factory=dict)
+
+    services: list[str] = field(default_factory=list)
+    """Service names discovered from stubs or published during initialization."""
+
+    runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS
+    """Runtime selected for this installation, even while it is disabled."""
+
+    _external: bool = field(default=False, repr=False, compare=False)
+    """Whether the installation is a remote slot with no local plugin directory."""
+
+    skills: dict[str, Path] | None = field(default=None, repr=False, compare=False)
+    """Skill name to directory for this installation. None until the runtime
+    provides access, an empty mapping for an installation without Skills.
+    """
+
+    _activity: PluginActivity = field(
+        default_factory=PluginActivity, init=False, repr=False, compare=False
+    )
 
     @property
     def plugin_id(self) -> str:

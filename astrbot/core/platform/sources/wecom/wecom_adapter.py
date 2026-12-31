@@ -1,11 +1,10 @@
 import asyncio
 import os
-import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 from urllib.parse import unquote
 
 from fastapi.responses import Response as FastAPIResponse
@@ -41,11 +40,6 @@ from astrbot.core.utils.webhook_utils import log_webhook_info
 from .wecom_event import WecomPlatformEvent
 from .wecom_kf import WeChatKF
 from .wecom_kf_message import WeChatKFMessage
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 
 def _extract_wecom_media_filename(disposition: str | None) -> str | None:
@@ -342,7 +336,9 @@ class WecomPlatformAdapter(Platform):
         # 如果启用统一 webhook 模式，则不启动独立服务器
         webhook_uuid = self.config.get("webhook_uuid")
         if self.unified_webhook_mode and webhook_uuid:
-            log_webhook_info(f"{self.meta().id}(企业微信)", webhook_uuid)
+            log_webhook_info(
+                f"{self.meta().id}(企业微信)", webhook_uuid, self.webhook_config
+            )
             # 保持运行状态，等待 shutdown
             await self.server.shutdown_event.wait()
         else:

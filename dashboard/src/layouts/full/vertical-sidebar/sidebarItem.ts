@@ -16,6 +16,8 @@ export interface menu {
   value?: string;
   title?: string;
   icon?: string | Component;
+  iconUrl?: string;
+  logoUrl?: string | null;
   to?: string;
   divider?: boolean;
   chip?: string;

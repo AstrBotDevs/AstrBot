@@ -1,7 +1,6 @@
 <script setup>
 import MarketPluginCard from "@/components/extension/MarketPluginCard.vue";
 import PluginSortControl from "@/components/extension/PluginSortControl.vue";
-import defaultPluginIcon from "/favicon.svg";
 import { computed, ref, watch } from "vue";
 import { normalizeTextInput } from "@/utils/inputValue";
 
@@ -38,11 +37,9 @@ const {
   configDialog,
   extension_config,
   pluginMarketData,
-  loadingDialog,
   curr_namespace,
   updatingAll,
   readmeDialog,
-  forceUpdateDialog,
   updateAllConfirmDialog,
   changelogDialog,
   getInitialListViewMode,
@@ -53,8 +50,6 @@ const {
   dangerConfirmDialog,
   selectedDangerPlugin,
   selectedMarketInstallPlugin,
-  installSupport,
-  versionSupportDialog,
   showUninstallDialog,
   uninstallTarget,
   showSourceDialog,
@@ -99,20 +94,11 @@ const {
   updatableExtensions,
   toggleShowReserved,
   toast,
-  resetLoadingDialog,
-  onLoadingDialogResult,
-  failedPluginsDict,
   getExtensions,
-  handleReloadAllFailed,
   checkUpdate,
   uninstallExtension,
   handleUninstallConfirm,
   updateExtension,
-  showUpdateAllConfirm,
-  confirmUpdateAll,
-  cancelUpdateAll,
-  confirmForceUpdate,
-  updateAllExtensions,
   pluginOn,
   pluginOff,
   openExtensionConfig,
@@ -136,15 +122,11 @@ const {
   saveCustomSource,
   trimExtensionName,
   checkAlreadyInstalled,
-  showVersionSupportWarning,
-  continueInstallIgnoringVersionWarning,
-  cancelInstallOnVersionWarning,
   newExtension,
   normalizePlatformList,
   getPlatformDisplayList,
   resolveSelectedInstallPlugin,
   selectedInstallPlugin,
-  checkInstallVersionSupport,
   refreshPluginMarket,
   handleLocaleChange,
   searchDebounceTimer,
@@ -422,7 +404,7 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
-      <v-row style="min-height: 26rem" dense>
+      <v-row dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"
@@ -433,7 +415,6 @@ const openMarketPluginDetail = (plugin) => {
         >
           <MarketPluginCard
             :plugin="plugin"
-            :default-plugin-icon="defaultPluginIcon"
             :show-plugin-full-name="showPluginFullName"
             @install="handleInstallPlugin"
             @open="openMarketPluginDetail"
@@ -481,7 +462,6 @@ const openMarketPluginDetail = (plugin) => {
             >
               <MarketPluginCard
                 :plugin="plugin"
-                :default-plugin-icon="defaultPluginIcon"
                 :show-plugin-full-name="showPluginFullName"
                 @install="handleInstallPlugin"
                 @open="openMarketPluginDetail"

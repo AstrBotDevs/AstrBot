@@ -18,6 +18,7 @@ const props = defineProps({
     type: Object,
     required: true
   },
+  modifiedKeys: Set,
   metadataKey: {
     type: String,
     required: true
@@ -59,7 +60,9 @@ hintMarkdown.renderer.rules.link_open = (tokens, index, options, env, renderer) 
 const renderHint = (value) => {
   const text = translateIfKey(value)
   if (!text) return ''
-  return hintMarkdown.renderInline(text)
+  // Hints are rendered as inline Markdown with raw HTML disabled, so HTML
+  // comments would otherwise show up as literal text.
+  return hintMarkdown.renderInline(text.replace(/<!--[\s\S]*?-->/g, ''))
 }
 
 // 处理labels翻译 - labels可以是数组或国际化键
@@ -284,6 +287,7 @@ function getSpecialSubtype(value) {
         v-for="([itemKey, itemMeta], index) in getVisibleItemEntries(false)"
         :key="itemKey"
         class="config-item"
+        :class="{ 'config-item--modified': modifiedKeys?.has(itemKey) }"
       >
         <v-row v-if="!itemMeta?.invisible" class="config-row">
           <v-col cols="12" :sm="itemMeta?.full_width ? 12 : 6" class="property-info">
@@ -371,6 +375,7 @@ function getSpecialSubtype(value) {
               v-for="([itemKey, itemMeta], index) in getVisibleItemEntries(true)"
               :key="itemKey"
               class="config-item"
+              :class="{ 'config-item--modified': modifiedKeys?.has(itemKey) }"
             >
               <v-row v-if="!itemMeta?.invisible" class="config-row">
                 <v-col cols="12" sm="6" class="property-info">
