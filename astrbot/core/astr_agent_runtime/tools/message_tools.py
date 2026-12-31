@@ -59,6 +59,16 @@ def _is_restricted_local_env(context: ContextWrapper[AstrAgentContext]) -> bool:
     )
 
 
+def _is_sandbox_runtime(context: ContextWrapper[AstrAgentContext]) -> bool:
+    if is_local_runtime(context):
+        return False
+    cfg = context.context.context.get_config(
+        umo=context.context.event.unified_msg_origin
+    )
+    provider_settings = cfg.get("provider_settings", {})
+    return str(provider_settings.get("computer_use_runtime", "none")) == "sandbox"
+
+
 def _can_send_local_file(
     context: ContextWrapper[AstrAgentContext],
     local_path: Path,
@@ -135,11 +145,13 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
         path: str,
         *,
         component_type: str = "file",
+        allow_sandbox: bool = True,
     ) -> tuple[str, bool]:
         path = str(path).strip()
         if not path:
             raise FileNotFoundError(f"{component_type} path is empty")
 
+        use_sandbox = allow_sandbox and _is_sandbox_runtime(context)
         current_workspace_root = (
             await workspace_root_for_context(context)
             if is_local_runtime(context)
@@ -164,7 +176,7 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                     context, local_candidate, current_workspace_root
                 ):
                     return str(local_candidate), False
-                if is_local_runtime(context):
+                if not use_sandbox:
                     allowed = ", ".join(
                         str(root)
                         for root in _file_send_allowed_roots(
@@ -178,10 +190,10 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                         f"Blocked path: {local_candidate}."
                     )
 
-        # Local runtime has no separate sandbox: the workspace and local-file
-        # branches above already enforced the caller's permissions, so probing
-        # the host shell here would bypass them and expose host paths.
-        if is_local_runtime(context):
+        # Non-sandbox runtimes ("local" and "none") and local-only callers have
+        # no remote sandbox to probe: the workspace and local-file branches
+        # above already enforced the caller's permissions.
+        if not use_sandbox:
             raise FileNotFoundError(f"{component_type} path does not exist: {path}")
 
         try:

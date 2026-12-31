@@ -3,10 +3,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import botpy
-import botpy.message
 import pytest
-from botpy.interaction import Interaction
+from qqbot import (
+    APIError,
+    C2CMessage,
+    Client,
+    GroupMessage,
+    Interaction,
+)
+from qqofficial_helpers import deliver
 
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import (
@@ -28,13 +33,8 @@ from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
     QQOfficialMessageEvent,
 )
 from astrbot.core.platform.sources.qqofficial.qqofficial_platform_adapter import (
+    QQOfficialClient,
     QQOfficialPlatformAdapter,
-)
-from astrbot.core.platform.sources.qqofficial.qqofficial_platform_adapter import (
-    botClient as QQOfficialBotClient,
-)
-from astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_adapter import (
-    botClient as QQOfficialWebhookBotClient,
 )
 
 
@@ -52,37 +52,43 @@ def _make_interaction(
         "user_id": "guild-user-1",
     }
     return Interaction(
-        api=None,
-        event_id="gateway-event-1",
-        data={
-            "id": "interaction-1",
-            "application_id": "app-1",
-            "type": 11,
-            "scene": scene,
-            "chat_type": 1,
-            "data": {"type": 11, "resolved": resolved},
-            "group_openid": "group-1",
-            "group_member_openid": "member-1",
-            "user_openid": "user-1",
-            "guild_id": "guild-1",
-            "channel_id": "channel-1",
-            "timestamp": "2026-08-25T10:00:00+08:00",
-            "version": 1,
-        },
+        {
+            "op": 0,
+            "t": "INTERACTION_CREATE",
+            "id": "gateway-event-1",
+            "d": {
+                "id": "interaction-1",
+                "application_id": "app-1",
+                "type": 11,
+                "scene": scene,
+                "chat_type": 1,
+                "data": {"type": 11, "resolved": resolved},
+                "group_openid": "group-1",
+                "group_member_openid": "member-1",
+                "user_openid": "user-1",
+                "guild_id": "guild-1",
+                "channel_id": "channel-1",
+                "timestamp": "2026-08-25T10:00:00+08:00",
+                "version": 1,
+            },
+        }
     )
 
 
 def _make_group_event() -> QQOfficialMessageEvent:
-    raw = botpy.message.GroupMessage(
-        api=None,
-        event_id="event-1",
-        data={
-            "id": "msg-1",
-            "author": {"member_openid": "member-1"},
-            "group_openid": "group-1",
-            "content": "ping",
-            "timestamp": "0",
-        },
+    raw = GroupMessage(
+        {
+            "op": 0,
+            "t": "GROUP_MESSAGE_CREATE",
+            "id": "event-1",
+            "d": {
+                "id": "msg-1",
+                "author": {"member_openid": "member-1"},
+                "group_openid": "group-1",
+                "content": "ping",
+                "timestamp": "0",
+            },
+        }
     )
     abm = AstrBotMessage()
     abm.message_id = "msg-1"
@@ -95,7 +101,7 @@ def _make_group_event() -> QQOfficialMessageEvent:
     abm.message = []
     abm.raw_message = raw
     meta = PlatformMetadata(name="qq_official", description="test", id="test")
-    bot = SimpleNamespace(api=SimpleNamespace(post_group_message=AsyncMock()))
+    bot = SimpleNamespace(messages=SimpleNamespace(send_group=AsyncMock()))
     return QQOfficialMessageEvent(
         message_str="ping",
         message_obj=abm,
@@ -116,7 +122,7 @@ def test_qq_expired_callback_does_not_fall_back_to_button_id(monkeypatch):
     clock[0] = 160.0
     message = QQOfficialPlatformAdapter._parse_interaction_from_qqofficial(interaction)
     assert message.message[0].action_id == "approve"
-    assert message.message[0].callback_data == interaction.data.resolved.button_data
+    assert message.message[0].callback_data == interaction.button_data
     with pytest.raises(button_interaction.ButtonActionExpiredError):
         button_interaction.decode_button_callback(message.message[0].callback_data)
 
@@ -208,7 +214,7 @@ async def test_qq_group_send_includes_rendered_keyboard() -> None:
 
     await event._post_send_one(chain)
 
-    kwargs = event.bot.api.post_group_message.await_args.kwargs
+    kwargs = event.bot.messages.send_group.await_args.kwargs
     assert kwargs["keyboard"]["content"]["rows"][0]["buttons"][0]["id"] == "approve"
     assert kwargs["content"] == "Choose"
 
@@ -223,7 +229,7 @@ async def test_qq_interaction_reply_uses_gateway_event_id() -> None:
         message_obj=abm,
         platform_meta=meta,
         session_id=abm.session_id,
-        bot=SimpleNamespace(api=SimpleNamespace()),
+        bot=SimpleNamespace(messages=SimpleNamespace()),
     )
     event.post_c2c_message = AsyncMock(return_value=SimpleNamespace())
     chain = MessageChain(chain=[Plain("Callback received")], use_markdown_=False)
@@ -270,20 +276,27 @@ async def test_qq_reply_uploads_media(
             "content": "ping",
             "timestamp": "0",
         }
-        message_class = (
-            botpy.message.GroupMessage if scene == "group" else botpy.message.C2CMessage
-        )
+        message_class = GroupMessage if scene == "group" else C2CMessage
         abm.raw_message = message_class(
-            api=None, event_id="gateway-event-1", data=raw_data
+            {
+                "op": 0,
+                "t": "GROUP_MESSAGE_CREATE"
+                if scene == "group"
+                else "C2C_MESSAGE_CREATE",
+                "id": "gateway-event-1",
+                "d": raw_data,
+            }
         )
         abm.message_id = "msg-1"
 
     event = QQOfficialMessageEvent(
         message_str="",
         message_obj=abm,
-        platform_meta=PlatformMetadata(name="qq_official", description="test", id="test"),
+        platform_meta=PlatformMetadata(
+            name="qq_official", description="test", id="test"
+        ),
         session_id=abm.session_id,
-        bot=SimpleNamespace(api=SimpleNamespace(post_group_message=AsyncMock())),
+        bot=SimpleNamespace(messages=SimpleNamespace(send_group=AsyncMock())),
     )
     event.post_c2c_message = AsyncMock()
     media = {"file_info": "uploaded-media"}
@@ -311,9 +324,7 @@ async def test_qq_reply_uploads_media(
         )
     )
 
-    send = (
-        event.bot.api.post_group_message if scene == "group" else event.post_c2c_message
-    )
+    send = event.bot.messages.send_group if scene == "group" else event.post_c2c_message
     send.assert_awaited_once()
     payload = send.await_args.kwargs
     assert payload["content"] == ("Media reply" if with_text else None)
@@ -345,9 +356,11 @@ async def test_qq_guild_button_reply_attaches_local_image(tmp_path: Path) -> Non
     event = QQOfficialMessageEvent(
         message_str="",
         message_obj=abm,
-        platform_meta=PlatformMetadata(name="qq_official", description="test", id="test"),
+        platform_meta=PlatformMetadata(
+            name="qq_official", description="test", id="test"
+        ),
         session_id=abm.session_id,
-        bot=SimpleNamespace(api=SimpleNamespace(post_message=AsyncMock())),
+        bot=SimpleNamespace(messages=SimpleNamespace(send_channel=AsyncMock())),
     )
     path = tmp_path / "pixel.png"
     path.write_bytes(
@@ -363,8 +376,8 @@ async def test_qq_guild_button_reply_attaches_local_image(tmp_path: Path) -> Non
         )
     )
 
-    event.bot.api.post_message.assert_awaited_once()
-    payload = event.bot.api.post_message.await_args.kwargs
+    event.bot.messages.send_channel.assert_awaited_once()
+    payload = event.bot.messages.send_channel.await_args.kwargs
     assert payload["channel_id"] == "channel-1"
     assert payload["event_id"] == "gateway-event-1"
     assert payload["file_image"] == str(path.resolve())
@@ -381,21 +394,36 @@ async def test_qq_c2c_request_omits_unset_optional_fields(with_keyboard: bool) -
         with_keyboard: Whether an explicitly supplied keyboard must be retained.
     """
     event = _make_group_event()
-    event.bot.api._http = SimpleNamespace(
-        request=AsyncMock(return_value={"id": "reply-1"})
-    )
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    payload = {}
+
+    async def token(request):
+        return web.json_response({"access_token": "token", "expires_in": 1800})
+
+    async def receive(request):
+        payload.update(await request.json())
+        return web.json_response({"id": "reply-1"})
+
+    app = web.Application()
+    app.router.add_post("/app/getAppAccessToken", token)
+    app.router.add_post("/v2/users/user-1/messages", receive)
     keyboard = {"id": "keyboard-template"} if with_keyboard else None
+    async with (
+        TestServer(app) as server,
+        Client("123", "secret", base_url=str(server.make_url("/"))) as bot,
+    ):
+        event.bot = bot
+        await event.post_c2c_message(
+            openid="user-1",
+            msg_type=2 if with_keyboard else 7,
+            markdown={"content": "Choose"} if with_keyboard else None,
+            media=None if with_keyboard else {"file_info": "uploaded-media"},
+            keyboard=keyboard,
+            event_id="gateway-event-1",
+        )
 
-    await event.post_c2c_message(
-        openid="user-1",
-        msg_type=2 if with_keyboard else 7,
-        markdown={"content": "Choose"} if with_keyboard else None,
-        media=None if with_keyboard else {"file_info": "uploaded-media"},
-        keyboard=keyboard,
-        event_id="gateway-event-1",
-    )
-
-    payload = event.bot.api._http.request.await_args.kwargs["json"]
     assert all(value is not None for value in payload.values())
     assert payload["event_id"] == "gateway-event-1"
     assert "msg_id" not in payload
@@ -415,7 +443,7 @@ async def test_qq_send_fallback_removes_reply_references() -> None:
     async def send(payload):
         sent_payloads.append(payload)
         if len(sent_payloads) == 1:
-            raise botpy.errors.ServerError("invalid event_id")
+            raise APIError("invalid event_id", status=400, code=40034025)
         return {"ok": True}
 
     result = await event._send_with_markdown_fallback(
@@ -463,29 +491,77 @@ def test_qq_interaction_falls_back_to_native_button_fields() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "client_class",
-    [QQOfficialBotClient, QQOfficialWebhookBotClient],
-)
-async def test_qq_clients_acknowledge_and_dispatch_button_clicks(client_class) -> None:
-    client = client_class(
-        intents=botpy.Intents(interaction=True),
-        bot_log=False,
+@pytest.mark.parametrize("webhook", [False, True])
+async def test_qq_clients_acknowledge_and_dispatch_button_clicks(webhook) -> None:
+    platform = SimpleNamespace(
+        remember_session_scene=Mock(),
+        create_event=Mock(side_effect=lambda message: message),
+        commit_event=Mock(),
     )
-    try:
-        client.api.on_interaction_result = AsyncMock()
-        platform = SimpleNamespace(
-            remember_session_scene=Mock(),
-            create_event=Mock(side_effect=lambda message: message),
-            commit_event=Mock(),
-        )
-        client.set_platform(platform)
+    async with QQOfficialClient("123", "secret", platform) as client:
+        client.interactions.ack = AsyncMock()
+        await deliver(client, _make_interaction().raw, webhook=webhook)
 
-        await client.on_interaction_create(_make_interaction())
-
-        client.api.on_interaction_result.assert_awaited_once_with("interaction-1", 0)
+        client.interactions.ack.assert_awaited_once_with("interaction-1", 0)
         platform.remember_session_scene.assert_called_once_with("group-1", "group")
         event = platform.commit_event.call_args.args[0]
         assert isinstance(event.message[0], ButtonInteraction)
-    finally:
-        await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [40054013, 40034145, 50035001])
+async def test_send_error_does_not_trigger_an_unsolicited_proactive_message(code):
+    send = AsyncMock(side_effect=APIError("rejected", status=400, code=code))
+    payload = {"msg_id": "message", "msg_seq": 1, "content": "hello"}
+    with pytest.raises(APIError) as error:
+        await QQOfficialMessageEvent._send_with_markdown_fallback(
+            send, payload, "hello"
+        )
+    assert error.value.code == code
+    send.assert_awaited_once_with(payload)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("webhook", [False, True])
+async def test_quick_menu_and_feedback_use_different_ack_rules(webhook):
+    platform = SimpleNamespace(
+        remember_session_scene=Mock(),
+        create_event=Mock(side_effect=lambda message: message),
+        commit_event=Mock(),
+    )
+    async with QQOfficialClient("123", "secret", platform) as client:
+        client.interactions.ack = AsyncMock()
+        payload = _make_interaction(scene="c2c").raw
+        for kind in [12, 13]:
+            payload["d"]["type"] = kind
+            payload["d"]["data"] = {"type": kind, "resolved": {"feature_id": "help"}}
+            await deliver(client, payload, webhook=webhook)
+        client.interactions.ack.assert_awaited_once_with("interaction-1", 0)
+        platform.commit_event.assert_called_once()
+        event = platform.commit_event.call_args.args[0]
+        assert event.message[0].action_id == "help"
+        assert event.session_id == "user-1"
+
+
+@pytest.mark.asyncio
+async def test_expired_reply_followed_by_markdown_denial_retries_as_plain_text():
+    sent = []
+
+    async def send(payload):
+        sent.append(payload)
+        if len(sent) == 1:
+            raise APIError("expired reply", status=400, code=40034005)
+        if len(sent) == 2:
+            raise APIError("no markdown", status=400, code=40034012)
+        return {"id": "sent"}
+
+    original = {"msg_id": "incoming", "msg_type": 2, "markdown": {"content": "ok"}}
+    result = await QQOfficialMessageEvent._send_with_markdown_fallback(
+        send, original, "ok"
+    )
+    assert result == {"id": "sent"}
+    assert sent == [
+        original,
+        {"msg_type": 2, "markdown": {"content": "ok"}},
+        {"msg_type": 0, "content": "ok"},
+    ]

@@ -27,6 +27,7 @@ class ActiveEventRegistry:
         ] = defaultdict(dict)
         self._background_cancel_requested: set[asyncio.Task[None]] = set()
         self._pending_temp_cleanup: set[AstrMessageEvent] = set()
+        self._temp_file_holds: dict[AstrMessageEvent, int] = defaultdict(int)
 
     def register(self, event: AstrMessageEvent) -> None:
         self._pending_temp_cleanup.discard(event)
@@ -129,12 +130,7 @@ class ActiveEventRegistry:
                     self._background_tasks.pop(bucket_umo, None)
             self._background_cancel_requested.discard(done_task)
             for owner in released:
-                if (
-                    owner in self._pending_temp_cleanup
-                    and not self.has_background_tasks(owner)
-                ):
-                    self._pending_temp_cleanup.discard(owner)
-                    owner.cleanup_temporary_local_files()
+                self._run_deferred_temp_cleanup(owner)
 
         if first_registration:
             task.add_done_callback(remove_task)
@@ -150,8 +146,9 @@ class ActiveEventRegistry:
 
         The task keeps its entry so the done callback is installed once, but
         this event no longer keeps its temporary files alive through it. When
-        the event owns no other background task, its deferred cleanup runs
-        now instead of waiting for the shared task to finish.
+        the event owns no other background task or temporary-file hold, its
+        deferred cleanup runs now instead of waiting for the shared task to
+        finish.
 
         Args:
             event: Owner whose input the task has finished consuming.
@@ -165,22 +162,56 @@ class ActiveEventRegistry:
         if owners is None or event not in owners:
             return
         owners.discard(event)
-        if event in self._pending_temp_cleanup and not self.has_background_tasks(event):
-            self._pending_temp_cleanup.discard(event)
-            event.cleanup_temporary_local_files()
+        self._run_deferred_temp_cleanup(event)
 
     def has_background_tasks(self, event: AstrMessageEvent) -> bool:
         """Return whether the event still owns active background tasks."""
         tasks = self._background_tasks.get(event.unified_msg_origin)
         return bool(tasks) and any(event in owners for owners in tasks.values())
 
+    def retain_temp_files(self, event: AstrMessageEvent) -> None:
+        """Keep an event's temporary local files alive until released.
+
+        Args:
+            event: Event whose temporary local files are referenced by queued work.
+        """
+        self._temp_file_holds[event] += 1
+
+    def release_temp_files(self, event: AstrMessageEvent) -> None:
+        """Release one temporary-file hold and run deferred cleanup if idle.
+
+        Args:
+            event: Event previously retained with ``retain_temp_files``.
+        """
+        remaining = self._temp_file_holds.get(event, 0) - 1
+        if remaining > 0:
+            self._temp_file_holds[event] = remaining
+            return
+        self._temp_file_holds.pop(event, None)
+        self._run_deferred_temp_cleanup(event)
+
+    def _run_deferred_temp_cleanup(self, event: AstrMessageEvent) -> None:
+        """Clean up an event's deferred temporary files once nothing holds them.
+
+        Args:
+            event: Event whose background tasks or temporary-file holds may
+                have just been released.
+        """
+        if (
+            event in self._pending_temp_cleanup
+            and not self.has_background_tasks(event)
+            and self._temp_file_holds.get(event, 0) == 0
+        ):
+            self._pending_temp_cleanup.discard(event)
+            event.cleanup_temporary_local_files()
+
     def cleanup_or_defer_temp_files(self, event: AstrMessageEvent) -> None:
-        """Clean up event temp files now, or defer until its background tasks finish.
+        """Clean up event temp files now, or defer until nothing holds them.
 
         Args:
             event: Event exiting its outermost ``event_context()``.
         """
-        if self.has_background_tasks(event):
+        if self.has_background_tasks(event) or self._temp_file_holds.get(event, 0) > 0:
             self._pending_temp_cleanup.add(event)
             return
         self._pending_temp_cleanup.discard(event)
