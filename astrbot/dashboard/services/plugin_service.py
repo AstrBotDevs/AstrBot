@@ -104,12 +104,21 @@ class PluginPermissionRequired(PluginServiceError):
         self.review = review
 
 
+@dataclass(frozen=True)
+class _UpdateTarget:
+    """Keep the original installation across lock waits and permission review."""
+
+    plugin_id: str
+    directory: str
+    identity: object
+
+
 @dataclass
 class PendingDecision:
     package: PendingPluginInstall
     timeout: asyncio.TimerHandle
     source: dict | None
-    update: tuple[str, dict] | None
+    update: tuple[_UpdateTarget, dict] | None
 
 
 class PluginService:
@@ -1829,7 +1838,7 @@ class PluginService:
         package: PendingPluginInstall,
         *,
         source: dict | None = None,
-        update: tuple[str, dict] | None = None,
+        update: tuple[_UpdateTarget, dict] | None = None,
         preview: bool = False,
     ) -> tuple[dict, str]:
         """Hold a bounded, single-use decision without holding the manager lock.
@@ -1891,12 +1900,23 @@ class PluginService:
                 return {}, "已取消。"
             if pending.timeout.when() <= asyncio.get_running_loop().time():
                 raise PluginServiceError("安装确认已失效，请重新发起安装。")
-            info = await self.plugin_manager.confirm_plugin_install(pending.package)
+            if pending.update:
+                target, update_info = pending.update
+                async with self._plugin_update_lock(target.directory):
+                    if await self._is_update_reminder_ignored(target.directory):
+                        raise PluginServiceError(PLUGIN_UPDATE_IGNORED_MESSAGE)
+                    self._check_update_target(target)
+                    info = await self.plugin_manager.confirm_plugin_install(
+                        pending.package
+                    )
+                    await self.refresh_plugin_install_source_after_update(
+                        target.plugin_id, update_info
+                    )
+            else:
+                info = await self.plugin_manager.confirm_plugin_install(pending.package)
         finally:
             pending.package.directory.cleanup()
-        if pending.update:
-            await self.refresh_plugin_install_source_after_update(*pending.update)
-        elif pending.source:
+        if pending.source:
             await self.persist_plugin_install_source(info, **pending.source)
         await self.sync_skills_after_plugin_change()
         return info or {}, "更新成功。" if pending.update else "安装成功。"
@@ -2139,25 +2159,31 @@ class PluginService:
         plugin, failed_dir = self.resolve_installed_plugin(plugin_id)
         if not plugin or not plugin.root_dir_name or plugin.reserved:
             raise PluginServiceError("该插件无法设置更新提醒。")
-        directory = plugin.root_dir_name
-        failed_record = (
-            self.plugin_manager.failed_plugin_dict.get(failed_dir)
-            if failed_dir
-            else None
+        target = _UpdateTarget(
+            plugin_id,
+            plugin.root_dir_name,
+            self._installation_identity(plugin, failed_dir),
         )
-        async with self._plugin_update_lock(directory):
-            current, current_failed_dir = self.resolve_installed_plugin(plugin_id)
-            if failed_dir:
-                same_installation = (
-                    current_failed_dir == failed_dir
-                    and self.plugin_manager.failed_plugin_dict.get(failed_dir)
-                    is failed_record
-                )
-            else:
-                same_installation = current is plugin
-            if not same_installation:
-                raise PluginServiceError("插件安装已变更，请刷新后重试。")
-            await self._write_update_reminder(directory, ignored=ignored)
+        async with self._plugin_update_lock(target.directory):
+            self._check_update_target(target)
+            await self._write_update_reminder(target.directory, ignored=ignored)
+
+    def _installation_identity(
+        self, plugin: StarMetadata, failed_dir: str | None
+    ) -> object:
+        # Failed metadata is rebuilt on each lookup. Its backing record is stable.
+        return (
+            self.plugin_manager.failed_plugin_dict[failed_dir] if failed_dir else plugin
+        )
+
+    def _check_update_target(self, target: _UpdateTarget) -> None:
+        plugin, failed_dir = self.resolve_installed_plugin(target.plugin_id)
+        if (
+            not plugin
+            or plugin.root_dir_name != target.directory
+            or self._installation_identity(plugin, failed_dir) is not target.identity
+        ):
+            raise PluginServiceError("插件安装已变更，请刷新后重试。")
 
     def _plugin_update_lock(self, directory: str) -> asyncio.Lock:
         if (lock := self._plugin_update_locks.get(directory)) is None:
@@ -2201,7 +2227,16 @@ class PluginService:
                 await self.plugin_manager.uninstall_plugin(
                     plugin_name, delete_config=delete_config, delete_data=delete_data
                 )
-            await self.remove_plugin_install_source(root_dir_name)
+            # Source records share the preference database. Cleanup failures
+            # must not report a completed uninstall as failed.
+            try:
+                await self.remove_plugin_install_source(root_dir_name)
+            except Exception:
+                logger.warning(
+                    "Failed to clear install source for %s",
+                    root_dir_name,
+                    exc_info=True,
+                )
         await self.sync_skills_after_plugin_change()
         logger.info(f"Uninstalled plugin {plugin_name} successfully.")
         return None, "卸载成功"
@@ -2242,37 +2277,57 @@ class PluginService:
         self, plugin: StarMetadata | None
     ) -> AsyncIterator[None]:
         directory = plugin.root_dir_name if plugin and not plugin.reserved else None
-        if not directory or not await self._is_update_reminder_ignored(directory):
+        if not plugin or not directory:
             yield
             return
 
-        await self._write_update_reminder(directory, ignored=False)
+        removed = False
         try:
             yield
-        except (Exception, asyncio.CancelledError):
+            removed = True
+        finally:
+            # Removal may succeed before optional artifact cleanup fails.
+            # Never clear the preference while the original installation remains.
             try:
-                store = Path(self.plugin_manager.plugin_store_path)
-                if any(
-                    entry.name == directory
-                    and not entry.is_symlink()
-                    and not entry.is_junction()
-                    and entry.is_dir()
-                    for entry in store.iterdir()
-                ):
-                    await self._write_update_reminder(directory, ignored=True)
+                if not removed and plugin._external:
+                    removed = (
+                        self.find_plugin_by_name(plugin.name) is None
+                        and directory not in self.plugin_manager.failed_plugin_dict
+                    )
+                elif not removed:
+                    store = Path(self.plugin_manager.plugin_store_path)
+                    removed = not any(
+                        entry.name == directory
+                        and not entry.is_symlink()
+                        and not entry.is_junction()
+                        and entry.is_dir()
+                        for entry in store.iterdir()
+                    )
+                if removed:
+                    await self._write_update_reminder(directory, ignored=False)
             except Exception:
-                logger.exception("Failed to restore update reminder for %s", directory)
-            raise
+                logger.warning(
+                    "Failed to clear update reminder for %s", directory, exc_info=True
+                )
 
     async def _apply_plugin_update(self, plugin_id: str, proxy: str) -> bool:
-        plugin, _ = self.resolve_installed_plugin(plugin_id)
-        if plugin and plugin.reserved:
+        plugin, failed_dir = self.resolve_installed_plugin(plugin_id)
+        if not plugin or not plugin.root_dir_name:
+            raise PluginServiceError("插件不存在")
+        if plugin.reserved:
             raise PluginServiceError("该插件是 AstrBot 保留插件，无法更新。")
-        directory = plugin.root_dir_name if plugin else None
-        async with self._plugin_update_lock(directory or plugin_id):
-            if directory and await self._is_update_reminder_ignored(directory):
+        target = _UpdateTarget(
+            plugin_id,
+            plugin.root_dir_name,
+            self._installation_identity(plugin, failed_dir),
+        )
+        async with self._plugin_update_lock(target.directory):
+            self._check_update_target(target)
+            if await self._is_update_reminder_ignored(target.directory):
                 return False
             update_info = await self.resolve_market_update_info(plugin_id)
+            # Marketplace lookup may yield while a new installation takes this name.
+            self._check_update_target(target)
             logger.info("Updating plugin %s", plugin_id)
             result = await self.plugin_manager.update_plugin(
                 update_info["name"],
@@ -2282,7 +2337,7 @@ class PluginService:
                 failed_dir_name=update_info["failed_dir_name"],
             )
             if isinstance(result, PendingPluginInstall):
-                self._request_permission(result, update=(plugin_id, update_info))
+                self._request_permission(result, update=(target, update_info))
             await self.refresh_plugin_install_source_after_update(
                 plugin_id, update_info
             )
