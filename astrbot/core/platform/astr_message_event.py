@@ -1,5 +1,6 @@
 import abc
 import asyncio
+import copy
 import hashlib
 import os
 import re
@@ -649,6 +650,36 @@ class AstrMessageEvent(abc.ABC):
             system_prompt=system_prompt,
             conversation=conversation,
         )
+
+    def select_agent_runtime(
+        self,
+        runtime: str,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        """Select the agent runtime for this event's AI execution.
+
+        Args:
+            runtime: Registered agent runtime or built-in runner name.
+            config: Optional per-event runtime configuration. When omitted,
+                reuse the active profile's configuration when ``runtime``
+                matches the profile runtime, or default configuration otherwise.
+
+        Raises:
+            ValueError: If ``runtime`` is empty or has surrounding whitespace.
+            TypeError: If ``config`` is provided and is not a dictionary.
+        """
+        if (
+            not isinstance(runtime, str)
+            or not runtime.strip()
+            or runtime != runtime.strip()
+        ):
+            raise ValueError(f"Invalid agent runtime name: {runtime!r}")
+        if config is not None and not isinstance(config, dict):
+            raise TypeError("config must be a dict or None")
+        selection: dict[str, Any] = {"runtime": runtime}
+        if config is not None:
+            selection["config"] = copy.deepcopy(config)
+        self.set_extra("selected_agent_runtime", selection)
 
     """平台适配器"""
 
