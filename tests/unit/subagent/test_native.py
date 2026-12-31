@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import copy
 import json
 import sys
 from dataclasses import replace
@@ -333,10 +334,7 @@ async def test_native_running_followup_is_text_and_does_not_create_another_promp
     await env.service.send(
         env.root,
         agent["agent_id"],
-        [
-            {"type": "plain", "text": "Compare"},
-            {"type": "image", "path": "followup.png"},
-        ],
+        [{"type": "plain", "text": "Compare"}],
     )
     record = env.store.get(agent["agent_id"], env.scope)
     assert len(record.turns) == 2
@@ -354,15 +352,28 @@ async def test_native_running_followup_is_text_and_does_not_create_another_promp
             )
         ).history()
     )
-    assert "[image] followup.png" in history
     assert "Compare" in history
 
 
 @pytest.mark.asyncio
-async def test_native_followup_at_final_response_continues_against_same_history(
-    environment,
+async def test_native_queued_image_keeps_its_label_and_precedes_later_text(
+    environment, tmp_path, monkeypatch
 ):
+    from astrbot.core.utils.active_event_registry import active_event_registry
+
     env = environment
+    images = []
+    for color in ("blue", "red"):
+        path = tmp_path / f"{color}.png"
+        PILImage.new("RGB", (4, 4), color).save(path)
+        images.append(
+            "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
+        )
+    red_path = tmp_path / "red.png"
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
+        lambda: str(tmp_path),
+    )
     started, release = asyncio.Event(), asyncio.Event()
     calls = []
 
@@ -374,20 +385,64 @@ async def test_native_followup_at_final_response_continues_against_same_history(
         return LLMResponse(role="assistant", completion_text="Done")
 
     env.provider.text_chat.side_effect = respond
-    agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
+    agent = await env.service.spawn(env.root, [{"type": "image", "url": images[0]}])
     await _wait_for_event(started, env.service._workers.get(agent["agent_id"]))
+    followup_event = copy.copy(env.event)
+    followup_event._extras = {}
+    followup_event._temporary_local_files = []
+    followup_event.track_temporary_local_file(str(red_path))
     await env.service.send(
-        env.root, agent["agent_id"], [{"type": "image", "path": "later.png"}]
+        replace(env.root, event=followup_event),
+        agent["agent_id"],
+        [
+            {"type": "image", "path": str(red_path), "text": "Updated chart"},
+            {"type": "plain", "text": "Compare"},
+        ],
+    )
+    active_event_registry.cleanup_or_defer_temp_files(followup_event)
+    assert red_path.exists()
+    await env.service.send(
+        env.root, agent["agent_id"], [{"type": "plain", "text": "Summarize"}]
     )
     task = env.service._workers[agent["agent_id"]]
     release.set()
     await task
-    assert len(calls) == 2
-    assert "Initial" in str(calls[1]["contexts"])
-    assert "[image] later.png" in str(calls[1]["contexts"])
+    assert len(calls) == 3
+    prompts = [m["content"] for m in calls[1]["contexts"] if m["role"] == "user"]
+    assert len(prompts) == 2
+    assert prompts[0][0]["image_url"]["url"] == images[0]
+    assert prompts[1][0]["text"] == "Updated chart"
+    assert prompts[1][1]["image_url"]["url"] == images[1]
+    assert prompts[1][2]["text"] == "Compare"
+    assert calls[2]["contexts"][-1]["content"] == "Summarize"
+    assert not red_path.exists()
     record = env.store.get(agent["agent_id"], env.scope)
-    assert len(record.turns) == 1
+    assert len(record.turns) == 3
     assert all(turn.state == AgentState.COMPLETED for turn in record.turns)
+
+
+@pytest.mark.asyncio
+async def test_native_missing_followup_image_preserves_text_and_warns(
+    environment, tmp_path
+):
+    env = environment
+    agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
+    agent_id = agent["agent_id"]
+    await _wait_all(env.service, env.root, agent_id)
+    await env.service.send(
+        env.root,
+        agent_id,
+        [
+            {"type": "image", "path": str(tmp_path / "missing.png")},
+            {"type": "plain", "text": "Compare"},
+        ],
+    )
+    await _wait_all(env.service, env.root, agent_id)
+    result = await env.service.result(env.root, agent_id)
+    assert result["state"] == "completed"
+    assert "1 of 1 follow-up images could not be loaded" in result["result"]
+    prompt = env.provider.text_chat.call_args.kwargs["contexts"][-1]["content"]
+    assert prompt[-1]["text"] == "Compare"
 
 
 @pytest.mark.asyncio
