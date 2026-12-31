@@ -162,6 +162,43 @@ async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_keeps_blockquoted_table_rows_with_header() -> None:
+    header = "> | A | B |"
+    separator = "> | --- | --- |"
+    rows = [f"> | {i} | {'x' * 20} |" for i in range(6)]
+    doc = "\n".join([header, separator, *rows])
+
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
+
+    assert chunks
+    actual_rows = []
+    for chunk in chunks:
+        lines = chunk.splitlines()
+        assert lines[:2] == [header, separator]
+        actual_rows.extend(lines[2:])
+    assert actual_rows == rows
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_counts_pipes_by_backslash_parity() -> None:
+    # The header delimiter follows an even run of backslashes, so it is a
+    # real delimiter; the escaped pipe inside the cell is not.
+    header = r"| a\\|b \| c |"
+    separator = "| --- | --- |"
+    rows = [f"| {i} | {'x' * 20} |" for i in range(6)]
+    doc = "\n".join([header, separator, *rows])
+
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
+
+    actual_rows = []
+    for chunk in chunks:
+        lines = chunk.splitlines()
+        assert lines[:2] == [header, separator]
+        actual_rows.extend(lines[2:])
+    assert actual_rows == rows
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("indent", "fence", "separator"),
     [

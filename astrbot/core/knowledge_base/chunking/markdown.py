@@ -223,7 +223,7 @@ class MarkdownChunker(BaseChunker):
             if (
                 (fence is not None and fence[0] <= offset)
                 or re.match(r" {4}| {0,3}\t", line)
-                or "|" not in line.replace(r"\|", "")
+                or not self._table_cells(line)
             ):
                 if table_start is not None and offset > body_start:
                     ranges.append((table_start, offset))
@@ -231,10 +231,9 @@ class MarkdownChunker(BaseChunker):
                 previous = ""
             elif table_start is None:
                 if previous and "-" in line:
-                    cells = line.strip().removeprefix("|").removesuffix("|").split("|")
-                    header = previous.replace(r"\|", "").strip()
-                    header = header.removeprefix("|").removesuffix("|")
-                    if header.count("|") + 1 == len(cells) and all(
+                    cells = self._table_cells(line)
+                    header_cells = self._table_cells(previous)
+                    if len(header_cells) == len(cells) and all(
                         re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells
                     ):
                         table_start = offset - len(previous)
@@ -242,6 +241,39 @@ class MarkdownChunker(BaseChunker):
                 previous = line
             offset += len(line)
         return ranges
+
+    @staticmethod
+    def _table_cells(line: str) -> list[str]:
+        """Split a table line on unescaped pipes, ignoring blockquote marks.
+
+        A pipe preceded by an odd number of backslashes is escaped cell
+        content; after an even run it is a delimiter. Returns an empty list
+        when the line contains no unescaped pipe.
+        """
+        text = line.strip()
+        while text.startswith(">"):
+            text = text[1:].lstrip()
+        cells = []
+        current = []
+        backslashes = 0
+        found = False
+        for char in text:
+            if char == "|" and backslashes % 2 == 0:
+                cells.append("".join(current))
+                current = []
+                found = True
+            else:
+                current.append(char)
+            backslashes = backslashes + 1 if char == "\\" else 0
+        if not found:
+            return []
+        cells.append("".join(current))
+        # Drop the empty cells produced by leading/trailing delimiters.
+        if cells and not cells[0].strip():
+            cells.pop(0)
+        if cells and not cells[-1].strip():
+            cells.pop()
+        return cells
 
     def _build_context_prefix(self, heading_path: list[str]) -> str:
         """构建标题路径前缀"""
