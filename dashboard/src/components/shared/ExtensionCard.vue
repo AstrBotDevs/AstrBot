@@ -79,6 +79,13 @@ const canUpdateExtension = computed(() => {
   );
 });
 
+// Legacy plugins can match a market update by name without a repository URL.
+const canToggleUpdateReminder = computed(
+  () =>
+    !props.extension.reserved &&
+    (canUpdateExtension.value || props.extension.has_update || updateReminderIgnored.value),
+);
+
 const canChangePluginSource = computed(() => {
   return (
     !(loadFailed.value && props.extension?.reserved) && hasUsableRepo.value
@@ -261,7 +268,7 @@ const changePluginSource = () => {
         </v-tooltip>
 
         <v-list-item
-          v-if="canUpdateExtension || updateReminderIgnored"
+          v-if="canToggleUpdateReminder"
           class="styled-menu-item"
           :prepend-icon="updateReminderIgnored ? 'mdi-bell-outline' : 'mdi-bell-off-outline'"
           :disabled="savingUpdateReminder"

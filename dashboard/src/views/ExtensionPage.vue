@@ -129,6 +129,7 @@ const {
   uninstallExtension,
   handleUninstallConfirm,
   updateExtension,
+  canConfirmUpdate,
   confirmUpdatePlugin,
   updateAllExtensions,
   pluginOn,
@@ -1340,7 +1341,7 @@ const updateDialogPluginLogo = computed(() => {
           color="primary"
           variant="tonal"
           :loading="updateSubmitting"
-          :disabled="updateSubmitting || !selectedUpdateExtension"
+          :disabled="!canConfirmUpdate"
           @click="confirmUpdatePlugin"
         >
           {{

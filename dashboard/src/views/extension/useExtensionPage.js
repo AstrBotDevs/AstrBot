@@ -446,6 +446,12 @@ export const useExtensionPage = (initialTab = "installed") => {
       if (request !== pluginListRequest) return;
       Object.assign(extension_data, res.data);
 
+      // Another tab may have ignored or removed the plugin since the dialog opened.
+      if (updateConfirmDialog.show && res.data.status === "ok") {
+        const target = selectedUpdateExtension.value;
+        if (!target || target.update_reminder_ignored) updateConfirmDialog.show = false;
+      }
+
       // 同步插件数据到侧边栏共享状态
       pluginSidebarState.plugins = res.data?.data || [];
 
@@ -841,16 +847,21 @@ export const useExtensionPage = (initialTab = "installed") => {
     updateConfirmDialog.show = true;
   };
 
-  const confirmUpdatePlugin = async () => {
+  const canConfirmUpdate = computed(() => {
     const ext = selectedUpdateExtension.value;
-    if (
-      !updateConfirmDialog.show ||
-      updateSubmitting.value ||
-      updatingAll.value ||
-      !ext ||
-      ext.update_reminder_ignored ||
-      isSavingUpdateReminder(ext)
-    ) return;
+    return (
+      updateConfirmDialog.show &&
+      !updateSubmitting.value &&
+      !updatingAll.value &&
+      !!ext &&
+      !ext.update_reminder_ignored &&
+      !isSavingUpdateReminder(ext)
+    );
+  });
+
+  const confirmUpdatePlugin = async () => {
+    if (!canConfirmUpdate.value) return;
+    const ext = selectedUpdateExtension.value;
 
     updateSubmitting.value = true;
     try {
@@ -2399,6 +2410,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     requestUninstallPlugin,
     handleUninstallConfirm,
     updateExtension,
+    canConfirmUpdate,
     confirmUpdatePlugin,
     showUpdateAllConfirm,
     updateAllExtensions,

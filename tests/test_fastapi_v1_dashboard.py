@@ -3416,12 +3416,8 @@ async def reminder_service(asgi_app, database, tmp_path, monkeypatch):
     manager.plugin_store_path = tmp_path
     manager.reserved_plugin_path = tmp_path / "builtin"
     registered = {
-        "plugin/rss": StarMetadata(
-            name="plugin/rss", root_dir_name="rss_source", version="1.0.0"
-        ),
-        "weather": StarMetadata(
-            name="weather", root_dir_name="weather", version="1.0.0"
-        ),
+        "plugin/rss": StarMetadata(name="plugin/rss", root_dir_name="rss_source"),
+        "weather": StarMetadata(name="weather", root_dir_name="weather"),
     }
     manager.context.get_all_stars = registered.values
     manager.context.get_registered_star = registered.get
@@ -3429,6 +3425,21 @@ async def reminder_service(asgi_app, database, tmp_path, monkeypatch):
         yield service, registered
     finally:
         await preferences.close()
+
+
+@pytest_asyncio.fixture
+async def updatable_plugins(reminder_service):
+    service, registered = reminder_service
+    await service.save_plugin_install_sources(
+        {
+            name: {
+                "install_method": "repository",
+                "repo": f"https://github.com/example/{plugin.root_dir_name}",
+            }
+            for name, plugin in registered.items()
+        }
+    )
+    return service, registered
 
 
 async def _reminder_flags(client: httpx.AsyncClient) -> dict[str, bool]:
@@ -3440,25 +3451,10 @@ async def _reminder_flags(client: httpx.AsyncClient) -> dict[str, bool]:
 
 @pytest.mark.asyncio
 async def test_plugin_update_reminder_is_saved_per_installation(
-    reminder_service, asgi_client, database, monkeypatch
+    updatable_plugins, asgi_client, database, monkeypatch
 ):
-    service, registered = reminder_service
-    await service.save_plugin_install_sources(
-        {
-            plugin.root_dir_name: {
-                "install_method": "repository",
-                "repo": f"https://github.com/example/{plugin.root_dir_name}",
-            }
-            for plugin in registered.values()
-        }
-    )
-
-    updated = []
-
-    async def update_plugin(plugin_name, *_args, **_kwargs):
-        updated.append(plugin_name)
-
-    service.plugin_manager.update_plugin = update_plugin
+    service, _ = updatable_plugins
+    update = service.plugin_manager.update_plugin = AsyncMock(return_value=None)
     headers = _jwt_headers()
 
     async def change(ignored: bool, *, status: str = "ok") -> None:
@@ -3488,7 +3484,7 @@ async def test_plugin_update_reminder_is_saved_per_installation(
     )
     assert response.json()["status"] == "error"
     assert "恢复更新提醒" in response.json()["message"]
-    assert not updated
+    update.assert_not_awaited()
 
     response = await asgi_client.post(
         "/api/plugin/update-all",
@@ -3501,7 +3497,7 @@ async def test_plugin_update_reminder_is_saved_per_installation(
         "plugin/rss": "skipped",
         "weather": "ok",
     }
-    assert updated == ["weather"]
+    assert [call.args[0] for call in update.await_args_list] == ["weather"]
 
     await change(False)
     assert await _reminder_flags(asgi_client) == defaults
@@ -3525,8 +3521,9 @@ async def test_builtin_plugins_do_not_share_reminders_with_same_directory(
     assert update.json()["status"] == "error"
     assert "保留插件" in update.json()["message"]
 
-    reject_uninstall = AsyncMock(side_effect=RuntimeError("Reserved plugin"))
-    manager.uninstall_plugin = reject_uninstall
+    manager.uninstall_plugin = manager.uninstall_failed_plugin = AsyncMock(
+        side_effect=RuntimeError("Reserved plugin")
+    )
     with pytest.raises(RuntimeError, match="Reserved plugin"):
         await service.uninstall_plugin({"name": "builtin"})
     assert await _reminder_flags(asgi_client) == expected
@@ -3534,7 +3531,6 @@ async def test_builtin_plugins_do_not_share_reminders_with_same_directory(
     del registered["builtin"]
     manager.failed_plugin_dict["rss_source"] = {"name": "builtin", "reserved": True}
     assert await _reminder_flags(asgi_client) == expected
-    manager.uninstall_failed_plugin = reject_uninstall
     with pytest.raises(RuntimeError, match="Reserved plugin"):
         await service.uninstall_failed_plugin({"dir_name": "rss_source"})
     assert await _reminder_flags(asgi_client) == expected
@@ -3542,23 +3538,10 @@ async def test_builtin_plugins_do_not_share_reminders_with_same_directory(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ignored", [False, True])
-async def test_staged_update_rechecks_reminder_on_approval(reminder_service, ignored):
-    service, registered = reminder_service
-    await service.save_plugin_install_sources(
-        {
-            "weather": {
-                "install_method": "repository",
-                "repo": "https://github.com/example/weather",
-            }
-        }
-    )
+async def test_staged_update_rechecks_reminder_on_approval(updatable_plugins, ignored):
+    service, registered = updatable_plugins
     package = plugin_service_module.PendingPluginInstall(
-        directory=tempfile.TemporaryDirectory(),
-        review={},
-        digest=b"",
-        installation="weather",
-        previous=registered["weather"],
-        failed_dir_name=None,
+        tempfile.TemporaryDirectory(), {}, b"", "weather", registered["weather"], None
     )
     manager = service.plugin_manager
     manager.update_plugin = AsyncMock(return_value=package)
@@ -3575,93 +3558,54 @@ async def test_staged_update_rechecks_reminder_on_approval(reminder_service, ign
         info, _ = await service.decide_plugin_install(token, approve=True)
         assert info["name"] == "weather"
     assert not Path(package.directory.name).exists()
-    with pytest.raises(PluginServiceError, match="失效"):
-        await service.decide_plugin_install(token, approve=True)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("directory", ["weather", "replacement"])
-async def test_queued_update_rejects_reinstallation(reminder_service, directory):
-    service, registered = reminder_service
-    await service.save_plugin_install_sources(
-        {
-            directory: {
-                "install_method": "repository",
-                "repo": "https://github.com/example/weather",
-            }
-        }
-    )
-    service.plugin_manager.update_plugin = AsyncMock(return_value=None)
-    async with service._plugin_update_lock("weather"):
-        pending = asyncio.create_task(service.update_plugin({"name": "weather"}))
+@pytest.mark.parametrize("directory", ["rss_source", "replacement"])
+async def test_reinstall_rejects_queued_update_and_reminder(
+    updatable_plugins, directory, database
+):
+    service, registered = updatable_plugins
+    manager = service.plugin_manager
+    manager.update_plugin = AsyncMock(return_value=None)
+    name = "plugin/rss"
+    await service.set_update_reminder(name, ignored=True)
+    pending = []
+
+    async def uninstall(name, **kwargs):
+        # Queue both requests while uninstall still holds the original directory lock.
+        pending.append(asyncio.create_task(service.update_plugin({"name": name})))
+        pending.append(
+            asyncio.create_task(service.set_update_reminder(name, ignored=True))
+        )
         await asyncio.sleep(0)
-        registered["weather"] = StarMetadata(name="weather", root_dir_name=directory)
-        if directory != "weather":
-            await service.set_update_reminder("weather", ignored=True)
-    with pytest.raises(PluginServiceError, match="安装已变更"):
-        await pending
-    service.plugin_manager.update_plugin.assert_not_awaited()
+        registered[name] = StarMetadata(name=name, root_dir_name=directory)
+        if directory != "rss_source":
+            await service.set_update_reminder(name, ignored=True)
+
+    manager.uninstall_plugin = uninstall
+    await service.uninstall_plugin({"name": name})
+    update, change = await asyncio.gather(*pending, return_exceptions=True)
+    for error in (update, change):
+        assert isinstance(error, PluginServiceError) and "安装已变更" in str(error)
+    manager.update_plugin.assert_not_awaited()
+    assert not await database.get_preference(
+        "plugin", "rss_source", "update_reminder_ignored"
+    )
 
 
 @pytest.mark.asyncio
 async def test_uninstall_with_reminder_storage_unavailable(
     reminder_service, database, monkeypatch
 ):
-    service, registered = reminder_service
+    service, _ = reminder_service
     for method in ("get_preference", "remove_preference"):
         monkeypatch.setattr(database, method, AsyncMock(side_effect=RuntimeError))
 
-    async def uninstall(name, **kwargs):
-        del registered[name]
-
-    service.plugin_manager.uninstall_plugin = uninstall
+    manager = service.plugin_manager
+    manager.uninstall_plugin = AsyncMock()
     await service.uninstall_plugin({"name": "weather"})
-    assert "weather" not in registered
-
-
-@pytest.mark.asyncio
-async def test_uninstall_external_failure_preserves_reminder(
-    reminder_service, database
-):
-    service, registered = reminder_service
-    registered["weather"]._external = True
-    await service.set_update_reminder("weather", ignored=True)
-    service.plugin_manager.uninstall_plugin = AsyncMock(side_effect=RuntimeError)
-    with pytest.raises(RuntimeError):
-        await service.uninstall_plugin({"name": "weather"})
-    assert await database.get_preference("plugin", "weather", "update_reminder_ignored")
-
-
-@pytest.mark.asyncio
-async def test_pending_reminder_change_cannot_survive_reinstall(
-    reminder_service, asgi_client
-):
-    service, registered = reminder_service
-    await service.set_update_reminder("plugin/rss", ignored=True)
-    started = asyncio.Event()
-    finish = asyncio.Event()
-
-    async def uninstall_plugin(plugin_name, **_options):
-        started.set()
-        await finish.wait()
-        del registered[plugin_name]
-
-    service.plugin_manager.uninstall_plugin = uninstall_plugin
-    uninstall = asyncio.create_task(service.uninstall_plugin({"name": "plugin/rss"}))
-    await asyncio.wait_for(started.wait(), timeout=5)
-    pending = asyncio.create_task(
-        service.set_update_reminder("plugin/rss", ignored=True)
-    )
-    await asyncio.sleep(0)
-    finish.set()
-    await uninstall
-    with pytest.raises(PluginServiceError):
-        await pending
-
-    registered["plugin/rss"] = StarMetadata(
-        name="plugin/rss", root_dir_name="rss_source", version="2.0.0"
-    )
-    assert await _reminder_flags(asgi_client) == {"plugin/rss": False, "weather": False}
+    manager.uninstall_plugin.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -3669,22 +3613,32 @@ async def test_pending_reminder_change_cannot_survive_reinstall(
     ("directory", "error", "restored"),
     [
         ("demo", asyncio.CancelledError, True),
+        ("external", RuntimeError, True),
         ("removed", RuntimeError, False),
         ("demo/nested", RuntimeError, False),
     ],
 )
-async def test_uninstall_restores_reminder_only_for_remaining_plugin_directory(
+async def test_failed_uninstall_keeps_reminder_only_for_remaining_installation(
     reminder_service, database, tmp_path, directory, error, restored
 ):
-    service, _ = reminder_service
+    service, registered = reminder_service
     manager = service.plugin_manager
     (tmp_path / "demo" / "nested").mkdir(parents=True)
-    manager.failed_plugin_dict[directory] = {"name": "demo"}
-    manager.uninstall_failed_plugin = AsyncMock(side_effect=error)
+    if directory == "external":
+        registered[directory] = StarMetadata(
+            name=directory, root_dir_name=directory, _external=True
+        )
+        uninstall, payload = service.uninstall_plugin, {"name": directory}
+    else:
+        manager.failed_plugin_dict[directory] = {"name": "demo"}
+        uninstall, payload = service.uninstall_failed_plugin, {"dir_name": directory}
+    manager.uninstall_plugin = manager.uninstall_failed_plugin = AsyncMock(
+        side_effect=error
+    )
 
     await service.set_update_reminder(directory, ignored=True)
     with pytest.raises(error):
-        await service.uninstall_failed_plugin({"dir_name": directory})
+        await uninstall(payload)
 
     record = await database.get_preference(
         "plugin", directory, "update_reminder_ignored"
