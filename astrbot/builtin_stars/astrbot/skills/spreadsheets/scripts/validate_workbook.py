@@ -9,6 +9,7 @@ import json
 import zipfile
 from pathlib import Path
 
+import chardet
 import xlrd
 from openpyxl import load_workbook
 from openpyxl.utils.cell import range_boundaries
@@ -36,7 +37,17 @@ def _validate_delimited(path: Path, errors: list[str], warnings: list[str]) -> d
     Returns:
         Validation statistics.
     """
-    text = path.read_text(encoding="utf-8-sig")
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        # Match csv_to_xlsx.py's fallback without replacing undecodable bytes.
+        content = path.read_bytes()
+        encoding = chardet.detect(content).get("encoding")
+        if not encoding:
+            raise
+        # Match read_text's universal newlines before sampling the delimiter.
+        text = content.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
+
     try:
         dialect = csv.Sniffer().sniff(text[:8192], delimiters=",\t;|")
         delimiter = dialect.delimiter
