@@ -30,11 +30,18 @@ async def test_markdown_chunker_heading_merge_depth_and_overlap():
         "# Top\n\n## Sub\n\n### Deep\n\ndetails\n"
     ) == ["# Top\n\n## Sub\n### Deep\n\ndetails"]
 
-    # Long ancestor heading scales overlap instead of raising ValueError (#9998)
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_keeps_child_context_after_long_ancestor() -> None:
+    # The shorter path must still leave room for the scaled overlap (#9998).
     chunks = await MarkdownChunker(chunk_size=256, chunk_overlap=100).chunk(
         f"# {'A' * 200}\n\n## Child\n" + "B" * 600
     )
-    assert chunks
+
+    assert len(chunks) > 2
+    assert chunks[0] == f"# {'A' * 200}\n\n## Child"
+    assert all(chunk.startswith("... Child\n\n") for chunk in chunks[1:])
+    assert all(len(chunk) <= 256 for chunk in chunks)
 
 
 @pytest.mark.asyncio
@@ -50,6 +57,22 @@ async def test_markdown_chunker_keeps_fence_with_info_string_inside_code(
     chunks = await MarkdownChunker().chunk(f"{example}\n\n{following}")
 
     assert chunks == [example, following]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\u2028"])
+async def test_markdown_chunker_recognizes_long_section_after_fence(
+    ending: str,
+) -> None:
+    example = "# Example\n```md\n# Code comment\n```"
+    following = "## Details\n" + "More text here.\n" * 10
+
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(
+        f"{example}{ending}\n{following}"
+    )
+
+    assert chunks[0] == example
+    assert chunks[1].startswith("Example\n\n## Details\n")
 
 
 @pytest.mark.asyncio
@@ -163,6 +186,21 @@ async def test_markdown_chunker_keeps_oversized_table_row_in_its_own_chunk() -> 
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_keeps_heading_with_oversized_first_table_row() -> None:
+    heading = "# Stats"
+    header = "| Name |\n| --- |"
+    rows = [f"| {'x' * 80} |", "| short |"]
+    doc = "\n".join([heading, header, *rows])
+
+    chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
+
+    assert chunks == [
+        f"{heading}\n{header}\n{rows[0]}",
+        f"... Stats\n\n{header}\n{rows[1]}",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
     header = "名称 | 说明\n:--- | ---:"
     rows = ["甲 | 123456", "乙 | 123456", "丙 | " + "长" * 16]
@@ -171,11 +209,12 @@ async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
     chunker = MarkdownChunker(chunk_size=56, chunk_overlap=10)
     chunks = await chunker.chunk(doc)
 
-    # The first two rows exactly fill the budget with one copy of the full path.
+    # Keep both headings with the first two rows and use the path on continuations.
     context = "... 配装推荐 > 武器\n\n"
     prefix = f"{context}{header}\n"
+    first = f"# 配装推荐\n\n## 武器\n{header}\n"
     assert all(len(chunk) <= 56 for chunk in chunks)
-    assert chunks[1:] == [prefix + "\n".join(rows[:2]), prefix + rows[2]]
+    assert chunks == [first + "\n".join(rows[:2]), prefix + rows[2]]
 
     # Prose after a table also needs space for the current section title.
     chunks = await chunker.chunk(doc + "\n\n" + "X" * 90)
@@ -183,15 +222,21 @@ async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
     assert all(chunk.startswith(context) for chunk in chunks if "X" in chunk)
     assert chunks[-1].endswith("X")
 
-    # Only seven characters remain for data. Keep both prefixes on every row.
+    # Only seven characters remain for data. Keep both titles on every row.
     chunks = await chunker.chunk(doc, chunk_size=42)
-    assert chunks[1:] == [prefix + row for row in rows]
+    assert chunks == [
+        "# 配装推荐",
+        f"配装推荐\n\n## 武器\n{header}\n{rows[0]}",
+        prefix + rows[1],
+        prefix + rows[2],
+    ]
 
     # A long ancestor must not displace the current section title.
     chunks = await chunker.chunk(doc.replace("配装推荐", "A" * 35))
     assert all(len(chunk) <= 56 for chunk in chunks)
-    assert chunks[1:] == [
-        f"武器\n\n{header}\n" + "\n".join(rows[:2]),
+    assert chunks == [
+        f"# {'A' * 35}",
+        f"## 武器\n{header}\n" + "\n".join(rows[:2]),
         f"武器\n\n{header}\n{rows[2]}",
     ]
 
@@ -249,15 +294,32 @@ async def test_markdown_chunker_accepts_short_delimiters(separator: str) -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", ["", "\n\nFollowing prose"])
+async def test_markdown_chunker_preserves_table_without_data_rows(suffix: str) -> None:
+    doc = "Introduction. " * 4 + "\n\n| A | B |\n| --- | --- |" + suffix
+
+    chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
+
+    assert "".join(chunks) == doc
+
+
+@pytest.mark.asyncio
 async def test_markdown_chunker_does_not_repeat_pipe_heading_as_table_header() -> None:
     heading = "## Name | Value"
-    doc = "\n".join([heading, "--- | ---", *(f"{i} | data" for i in range(12))])
+    rows = [f"{i} | data" for i in range(12)]
+    doc = "\n".join([heading, "--- | ---", *rows])
 
     chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
 
     assert len(chunks) > 1
     assert sum(chunk.count(heading) for chunk in chunks) == 1
     assert sum(chunk.count("--- | ---") for chunk in chunks) == 1
+    assert [
+        line
+        for chunk in chunks
+        for line in chunk.splitlines()
+        if line.endswith(" | data")
+    ] == rows
 
 
 @pytest.mark.asyncio
@@ -269,6 +331,8 @@ async def test_markdown_chunker_does_not_repeat_pipe_heading_as_table_header() -
         ("> ", "```", "| --- | --- |"),
         ("  > > ", "~~~", "| --- | --- |"),
         ("    ", "", "| --- | --- |"),
+        (">     ", "", "| --- | --- |"),
+        ("  > > \t", "", "| --- | --- |"),
         ("", "", "| : | --- |"),
         ("", "", "| --- | :--x: |"),
     ],
