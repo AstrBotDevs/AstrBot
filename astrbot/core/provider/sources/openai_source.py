@@ -1789,10 +1789,19 @@ class ProviderOpenAIOfficial(Provider):
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
         *,
-        buffered_output: bool = False,
+        caller_uses_final_only: bool = False,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
-        """流式对话，与服务商交互并逐步返回结果"""
+        """流式对话，与服务商交互并逐步返回结果。
+
+        Args:
+            caller_uses_final_only: 仅当调用方忽略中间片段、只使用最终回复时设为 True。
+                默认在输出有效内容后停止重试。设为 True 时，返回最终回复前仍可重试，
+                调用方也会收到失败请求的中间片段。
+
+        Yields:
+            中间片段和最终回复。
+        """
         conversation_id = kwargs.pop("conversation_id", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
@@ -1832,7 +1841,7 @@ class ProviderOpenAIOfficial(Provider):
                     async for response in responses:
                         if not response.is_chunk:
                             output_sent = True
-                        elif not buffered_output and not output_sent:
+                        elif not caller_uses_final_only and not output_sent:
                             output_sent = bool(
                                 response.completion_text
                                 or response.reasoning_content
