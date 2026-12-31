@@ -37,7 +37,8 @@ from astrbot.core.star.plugin_installation import (
     PendingPluginInstall,
     PluginInstallError,
 )
-from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.sdk_plugin_metadata import read_sdk_manifest
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.star.star_manager import (
     PluginDependencyError,
@@ -319,6 +320,33 @@ class PluginService:
                 continue
 
             logo_url = await self.resolve_plugin_logo_url(plugin, logo_token_resolver)
+            capabilities: list[dict] = []
+            metadata_dir = self.resolve_plugin_metadata_dir(plugin)
+            if (
+                plugin.runtime_kind is PluginRuntimeKind.SDK
+                and not plugin._external
+                and metadata_dir is not None
+            ):
+                declaration = read_sdk_manifest(metadata_dir)
+                if declaration is not None:
+                    from astrbot_plugin.errors import InvalidPluginMetadata
+
+                    from astrbot.core.star.sdk_bridge.policy import (
+                        preview_capabilities,
+                    )
+
+                    try:
+                        capabilities = preview_capabilities(
+                            plugin,
+                            declaration,
+                            Path(self.plugin_manager.plugin_config_path),
+                        )
+                    except (InvalidPluginMetadata, ValueError, RuntimeError) as exc:
+                        logger.warning(
+                            "Failed to preview SDK permissions for %s: %s",
+                            plugin.name,
+                            exc,
+                        )
             return {
                 **self.serialize_plugin_base(
                     plugin,
@@ -329,6 +357,7 @@ class PluginService:
                         install_sources,
                     ),
                 ),
+                "capabilities": capabilities,
                 "components": await self.get_plugin_components_info(
                     plugin,
                     serialize_pages,
