@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from aiocqhttp import CQHttp, Event
 from aiocqhttp.exceptions import ActionFailed
-from quart import websocket
+from quart import Response, websocket
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
@@ -29,13 +29,20 @@ from .aiocqhttp_message_event import AiocqhttpMessageEvent
 
 
 class _SafeCQHttp(CQHttp):
-    """CQHttp subclass that removes reverse-WS API clients only by connection identity.
+    """CQHttp subclass for AstrBot's reverse-WebSocket-only OneBot v11 adapter.
 
-    Upstream aiocqhttp deletes ``self._wsr_api_clients[self_id]`` unconditionally on
-    disconnect. During a half-open reconnect where the new connection registers before
-    the old handler exits, that evicts the active connection and leaves outbound API
-    calls failing with ``ApiNotAvailable`` until restart or another reconnect.
+    - Rejects upstream aiocqhttp's unused ``POST /`` HTTP event callback so
+      unauthenticated callers cannot inject events bypassing ``ws_reverse_token``.
+    - Removes reverse-WS API clients only by connection identity. Upstream
+      aiocqhttp deletes ``self._wsr_api_clients[self_id]`` unconditionally on
+      disconnect; during a half-open reconnect where the new connection
+      registers before the old handler exits, that evicts the active connection
+      and leaves outbound API calls failing with ``ApiNotAvailable`` until
+      restart or another reconnect.
     """
+
+    async def _handle_http_event(self) -> Response:
+        return Response("", 405, headers={"Allow": ""})
 
     def _remove_wsr_api_client(self) -> None:
         ws = websocket._get_current_object()
@@ -465,6 +472,15 @@ class AiocqhttpAdapter(Platform):
             )
             self.host = "0.0.0.0"
             self.port = 6199
+
+        if not self.config.get("ws_reverse_token") and str(
+            self.host
+        ).strip().lower() not in {"127.0.0.1", "localhost", "::1"}:
+            logger.warning(
+                "aiocqhttp: ws_reverse_token is empty while listening on "
+                f"{self.host}:{self.port}. Configure ws_reverse_token or "
+                "restrict network access to this port.",
+            )
 
         coro = self.bot.run_task(
             host=self.host,

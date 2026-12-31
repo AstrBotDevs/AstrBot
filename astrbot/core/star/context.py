@@ -48,12 +48,12 @@ from astrbot.core.star.filter.platform_adapter_type import (
     PlatformAdapterType,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
+from astrbot.core.utils.media_utils import model_image_max_size
 from astrbot.core.utils.plugin_kv_store import PluginStorage
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
-from ..exceptions import ProviderNotFoundError
+from ..exceptions import EmptyModelOutputError, ProviderNotFoundError
 from .filter.command import CommandFilter
-from .filter.regex import RegexFilter
 from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
@@ -294,8 +294,8 @@ class Context:
             The final LLMResponse after tool calls are completed.
 
         Raises:
-            ChatProviderNotFoundError: If the specified chat provider ID is not found
-            Exception: For other errors during LLM generation
+            ProviderNotFoundError: If the specified chat provider ID is not found.
+            EmptyModelOutputError: The agent did not produce a final response.
         """
         # Import here to avoid circular imports
         from astrbot.core.astr_agent_runtime.context import (
@@ -303,11 +303,6 @@ class Context:
             AstrAgentContext,
         )
         from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-        from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-            LOCAL_NETWORK_POLICY_NOTICE,
-            get_local_permission_policy,
-            is_local_runtime,
-        )
 
         prov = await self.provider_manager.get_provider_by_id(chat_provider_id)
         if not prov or not isinstance(prov, Provider):
@@ -349,25 +344,6 @@ class Context:
             or run_context.context.event is not event
         ):
             raise ValueError("run_context must belong to this Context and event")
-        if (
-            tools
-            and any(
-                (tool := tools.get_tool(name)) is not None and tool.active
-                for name in (
-                    "astrbot_execute_shell",
-                    "astrbot_shell_session",
-                    "astrbot_execute_python",
-                )
-            )
-            and is_local_runtime(run_context)
-        ):
-            local_policy = get_local_permission_policy(run_context)
-            if (
-                local_policy.allow_execution
-                and not local_policy.allow_network
-                and LOCAL_NETWORK_POLICY_NOTICE not in request.system_prompt
-            ):
-                request.system_prompt += f"\n{LOCAL_NETWORK_POLICY_NOTICE}\n"
         agent_runner = ToolLoopAgentRunner()
         tool_executor = FunctionToolExecutor()
 
@@ -378,6 +354,12 @@ class Context:
             for k, v in kwargs.items()
             if k not in ["stream", "agent_hooks", "agent_context", "run_context"]
         }
+        if "tool_image_max_size" not in other_kwargs:
+            agent = run_context.context
+            profile = agent.context.get_config(umo=agent.event.unified_msg_origin)
+            other_kwargs["tool_image_max_size"] = model_image_max_size(
+                profile.get("provider_settings") or {}
+            )
         if request.func_tool and request.func_tool.get_tool("astrbot_file_read_tool"):
             other_kwargs.setdefault(
                 "tool_result_overflow_dir", get_astrbot_system_tmp_path()
@@ -399,7 +381,7 @@ class Context:
             pass
         llm_resp = agent_runner.get_final_llm_resp()
         if not llm_resp:
-            raise Exception("Agent did not produce a final LLM response")
+            raise EmptyModelOutputError("Agent did not produce a final LLM response")
         return llm_resp
 
     async def get_current_chat_provider_id(self, umo: str) -> str:
@@ -955,14 +937,8 @@ class Context:
             异步处理函数会接收到额外的关键词参数：event: AstrMessageEvent, context: Context。
             该方法已弃用，请使用新的注册方式。
         """
-        md = StarHandlerMetadata(
-            event_type=EventType.OnLLMRequestEvent,
-            handler_full_name=func_obj.__module__ + "_" + func_obj.__name__,
-            handler_name=func_obj.__name__,
-            handler_module_path=func_obj.__module__,
-            handler=func_obj,
-            event_filters=[],
-            desc=desc,
+        md = StarHandlerMetadata.create(
+            EventType.OnLLMRequestEvent, func_obj, desc=desc
         )
         star_handlers_registry.append(md)
         self.provider_manager.llm_tools.add_func(name, func_args, desc, func_obj)
@@ -1005,20 +981,14 @@ class Context:
         Note:
             推荐使用装饰器注册指令。该方法将在未来的版本中被移除。
         """
-        md = StarHandlerMetadata(
-            event_type=EventType.AdapterMessageEvent,
-            handler_full_name=awaitable.__module__ + "_" + awaitable.__name__,
-            handler_name=awaitable.__name__,
-            handler_module_path=awaitable.__module__,
-            handler=awaitable,
-            event_filters=[],
-            desc=desc,
+        md = StarHandlerMetadata.create(
+            EventType.AdapterMessageEvent, awaitable, desc=desc
         )
         if use_regex:
-            md.event_filters.append(RegexFilter(regex=command_name))
+            md.add_message_filters(regex=command_name)
         else:
-            md.event_filters.append(
-                CommandFilter(command_name=command_name, handler_md=md),
+            md.add_message_filters(
+                command=CommandFilter(command_name=command_name, handler_md=md)
             )
         star_handlers_registry.append(md)
 

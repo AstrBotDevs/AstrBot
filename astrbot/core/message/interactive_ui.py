@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from astrbot.core.config.default import DB_PATH
 from astrbot.core.message.components import InteractiveView
 from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.storage import db_helper
 
 if TYPE_CHECKING:
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -165,7 +165,11 @@ def resolve_view_spec(
     from astrbot.core.star.star import star_map
 
     plugin = star_map.get(module)
-    if not plugin or not plugin.activated or plugin.star_cls is None:
+    if (
+        not plugin
+        or not plugin.activated
+        or (plugin.star_cls is None and not plugin.initialized)
+    ):
         raise ViewError("VIEW_UNAVAILABLE", "The view's plugin is unavailable.")
     for spec in plugin.views:
         if spec.name != name:
@@ -226,7 +230,12 @@ class ViewStore:
     """Persist view snapshots and reserve callbacks across workers."""
 
     def __init__(self, path: Path | None = None):
-        self.path = path if path is not None else Path(DB_PATH)
+        self._path = path
+
+    @property
+    def path(self) -> Path:
+        """Use the host database unless a separate view store was requested."""
+        return self._path if self._path is not None else Path(db_helper.db_path)
 
     @contextmanager
     def connect(self):

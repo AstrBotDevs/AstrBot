@@ -39,7 +39,7 @@ Proactive message push: Supported.
 
 #### Add to a Group Chat
 
-Open the created QQ bot profile page (mobile QQ -> Contacts -> Bots tab). You can find `Add to group chat` near the bottom. Currently, the bot can only be added to groups where you are the group owner.
+Open the created QQ bot profile page (mobile QQ -> Contacts -> Bots tab). You can find `Add to group chat` near the bottom. Currently, you need to be a group administrator or owner to add the bot to a group chat.
 
 #### Set Message Access Scope and Proactive Speaking
 
@@ -109,7 +109,7 @@ If QR setup is unavailable, choose `Manual setup` and fill in:
 - `appid`: from QQ Official Bot platform.
 - `secret`: from QQ Official Bot platform.
 - Unified Webhook Mode (`unified_webhook_mode`): keep enabled.
-- Request timeout (`qqofficial_request_timeout_ms`): timeout for QQ Official Bot API calls in milliseconds, 20000 by default. Small files and URL media are fetched by the QQ servers, so raise it on slow networks.
+- Request timeout (`qqofficial_request_timeout_ms`): timeout for QQ Official Bot API calls in milliseconds, 300000 by default. Small files and URL media are fetched by the QQ servers, so raise it on slow networks.
 
 Click `Save`.
 

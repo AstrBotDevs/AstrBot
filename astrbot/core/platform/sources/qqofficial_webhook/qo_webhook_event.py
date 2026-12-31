@@ -1,4 +1,4 @@
-from botpy import Client
+from qqbot import Client
 
 from astrbot.api.platform import AstrBotMessage, PlatformMetadata
 
