@@ -189,23 +189,15 @@ class MarkdownChunker(BaseChunker):
                 yield prose, False
 
             header, separator, *rows = text[table_start:table_end].splitlines()
+            # Repeat both lines even when they exceed chunk_size (#12189).
             prefix = f"{header}\n{separator}\n"
             row_size = table_size - len(prefix)
-            # Repeat both lines even when they exceed chunk_size (#12189).
-            # To bound memory, stop only when extra copies would exceed both
-            # a million characters and 16 times the size of the data rows.
-            row_chars = table_end - table_start - len(prefix)
-            repeat_budget = max(1_000_000, 16 * row_chars)
             block = []
             length = 0
             for row in rows:
-                # Always accept the first row, even if it alone exceeds the budget.
+                # Always keep the first row intact, even if the chunk is oversized.
                 if block and length + len(row) > row_size:
                     yield prefix + "\n".join(block), True
-                    repeat_budget -= len(prefix)
-                    if repeat_budget < 0:
-                        prefix = ""
-                        row_size = table_size
                     block = []
                     length = 0
                 block.append(row)

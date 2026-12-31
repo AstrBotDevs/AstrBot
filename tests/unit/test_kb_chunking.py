@@ -112,30 +112,14 @@ async def test_markdown_chunker_repeats_header_with_small_row_budget(
 
 @pytest.mark.asyncio
 async def test_markdown_chunker_repeats_oversized_table_header_in_every_chunk() -> None:
-    header = f"|{'H' * 5000}|\n|---|"
-    rows = ["|1|", "|2|", "|3|"]
-    doc = "\n".join([header, *rows])
-
-    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=10).chunk(doc)
-
-    assert chunks == [f"{header}\n{row}" for row in rows]
-
-
-@pytest.mark.asyncio
-async def test_markdown_chunker_bounds_repeated_header_output() -> None:
     prefix = f"|{'H' * 70_000}|\n|---|\n"
     oversized = f"|{'x' * 100}|"
     rows = [*(f"|{i}|" for i in range(64)), oversized, "|end|"]
     doc = prefix + "\n".join(rows)
 
-    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(doc)
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=10).chunk(doc)
 
-    assert chunks[0] == prefix + rows[0]
-    assert sum(map(len, chunks)) <= len(doc) + 1_000_000
-    assert oversized in chunks
-    assert [
-        row for chunk in chunks for row in chunk.removeprefix(prefix).splitlines()
-    ] == rows
+    assert chunks == [prefix + row for row in rows]
 
 
 @pytest.mark.asyncio
