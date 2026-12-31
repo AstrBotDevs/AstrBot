@@ -51,13 +51,46 @@ async def test_markdown_chunker_keeps_prose_budget_after_long_table_title(
 ) -> None:
     heading = "# " + "T" * 300
     table = "| A |\n| - |\n| 1 |"
-    doc = f"{heading}\n{table}\n\n" + "X" * 100
+    trailing = "".join(chr(0x1000 + index) for index in range(100))
+    doc = f"{heading}\n{table}\n\n{trailing}"
 
     chunks = await MarkdownChunker(chunk_size=size, chunk_overlap=overlap).chunk(doc)
 
     assert chunks[0] == f"{heading}\n{table}"
-    assert chunks[-1].endswith("X")
     assert all(len(chunk) <= size for chunk in chunks[1:])
+
+    trailing_chars = set(trailing)
+    parts = [
+        "".join(char for char in chunk if char in trailing_chars) for chunk in chunks
+    ]
+    actual = ""
+    for part in parts:
+        overlap_size = max(
+            (
+                size
+                for size in range(1, min(len(actual), len(part)) + 1)
+                if actual.endswith(part[:size])
+            ),
+            default=0,
+        )
+        actual += part[overlap_size:]
+    assert actual == trailing
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("indent", [" ", "  ", "   ", "    "])
+async def test_markdown_chunker_parses_atx_headings_with_up_to_three_spaces(
+    indent: str,
+) -> None:
+    chunker = MarkdownChunker()
+    sections = chunker._parse_sections(f"{indent}# Parent\n\n## Child\ntext")
+
+    if len(indent) <= 3:
+        assert [section.title for section in sections] == ["Parent", "Child"]
+        assert sections[1].heading_path == ["Parent"]
+    else:
+        assert "Parent" not in [section.title for section in sections]
+        assert sections[-1].heading_path == []
 
 
 @pytest.mark.asyncio
@@ -233,6 +266,18 @@ async def test_markdown_chunker_keeps_heading_with_oversized_first_table_row() -
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_keeps_bare_list_marker_data_row_in_table() -> None:
+    prefix = "| A | B |\n| --- | --- |\n"
+    rows = ["|x|y|", "- item | value", "|z|q|"]
+
+    chunks = await MarkdownChunker(chunk_size=30, chunk_overlap=0).chunk(
+        prefix + "\n".join(rows)
+    )
+
+    assert chunks == [prefix + row for row in rows]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("heading", "size", "context"),
     [("###### Stats", 34, "... Stats\n\n"), ("# Stats", 24, "")],
@@ -275,10 +320,30 @@ async def test_markdown_chunker_accounts_for_table_heading_context() -> None:
     assert chunks == [first + "\n".join(rows[:2]), prefix + rows[2]]
 
     # Prose after a table also needs space for the current section title.
-    chunks = await chunker.chunk(doc + "\n\n" + "X" * 90)
+    trailing = "".join(chr(0x1100 + index) for index in range(90))
+    chunks = await chunker.chunk(doc + "\n\n" + trailing)
     assert all(len(chunk) <= 56 for chunk in chunks)
-    assert all(chunk.startswith(context) for chunk in chunks if "X" in chunk)
-    assert chunks[-1].endswith("X")
+    trailing_chars = set(trailing)
+    assert all(
+        chunk.startswith(context)
+        for chunk in chunks
+        if any(char in trailing_chars for char in chunk)
+    )
+    parts = [
+        "".join(char for char in chunk if char in trailing_chars) for chunk in chunks
+    ]
+    actual = ""
+    for part in parts:
+        overlap_size = max(
+            (
+                size
+                for size in range(1, min(len(actual), len(part)) + 1)
+                if actual.endswith(part[:size])
+            ),
+            default=0,
+        )
+        actual += part[overlap_size:]
+    assert actual == trailing
 
     # Only seven characters remain for data. Keep both titles on every row.
     chunks = await chunker.chunk(doc, chunk_size=42)
@@ -375,6 +440,7 @@ async def test_markdown_chunker_preserves_table_without_data_rows(suffix: str) -
 
     chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
 
+    assert all(len(chunk) <= 48 for chunk in chunks)
     assert "".join(chunks) == doc
 
 

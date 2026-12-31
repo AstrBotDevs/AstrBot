@@ -77,8 +77,8 @@ class MarkdownChunker(BaseChunker):
     """Markdown 感知分块器
 
     按照 Markdown 标题层级切分文档，每个章节作为独立的 chunk。
-    表格按完整数据行分块，每块重复表头和分隔行。表头过长时会合并多行，
-    以免重复的表头占用过多内存。
+    表格按完整数据行分块，每个表格块无条件重复完整的表头和分隔行。
+    表头过长时会合并多行，仍然不截断表格内容。
     子章节可选继承父级标题作为上下文前缀。
     """
 
@@ -118,10 +118,11 @@ class MarkdownChunker(BaseChunker):
     async def chunk(self, text: str, **kwargs) -> list[str]:
         """按 Markdown 标题层级分块
 
-        Table chunks preserve the full header, separator and each data row.
-        A single oversized row can exceed the character target even on its own.
-        Callers must check provider-specific token limits on the final embedding
-        input, which may also include a document title.
+        Every table chunk repeats the full header and separator unconditionally.
+        Data rows stay intact, and a single oversized row can exceed the target.
+        This chunker has no provider limit or repeat cap. Callers must check
+        provider-specific token limits on the final embedding input, which may
+        also include a document title.
 
         Args:
             text: Markdown 格式的输入文本
@@ -322,29 +323,59 @@ class MarkdownChunker(BaseChunker):
 
         previous_columns = 0
         previous_start = 0
+        previous_is_list_marker = False
         table_start = None
+        table_is_list = False
         has_data_row = False
+        previous_bare_list_row = False
         # The empty sentinel closes a table at EOF.
         lines = self._iter_markdown_lines(text)
-        for offset, line, new_block in chain(lines, ((len(text), "", False),)):
+        for offset, line, new_block, is_list_marker in chain(
+            lines, ((len(text), "", False, False),)
+        ):
             cells = self._table_cells(line) if "|" in line else []
             if new_block or not cells:
+                if (
+                    table_start is not None
+                    and not table_is_list
+                    and is_list_marker
+                    and not line.startswith("|")
+                    and cells
+                ):
+                    has_data_row = True
+                    previous_bare_list_row = True
+                    continue
+                if (
+                    table_start is not None
+                    and not table_is_list
+                    and previous_bare_list_row
+                    and cells
+                ):
+                    has_data_row = True
+                    previous_bare_list_row = False
+                    continue
                 if table_start is not None and has_data_row:
                     yield table_start, offset
                 table_start = None
                 has_data_row = False
                 previous_columns = 0
+                previous_is_list_marker = False
+                table_is_list = False
+                previous_bare_list_row = False
                 if not cells:
                     continue
             if table_start is not None:
                 has_data_row = True
+                previous_bare_list_row = False
             else:
                 if previous_columns == len(cells) and all(
                     re.fullmatch(r":?-+:?", cell.strip()) for cell in cells
                 ):
                     table_start = previous_start
+                    table_is_list = previous_is_list_marker
                 previous_columns = len(cells)
                 previous_start = offset
+                previous_is_list_marker = is_list_marker
 
     @staticmethod
     def _table_cells(text: str) -> list[str]:
@@ -500,14 +531,14 @@ class MarkdownChunker(BaseChunker):
 
         # Match Markdown headings up to max_heading_depth (do not partially match deeper hashes).
         heading_pattern = re.compile(
-            r"^(#{1," + str(self.max_heading_depth) + r"})(?!#)[ \t]*(.+)$",
+            r"^ {0,3}(#{1," + str(self.max_heading_depth) + r"})(?!#)[ \t]*(.+)$",
             re.MULTILINE,
         )
 
         # Only match headings at their original position, outside containers.
         headings = []
-        for start, line, _ in self._iter_markdown_lines(text):
-            if not line.startswith("#") or not (
+        for start, line, _, _ in self._iter_markdown_lines(text):
+            if not line.lstrip(" ").startswith("#") or not (
                 match := heading_pattern.match(text, start)
             ):
                 continue
@@ -568,7 +599,7 @@ class MarkdownChunker(BaseChunker):
         return sections
 
     @staticmethod
-    def _iter_markdown_lines(text: str) -> Iterator[tuple[int, str, bool]]:
+    def _iter_markdown_lines(text: str) -> Iterator[tuple[int, str, bool, bool]]:
         """Yield source offsets, Markdown content and container boundaries.
 
         Strip quote and list prefixes only for recognition. Code and raw HTML
@@ -592,7 +623,7 @@ class MarkdownChunker(BaseChunker):
             if depth > quote_depth and (open_fence or html_end):
                 if html_end and html_end.search(raw.rstrip()):
                     html_end = None
-                yield start, "", True
+                yield start, "", True, False
                 continue
 
             new_block = depth != quote_depth
@@ -616,17 +647,19 @@ class MarkdownChunker(BaseChunker):
                 match = fence_pattern.fullmatch(line)
                 if match and match.group(1).startswith(open_fence):
                     open_fence = ""
-                yield start, "", True
+                yield start, "", True, False
                 continue
             if html_end:
                 if html_end.search(line):
                     html_end = None
-                yield start, "", True
+                yield start, "", True, False
                 continue
 
             marker = _LIST_MARKER.match(line)
+            is_list_marker = False
             # A short delimiter row such as "- | -" can resemble a bullet.
             if marker and not re.fullmatch(r"[ \t:|-]+", line):
+                is_list_marker = True
                 list_indent += marker.end()
                 line = line[marker.end() :]
                 new_block = True
@@ -652,5 +685,5 @@ class MarkdownChunker(BaseChunker):
                         html_end = None
                     line = ""
 
-            yield start, line, new_block
+            yield start, line, new_block, is_list_marker
             in_paragraph = bool(line) and not re.match(r" {0,3}#{1,6}(?:[ \t]|$)", line)
