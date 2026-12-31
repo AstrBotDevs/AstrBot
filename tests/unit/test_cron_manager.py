@@ -515,9 +515,11 @@ class TestRemoveScheduled:
             mock_db = cron_manager.db
             mock_db.list_cron_jobs = AsyncMock(return_value=[job])
             await cron_manager.start(mock_context)
+            assert cron_manager.scheduler.get_job(job_id) is not None
 
-        # Should not raise
         cron_manager._remove_scheduled(job_id)
+
+        assert cron_manager.scheduler.get_job(job_id) is None
 
 
 class TestScheduleJob:
