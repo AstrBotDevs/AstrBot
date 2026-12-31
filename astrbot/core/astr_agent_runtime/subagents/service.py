@@ -384,7 +384,9 @@ class SubAgentService:
         try:
             if await receipt:
                 agent.turns.remove(turn)
-                self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+                # The absorbing turn is still processing this input, so its
+                # caller keeps ownership of any temporary files until that
+                # turn finishes; _drive releases absorbed callers then.
                 await self.store.save(agent)
         finally:
             current = asyncio.current_task()
@@ -524,7 +526,6 @@ class SubAgentService:
         if task is None or task.done():
             task = asyncio.create_task(self._drive(agent, caller))
             self._workers[agent.agent_id] = task
-            active_event_registry.register_background_task(caller.event, task)
 
             def completed(done: asyncio.Task[None]) -> None:
                 if (
@@ -545,6 +546,31 @@ class SubAgentService:
 
             task.add_done_callback(completed)
 
+        active_event_registry.register_background_task(caller.event, task)
+
+    def _release_turn_caller(self, agent: AgentRecord, turn: TaskRecord) -> None:
+        """Drop a consumed input's ownership while the worker drains later turns."""
+        caller = self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+        worker = self._workers.get(agent.agent_id)
+        if caller is not None and worker is not None:
+            active_event_registry.release_background_task(caller.event, worker)
+
+    def _release_absorbed_callers(self, agent: AgentRecord) -> None:
+        """Release callers whose input merged into a now-finished turn.
+
+        A steered follow-up leaves ``agent.turns`` when its receipt confirms
+        consumption, but its caller stays registered until the absorbing
+        turn completes so temporary-file cleanup cannot run mid-processing.
+        """
+        live = {turn.turn_id for turn in agent.turns}
+        worker = self._workers.get(agent.agent_id)
+        for key in list(self._task_callers):
+            if key[0] != agent.agent_id or key[1] in live:
+                continue
+            caller = self._task_callers.pop(key)
+            if worker is not None:
+                active_event_registry.release_background_task(caller.event, worker)
+
     def _stop_pending(self, agent: AgentRecord, state: AgentState, error: str) -> None:
         """Terminate accepted inputs without resetting or discarding the conversation.
 
@@ -556,7 +582,7 @@ class SubAgentService:
         for turn in agent.turns:
             if not turn.finished:
                 turn.state, turn.error, turn.finished_at = state, error, time()
-                self._task_callers.pop((agent.agent_id, turn.turn_id), None)
+                self._release_turn_caller(agent, turn)
 
     async def _flush_stopped(self, agent: AgentRecord) -> None:
         """Persist cancellation that happened before driver startup.
@@ -767,12 +793,16 @@ class SubAgentService:
                         await asyncio.gather(*deliveries, return_exceptions=False)
                     turn.state, turn.result, turn.error = outcome, result, error
                     turn.finished_at = time()
-                    self._task_callers.pop((agent.agent_id, turn.turn_id), None)
-                    await self.store.save(agent)
-                    async with self._changed:
-                        self._changed.notify_all()
-                    self.delivery.schedule(agent.scope)
+                    try:
+                        await self.store.save(agent)
+                        async with self._changed:
+                            self._changed.notify_all()
+                        self.delivery.schedule(agent.scope)
+                    finally:
+                        self._release_turn_caller(agent, turn)
+                        self._release_absorbed_callers(agent)
         finally:
+            self._release_absorbed_callers(agent)
             self._workers.pop(agent.agent_id, None)
             if (
                 stopped
@@ -787,8 +817,13 @@ class SubAgentService:
                     "Execution stopped before this input was processed",
                 )
                 await self.store.save(agent)
-            elif any(item.state == AgentState.PENDING for item in agent.turns):
-                self._schedule(agent, self._callers.get(agent.scope, caller))
+            else:
+                # Transfer every queued input before the old worker releases its owners.
+                for item in agent.turns:
+                    if item.state == AgentState.PENDING:
+                        pending = self._task_callers.get((agent.agent_id, item.turn_id))
+                        if pending is not None:
+                            self._schedule(agent, pending)
 
     async def close(self) -> None:
         """Stop active executions, flush records, then close agent runtime resources."""

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -23,7 +23,7 @@ class ActiveEventRegistry:
             defaultdict(set)
         )
         self._background_tasks: dict[
-            str, dict[asyncio.Task[None], AstrMessageEvent]
+            str, dict[asyncio.Task[None], Counter[AstrMessageEvent]]
         ] = defaultdict(dict)
         self._background_cancel_requested: set[asyncio.Task[None]] = set()
         self._pending_temp_cleanup: set[AstrMessageEvent] = set()
@@ -97,8 +97,8 @@ class ActiveEventRegistry:
     ) -> None:
         """Track a background task independently of its foreground execution.
 
-        The registry retains the task and its owner by unified message origin
-        until completion. An already stopped owner causes immediate cancellation.
+        Each registration holds the event until released or the task finishes.
+        An already stopped owner causes immediate cancellation.
 
         Args:
             event: Event that owns the task and its shared stop signal.
@@ -110,29 +110,51 @@ class ActiveEventRegistry:
         if task.done():
             return
         umo = event.unified_msg_origin
-        self._background_tasks[umo][task] = event
+        tasks = self._background_tasks[umo]
+        if task not in tasks:
+            tasks[task] = Counter()
 
-        def remove_task(done_task: asyncio.Task[None]) -> None:
-            tasks = self._background_tasks.get(umo)
-            if tasks is not None:
-                tasks.pop(done_task, None)
+            def remove_task(done_task: asyncio.Task[None]) -> None:
+                owners = tasks.pop(done_task)
                 if not tasks:
                     del self._background_tasks[umo]
-            self._background_cancel_requested.discard(done_task)
-            if event in self._pending_temp_cleanup and not self.has_background_tasks(
-                event
-            ):
-                self._pending_temp_cleanup.discard(event)
-                event.cleanup_temporary_local_files()
+                self._background_cancel_requested.discard(done_task)
+                for owner in owners:
+                    self.release_background_task(owner, done_task)
 
-        task.add_done_callback(remove_task)
+            task.add_done_callback(remove_task)
+
+        tasks[task][event] += 1
         if self.get_background_stop_signal(event).is_set():
             self.cancel_background_task(task)
 
+    def release_background_task(
+        self, event: AstrMessageEvent, task: asyncio.Task[None]
+    ) -> None:
+        """Release one registration, or all remaining ones when the task finishes.
+
+        Args:
+            event: Owner whose input has been consumed.
+            task: Background task that may still have other queued inputs.
+        """
+        if not task.done():
+            owners = self._background_tasks.get(event.unified_msg_origin, {}).get(task)
+            if not owners or event not in owners:
+                return
+            owners[event] -= 1
+            if owners[event]:
+                return
+            del owners[event]
+        if event in self._pending_temp_cleanup:
+            try:
+                self.cleanup_or_defer_temp_files(event)
+            except Exception:
+                logger.exception("Failed to clean up event temporary files")
+
     def has_background_tasks(self, event: AstrMessageEvent) -> bool:
         """Return whether the event still owns active background tasks."""
-        tasks = self._background_tasks.get(event.unified_msg_origin)
-        return bool(tasks) and any(owner is event for owner in tasks.values())
+        tasks = self._background_tasks.get(event.unified_msg_origin, {})
+        return any(event in owners for owners in tasks.values())
 
     def cleanup_or_defer_temp_files(self, event: AstrMessageEvent) -> None:
         """Clean up event temp files now, or defer until its background tasks finish.
@@ -193,9 +215,11 @@ class ActiveEventRegistry:
                 if getattr(e, "targetless", False) is not True
             ]
             owned_bg = [
-                t
-                for t, e in self._background_tasks.get(umo, {}).items()
-                if getattr(e, "targetless", False) is not True
+                task
+                for task, owners in self._background_tasks.get(umo, {}).items()
+                if any(
+                    getattr(owner, "targetless", False) is not True for owner in owners
+                )
             ]
             if owned_events or owned_bg or umo in registered:
                 tasks.extend(owned_bg)
@@ -233,7 +257,9 @@ class ActiveEventRegistry:
         """
         tasks = self._background_tasks.get(umo, {})
         events = set(self._events.get(umo, []))
-        events.update(event for task, event in tasks.items() if not task.done())
+        for task, owners in tasks.items():
+            if not task.done():
+                events.update(owners)
         events.update(
             event
             for event in self._agent_stop_callbacks
@@ -251,8 +277,8 @@ class ActiveEventRegistry:
                     callback()
                 except Exception:
                     logger.exception("Agent stop callback failed")
-        for task, event in list(tasks.items()):
-            if event is not exclude:
+        for task, owners in list(tasks.items()):
+            if any(owner is not exclude for owner in owners):
                 self.cancel_background_task(task)
         return len(events)
 
