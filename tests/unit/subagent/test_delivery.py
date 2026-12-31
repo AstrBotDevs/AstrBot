@@ -76,6 +76,7 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     environment, accepted
 ):
     env = environment
+    env.event.message_obj.self_id = "bot-A"
     parent = await env.context.agent.open_chat_session(
         env.scope.umo, "astrbot", session_id=env.scope.conversation_id
     )
@@ -106,6 +107,9 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     env.context.conversation_manager.get_curr_conversation_id.return_value = (
         "another-conversation"
     )
+    # A later request replacing the scope caller must not change the bot
+    # identity captured when this agent was spawned.
+    env.event.message_obj.self_id = "bot-B"
     receipt.resolve(False)
     release.set()
     await asyncio.gather(*list(env.service.delivery._notifications.values()))
@@ -113,6 +117,7 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     assert event.agent_session == AgentSessionRef("astrbot", env.scope.conversation_id)
     assert "Result body" in event.message_str
     assert event.get_sender_id() == env.event.get_sender_id()
+    assert event.get_self_id() == "bot-A"
     assert event.unified_msg_origin == env.scope.umo
     assert env.store.get(agent["agent_id"], env.scope).current.delivery == "pending"
 
