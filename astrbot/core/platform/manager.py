@@ -318,8 +318,15 @@ class PlatformManager:
                 if platform:
                     platform.record_error(error_msg, tb_str)
             else:
-                # Adapter run() returned on its own; it is no longer running.
-                if platform:
+                # Adapter run() returned on its own. Mark it stopped unless
+                # it already recorded a terminal error (status ERROR, e.g.
+                # Telegram invalid token) or it keeps serving unified
+                # webhook callbacks after run() returns (e.g. Lark).
+                if (
+                    platform
+                    and platform.status == PlatformStatus.RUNNING
+                    and not platform.unified_webhook()
+                ):
                     platform.status = PlatformStatus.STOPPED
                     logger.warning(
                         f"Platform adapter task {task.get_name()} finished "
