@@ -295,8 +295,9 @@ class FaissVecDB(BaseVecDB):
         )
         if len(indices[0]) == 0 or indices[0][0] == -1:
             return []
-        # normalize scores
-        scores[0] = 1.0 - (scores[0] / 2.0)
+        # Convert squared L2 distance of unit vectors to cosine similarity,
+        # clamping float32 rounding noise to [-1.0, 1.0].
+        scores[0] = np.clip(1.0 - (scores[0] / 2.0), -1.0, 1.0)
         fetched_docs = await self.document_storage.get_documents(
             metadata_filters=metadata_filters or {},
             ids=indices[0],

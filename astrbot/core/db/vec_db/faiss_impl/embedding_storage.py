@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from astrbot import logger
+
 if TYPE_CHECKING:
     import faiss
 
@@ -22,6 +24,24 @@ _PATH_VERSIONS: dict[Path, int] = {}
 _PATH_ASYNC_LOCKS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[Path, asyncio.Lock]
 ] = weakref.WeakKeyDictionary()
+
+
+def _normalize_vectors(vectors: np.ndarray) -> np.ndarray:
+    """L2-normalize rows of a 2D embedding matrix without producing NaN.
+
+    Args:
+        vectors: A 2D array of embedding vectors, one vector per row.
+
+    Returns:
+        A contiguous float32 copy with unit-length rows. Rows whose norm is
+        zero or non-finite are left unchanged.
+    """
+    arr = np.array(vectors, dtype=np.float32, copy=True, order="C")
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    valid = (norms > 0) & np.isfinite(norms)
+    np.divide(arr, norms, out=arr, where=valid)
+    return arr
+
 
 # ── Faiss C++ fopen() 在 Windows 上使用 ANSI codepage ──
 # Python 传给 Faiss 的路径是 UTF-8 字节，但 Windows fopen 期望 ANSI 编码，
@@ -97,7 +117,8 @@ class EmbeddingStorage:
         with self._lock:
             target_path = self._resolved_path
             if target_path is not None and target_path.exists():
-                self.index = self._read_index(str(target_path))
+                loaded_index = self._read_index(str(target_path))
+                self.index, _ = self._normalize_loaded_index_sync(loaded_index)
                 self._last_disk_state = self._read_disk_state()
             else:
                 if dimension <= 0:
@@ -141,14 +162,80 @@ class EmbeddingStorage:
             return (None, version)
         return ((st.st_mtime_ns, st.st_size, st.st_ino), version)
 
+    def _normalize_loaded_index_sync(
+        self, index: faiss.Index
+    ) -> tuple[faiss.Index, bool]:
+        """Migrate a legacy unnormalized IndexIDMap(IndexFlatL2) in place.
+
+        Must be called while holding ``self._lock``.
+
+        Args:
+            index: FAISS index loaded from disk.
+
+        Returns:
+            A tuple ``(index, migrated)`` containing either the original index
+            or a freshly rebuilt L2-normalized index, plus whether migration ran.
+        """
+        import faiss
+
+        if index.ntotal == 0:
+            return index, False
+        if not (hasattr(index, "id_map") and hasattr(index, "index")):
+            return index, False
+
+        try:
+            base = faiss.downcast_index(index.index)
+        except Exception:
+            base = index.index
+
+        if not hasattr(base, "reconstruct_n"):
+            logger.debug(
+                "Skipping L2 normalization check for non-reconstructable FAISS index: %s",
+                self._resolved_path or "<in-memory>",
+            )
+            return index, False
+
+        vectors = base.reconstruct_n(0, index.ntotal)
+        norms = np.linalg.norm(vectors, axis=1)
+        nonzero = (norms > 0) & np.isfinite(norms)
+        if not np.any(nonzero) or np.all(np.abs(norms[nonzero] - 1.0) <= 1e-3):
+            return index, False
+
+        ids = faiss.vector_to_array(index.id_map).copy().astype(np.int64, copy=False)
+        normalized = _normalize_vectors(vectors)
+        new_index = faiss.IndexIDMap(faiss.IndexFlatL2(index.d))
+        new_index.add_with_ids(normalized, ids)
+
+        if self._resolved_path is not None:
+            try:
+                self._write_index(new_index, self._resolved_path)
+                with _PATH_LOCKS_GUARD:
+                    _PATH_VERSIONS[self._resolved_path] = (
+                        _PATH_VERSIONS.get(self._resolved_path, 0) + 1
+                    )
+            except OSError as exc:
+                logger.warning(
+                    "Failed to persist migrated L2-normalized FAISS index %s: %s",
+                    self._resolved_path,
+                    exc,
+                )
+
+        logger.info(
+            "Migrated legacy FAISS index (%d vectors) to L2-normalized vectors: %s",
+            index.ntotal,
+            self._resolved_path or "<in-memory>",
+        )
+        return new_index, True
+
     def _reload_if_changed_sync(self) -> None:
         """Reload the FAISS index from disk if another writer updated it."""
         if self._resolved_path is None:
             return
         disk_state = self._read_disk_state()
         if disk_state != self._last_disk_state and disk_state[0] is not None:
-            self.index = self._read_index(str(self._resolved_path))
-            self._last_disk_state = disk_state
+            loaded_index = self._read_index(str(self._resolved_path))
+            self.index, migrated = self._normalize_loaded_index_sync(loaded_index)
+            self._last_disk_state = self._read_disk_state() if migrated else disk_state
 
     @staticmethod
     def _read_index(path: str) -> faiss.Index:
@@ -260,13 +347,13 @@ class EmbeddingStorage:
         with self._lock:
             self._reload_if_changed_sync()
             assert self.index is not None, "FAISS index is not initialized."
-            if vector.shape[0] != self.dimension:
+            arr = np.asarray(vector, dtype=np.float32)
+            if arr.shape[0] != self.dimension:
                 raise ValueError(
-                    f"向量维度不匹配, 期望: {self.dimension}, 实际: {vector.shape[0]}",
+                    f"向量维度不匹配, 期望: {self.dimension}, 实际: {arr.shape[0]}",
                 )
-            self.index.add_with_ids(
-                vector.reshape(1, -1), np.array([id], dtype=np.int64)
-            )
+            normalized = _normalize_vectors(arr.reshape(1, -1))
+            self.index.add_with_ids(normalized, np.array([id], dtype=np.int64))
             try:
                 self._save_index_sync()
             except Exception:
@@ -278,15 +365,17 @@ class EmbeddingStorage:
         with self._lock:
             self._reload_if_changed_sync()
             assert self.index is not None, "FAISS index is not initialized."
-            if len(vectors.shape) != 2:
+            arr = np.asarray(vectors, dtype=np.float32)
+            if len(arr.shape) != 2:
                 raise ValueError(
-                    f"向量必须是二维数组, 当前维度: {len(vectors.shape)}",
+                    f"向量必须是二维数组, 当前维度: {len(arr.shape)}",
                 )
-            if vectors.shape[1] != self.dimension:
+            if arr.shape[1] != self.dimension:
                 raise ValueError(
-                    f"向量维度不匹配, 期望: {self.dimension}, 实际: {vectors.shape[1]}",
+                    f"向量维度不匹配, 期望: {self.dimension}, 实际: {arr.shape[1]}",
                 )
-            self.index.add_with_ids(vectors, np.array(ids, dtype=np.int64))
+            normalized = _normalize_vectors(arr)
+            self.index.add_with_ids(normalized, np.array(ids, dtype=np.int64))
             try:
                 self._save_index_sync()
             except Exception:
@@ -303,7 +392,8 @@ class EmbeddingStorage:
                 raise ValueError(
                     f"向量维度不匹配, 期望: {self.dimension}, 实际: {flat.shape[0]}",
                 )
-            return self.index.search(flat.reshape(1, -1), k)
+            normalized = _normalize_vectors(flat.reshape(1, -1))
+            return self.index.search(normalized, k)
 
     def _delete_sync(self, ids: list[int]) -> None:
         with self._lock:
