@@ -53,7 +53,7 @@ CI runs the repository's tests on Ubuntu / Windows / macOS, and pull requests ma
 ## Pull requests
 
 - Title: conventional commit format (`fix:`, `feat:`, `docs:`, `chore:`, …).
-- Description: Use Simplified Chinese. Add the complete English translation of the PR description in a `<details><summary>English Content</summary>...</details>` block at the bottom of the PR body.
+- Description: Use Simplified Chinese. Add the complete English translation of the PR description in a `<details><summary>English Content</summary>...</details>` block at the bottom of the PR body. For AI-created or updated PRs, keep the motivation, changes, verification facts, and conclusions aligned between both versions, as described in [CONTRIBUTING.md](CONTRIBUTING.md#pr-description).
 - Use the repository's `PULL_REQUEST_TEMPLATE.md` and keep its sections; do not delete or reword the template fields.
 - Include verifiable results in `Verification`, such as outputs from existing tests, lint, and type checks, screenshots, or reproduction steps. Do not add tests without explicit user consent in the current conversation; missing newly added tests is not a PR defect or a reason to block merge.
 - Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
