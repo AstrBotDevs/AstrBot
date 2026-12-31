@@ -11,36 +11,78 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 
 
 class _StubPlatform(Platform):
-    def __init__(self, fail: bool = False) -> None:
-        super().__init__({"id": "stub"}, Queue())
+    def __init__(
+        self,
+        fail: bool = False,
+        record_error_then_return: bool = False,
+        webhook: bool = False,
+    ) -> None:
+        config = {"id": "stub"}
+        if webhook:
+            config.update({"unified_webhook_mode": True, "webhook_uuid": "stub-uuid"})
+        super().__init__(config, Queue())
         self._fail = fail
+        self._record_error_then_return = record_error_then_return
 
     async def run(self) -> None:
         if self._fail:
             raise RuntimeError("boom")
+        if self._record_error_then_return:
+            self.record_error("terminal failure")
 
     def meta(self) -> PlatformMetadata:
         return PlatformMetadata(name="stub", description="stub", id="stub")
-
-
-def _run_wrapper(platform: _StubPlatform) -> None:
-    async def main() -> None:
-        manager = PlatformManager.__new__(PlatformManager)
-        task = asyncio.create_task(platform.run())
-        await manager._task_wrapper(task, platform=platform)
-
-    asyncio.run(main())
 
 
 def test_adapter_returning_normally_is_marked_stopped():
     # Regression for #12170: run() returning without error left the platform
     # status at RUNNING, so the dashboard showed a dead adapter as healthy.
     platform = _StubPlatform()
-    _run_wrapper(platform)
+
+    async def main() -> None:
+        manager = PlatformManager.__new__(PlatformManager)
+        task = asyncio.create_task(platform.run())
+        await manager._task_wrapper(task, platform=platform)
+
+    asyncio.run(main())
     assert platform.status == PlatformStatus.STOPPED
 
 
 def test_adapter_raising_is_still_marked_error():
     platform = _StubPlatform(fail=True)
-    _run_wrapper(platform)
+
+    async def main() -> None:
+        manager = PlatformManager.__new__(PlatformManager)
+        task = asyncio.create_task(platform.run())
+        await manager._task_wrapper(task, platform=platform)
+
+    asyncio.run(main())
     assert platform.status == PlatformStatus.ERROR
+
+
+def test_recorded_error_is_not_overwritten_by_stopped():
+    # Adapters such as Telegram record a terminal error and then return
+    # normally; the dashboard must keep showing ERROR, not STOPPED.
+    platform = _StubPlatform(record_error_then_return=True)
+
+    async def main() -> None:
+        manager = PlatformManager.__new__(PlatformManager)
+        task = asyncio.create_task(platform.run())
+        await manager._task_wrapper(task, platform=platform)
+
+    asyncio.run(main())
+    assert platform.status == PlatformStatus.ERROR
+
+
+def test_webhook_adapter_returning_stays_running():
+    # Lark in webhook mode returns from run() while unified webhook
+    # callbacks keep being routed to it, so it is still running.
+    platform = _StubPlatform(webhook=True)
+
+    async def main() -> None:
+        manager = PlatformManager.__new__(PlatformManager)
+        task = asyncio.create_task(platform.run())
+        await manager._task_wrapper(task, platform=platform)
+
+    asyncio.run(main())
+    assert platform.status == PlatformStatus.RUNNING
