@@ -47,6 +47,7 @@ from astrbot.core.platform.astr_message_event import (
 )
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.utils.plugin_scope import current_plugin_id
 from astrbot.core.utils.session_lock import SessionLockManager, session_lock_manager
 from astrbot.core.utils.trace import trace_execution
 
@@ -275,6 +276,7 @@ class AgentService:
         """
         self.context = context
         self._runtimes = runtimes
+        self._runtime_owners: dict[str, str] = {}
         self.subagents: SubAgentService | None = None
         self._opening = SessionLockManager()
         self._sessions: dict[AgentSessionRef, _SessionBinding] = {}
@@ -307,6 +309,81 @@ class AgentService:
         if not isinstance(runtime, AgentRuntime):
             raise TypeError("runtime must implement AgentRuntime")
         self._runtimes[name] = runtime
+        if (plugin_id := current_plugin_id.get()) is not None and name != "astrbot":
+            self._runtime_owners[name] = plugin_id
+
+    async def unregister_runtime(
+        self, name: str, *, runtime: AgentRuntime | None = None
+    ) -> bool:
+        """Unregister a plugin-owned runtime and close its live sessions.
+
+        Args:
+            name: Registered runtime name to remove.
+            runtime: Expected instance; when provided, a different registered
+                instance is left untouched.
+
+        Returns:
+            True if the runtime was removed, or False if it was not registered
+            or did not match ``runtime``.
+
+        Raises:
+            ValueError: If ``name`` is invalid or refers to the built-in
+                ``"astrbot"`` runtime.
+        """
+        if not isinstance(name, str) or not name.strip() or name != name.strip():
+            raise ValueError(f"Invalid agent runtime name: {name!r}")
+        if name == "astrbot":
+            raise ValueError("Cannot unregister built-in agent runtime 'astrbot'")
+        current = self._runtimes.get(name)
+        if current is None or (runtime is not None and current is not runtime):
+            return False
+        del self._runtimes[name]
+        self._runtime_owners.pop(name, None)
+        tasks = [
+            run._task
+            for run in list(self._runs)
+            if run._runtime_name == name and run._task is not None
+        ]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        sessions = [
+            self._sessions.pop(address).handle()
+            for address in list(self._sessions)
+            if address.runtime == name
+        ]
+        for key in [key for key in self._external_chats if key[0] == name]:
+            del self._external_chats[key]
+        await asyncio.gather(
+            *(
+                session.close()
+                for session in sessions
+                if session is not None and not session.closed
+            )
+        )
+        await current.close()
+        return True
+
+    async def _remove_plugin_runtimes(self, plugin_id: str) -> None:
+        """Unregister any remaining runtimes owned by a departing plugin."""
+        owned = [
+            (name, self._runtimes.get(name))
+            for name, owner in list(self._runtime_owners.items())
+            if owner == plugin_id
+        ]
+        for name, runtime in owned:
+            if runtime is None:
+                self._runtime_owners.pop(name, None)
+                continue
+            try:
+                await self.unregister_runtime(name, runtime=runtime)
+            except Exception:
+                logger.exception(
+                    "Failed to unregister agent runtime %r owned by %s",
+                    name,
+                    plugin_id,
+                )
 
     async def open_session(
         self, *, runtime: str, options: dict | None = None
@@ -359,9 +436,13 @@ class AgentService:
         session = await runtime.open_session(
             session_id=session_id, options=options if session_id is None else None
         )
-        if self._closed:
+        if self._closed or self._runtimes.get(runtime_name) is not runtime:
             await session.close()
-            raise RuntimeError("Agent service is unavailable")
+            raise RuntimeError(
+                "Agent service is unavailable"
+                if self._closed
+                else f"Agent runtime unavailable: {runtime_name}"
+            )
         if not isinstance(session.id, str) or not session.id or session.closed:
             raise ValueError("Agent runtime returned an invalid session")
         if session_id is not None and session.id != session_id:

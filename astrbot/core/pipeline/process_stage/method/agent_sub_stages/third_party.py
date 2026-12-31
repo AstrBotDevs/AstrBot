@@ -367,17 +367,19 @@ class ThirdPartyAgentSubStage(Stage):
         ):
             return
 
-        if self.runner_type == "dify":
+        agent_config = self.ctx.astrbot_config["agent"]
+        runner_type = agent_config.get("runtime") or self.runner_type
+        if runner_type == "dify":
             runner = DifyAgentRunner[AstrAgentContext]()
-        elif self.runner_type == "coze":
+        elif runner_type == "coze":
             runner = CozeAgentRunner[AstrAgentContext]()
-        elif self.runner_type == "dashscope":
+        elif runner_type == "dashscope":
             runner = DashscopeAgentRunner[AstrAgentContext]()
-        elif self.runner_type == DEERFLOW_PROVIDER_TYPE:
+        elif runner_type == DEERFLOW_PROVIDER_TYPE:
             runner = DeerFlowAgentRunner[AstrAgentContext]()
         else:
             raise ValueError(
-                f"Unsupported third party agent runner type: {self.runner_type}",
+                f"Unsupported third party agent runner type: {runner_type}",
             )
 
         astr_agent_ctx = AstrAgentContext(
@@ -447,7 +449,7 @@ class ThirdPartyAgentSubStage(Stage):
                     {
                         "kind": "im_wake",
                         "umo": event.unified_msg_origin,
-                        "runner": self.runner_type,
+                        "runner": runner_type,
                         "context_mode": "transcript_only",
                     },
                     event_id=turn_id if isinstance(turn_id, str) else None,
@@ -462,7 +464,7 @@ class ThirdPartyAgentSubStage(Stage):
                     context_observer=context_observer,
                     stream_observers=stream_observers,
                 ),
-                provider_config=self.ctx.astrbot_config["agent"]["config"],
+                provider_config=agent_config["config"],
                 streaming=streaming_response,
             )
 
@@ -509,7 +511,7 @@ class ThirdPartyAgentSubStage(Stage):
         asyncio.create_task(
             Metric.upload(
                 llm_tick=1,
-                model_name=self.runner_type,
-                provider_type=self.runner_type,
+                model_name=runner_type,
+                provider_type=runner_type,
             ),
         )

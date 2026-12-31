@@ -650,8 +650,11 @@ class SubAgentService:
                     self, caller, session_id=agent.conversation_id
                 )
             else:
+                runtime = self.runtimes.get(agent.runtime)
+                if runtime is None:
+                    raise RuntimeError(f"Agent runtime unavailable: {agent.runtime}")
                 with bind_chat_event(None):
-                    session = await self.runtimes[agent.runtime].open_session(
+                    session = await runtime.open_session(
                         session_id=agent.conversation_id,
                         options={"profile": "subagent"},
                     )

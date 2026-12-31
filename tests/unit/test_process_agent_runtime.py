@@ -209,3 +209,113 @@ async def test_chat_process_gets_only_admitted_content():
     finally:
         await service.close()
         await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_unregister_runtime_closes_live_sessions_and_guards_instance_identity():
+    """Plugin unload tears down only the matching runtime generation and allows reload."""
+    from astrbot.core.utils.plugin_scope import plugin_scope
+
+    entered_open = asyncio.Event()
+    release_open = asyncio.Event()
+    late_closed = False
+
+    class _SlowOpenSession(AgentSession):
+        async def execute_turn(self, turn: AgentTurn) -> TurnResult:
+            return TurnResult()
+
+        async def history(self) -> list[dict]:
+            return []
+
+        async def close(self) -> None:
+            nonlocal late_closed
+            late_closed = True
+            await super().close()
+
+    class _SlowOpenRuntime(AgentRuntime):
+        closed = False
+
+        async def open_session(self, *, session_id=None, options=None) -> AgentSession:
+            entered_open.set()
+            await release_open.wait()
+            return _SlowOpenSession("late", runtime_name="slow")
+
+        async def close(self) -> None:
+            self.closed = True
+
+    runtimes: dict[str, AgentRuntime] = {}
+    service = AgentService(context=None, runtimes=runtimes)
+    builtin = _ProcessRuntime()
+    first = _ProcessRuntime()
+    replacement = _ProcessRuntime()
+    slow = _SlowOpenRuntime()
+    owned = _SlowOpenRuntime()
+    service.register_runtime("astrbot", builtin)
+    service.register_runtime("test", first)
+    service.register_runtime("slow", slow)
+    with plugin_scope("author/demo"):
+        service.register_runtime("owned", owned)
+    event = SimpleNamespace(
+        unified_msg_origin="im:FriendMessage:alice", get_extra=lambda key: None
+    )
+    try:
+        async with asyncio.timeout(10):
+            with pytest.raises(ValueError, match="astrbot"):
+                await service.unregister_runtime("astrbot")
+            with pytest.raises(ValueError, match="Invalid"):
+                await service.unregister_runtime(" test ")
+            assert await service.unregister_runtime("missing") is False
+
+            # An in-flight open_session racing unregister_runtime must close and reject.
+            opening = asyncio.create_task(
+                service.open_chat_session(event.unified_msg_origin, "slow", event=event)
+            )
+            await entered_open.wait()
+            assert await service.unregister_runtime("slow", runtime=slow) is True
+            release_open.set()
+            with pytest.raises(RuntimeError, match="unavailable"):
+                await opening
+            assert late_closed and slow.closed
+            assert ("slow", event.unified_msg_origin) not in service._external_chats
+
+            # Plugin scope ownership cleanup removes only that plugin's runtimes.
+            await service._remove_plugin_runtimes("author/other")
+            assert "owned" in runtimes
+            await service._remove_plugin_runtimes("author/demo")
+            assert "owned" not in runtimes and owned.closed
+            assert "astrbot" in runtimes
+
+            with bind_chat_event(event):
+                session = await service.open_chat_session(
+                    event.unified_msg_origin, "test", event=event
+                )
+            assert not session.closed
+
+            # Mismatched runtime identity must not evict an active replacement.
+            assert (
+                await service.unregister_runtime("test", runtime=replacement) is False
+            )
+            assert runtimes["test"] is first
+            assert not session.closed
+
+            assert await service.unregister_runtime("test", runtime=first) is True
+            assert "test" not in runtimes
+            assert session.closed
+            assert first.session is not None and first.session.process.returncode == 0
+            with pytest.raises(RuntimeError, match="unavailable"):
+                await service.open_session(runtime="test")
+
+            # Re-registering the same runtime name succeeds after unregistration,
+            # and plugin teardown still works after service.close().
+            service.register_runtime("test", replacement)
+            reopened = await service.open_session(runtime="test")
+            await service.close()
+            assert await service.unregister_runtime("test", runtime=replacement) is True
+            assert "test" not in runtimes
+            assert reopened.closed
+    finally:
+        release_open.set()
+        await service.close()
+        await builtin.close()
+        await first.close()
+        await replacement.close()
