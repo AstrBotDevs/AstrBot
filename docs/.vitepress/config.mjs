@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { renderMermaidSVG } from "beautiful-mermaid";
 import { defineConfig } from "vitepress";
 import llmstxt from "vitepress-plugin-llms";
 import { head } from "./config/head";
+import { guideApi, guideBase, pluginSidebar } from "./pluginGuides.mjs";
 
 const docsSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -106,15 +108,35 @@ const siteConfig = defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
-  // Keep the Wiki entry pages from overwriting the static HTML redirects in public/.
-  srcExclude: ["zh/index.md", "en/index.md"],
+  // The entry pages are static redirects. Shared guide fragments have no public route.
+  srcExclude: ["zh/index.md", "en/index.md", "**/dev/_shared/**"],
   markdown: {
+    // In dev, VitePress caches pages by rewritten path but invalidates includes by source path.
+    cache: false,
     lineNumbers: true,
     theme: {
       light: "light-plus",
       dark: "dark-plus",
     },
     config(md) {
+      // Keep Mermaid source in the wiki and Markdown exports. Serve static SVG to readers.
+      const fence = md.renderer.rules.fence;
+      md.renderer.rules.fence = (tokens, index, ...args) => {
+        const { info, content } = tokens[index];
+        if (info.trim() !== "mermaid") return fence(tokens, index, ...args);
+        const description = /^\s*accDescr:\s*(.+)$/m;
+        const alt = md.utils.escapeHtml(content.match(description)?.[1] ?? "");
+        const svg = renderMermaidSVG(content.replace(description, ""), {
+          font: "system-ui",
+          transparent: true,
+          bg: "light-dark(#fff, #1b1b1f)",
+          fg: "light-dark(#1c293b, #e2e8f0)",
+          muted: "light-dark(#334155, #cbd5e1)",
+          accent: "light-dark(#2563eb, #93c5fd)",
+        }).replace(/^\s*@import .+$/gm, "svg { color-scheme: light dark }");
+        const src = Buffer.from(svg).toString("base64");
+        return `<div class="doc-diagram" tabindex="0"><img src="data:image/svg+xml;base64,${src}" alt="${alt}"></div>\n`;
+      };
       md.renderer.rules.table_open = (tokens, index, options, _env, renderer) =>
         '<div class="doc-table" tabindex="0">' + renderer.renderToken(tokens, index, options);
       md.renderer.rules.table_close = (tokens, index, options, _env, renderer) =>
@@ -132,6 +154,7 @@ const siteConfig = defineConfig({
         ignoreFiles: [
           "README.md",
           "scripts/**",
+          "**/dev/_shared/**",
           "{zh,en}/dev/plugin.md",
           "{zh,en}/dev/star/guides/chatui-views.md",
           "{zh,en}/dev/star/guides/plugin-pages.md",
@@ -144,11 +167,11 @@ const siteConfig = defineConfig({
         sidebar: () => [
           {
             text: "简体中文文档",
-            items: normalizeSidebarForLlms(siteConfig.locales?.root?.themeConfig?.sidebar),
+            items: normalizeSidebarForLlms(pluginSidebar(siteConfig.locales?.root?.themeConfig?.sidebar, "both")),
           },
           {
             text: "English Documentation",
-            items: normalizeSidebarForLlms(siteConfig.locales?.en?.themeConfig?.sidebar),
+            items: normalizeSidebarForLlms(pluginSidebar(siteConfig.locales?.en?.themeConfig?.sidebar, "both")),
           },
         ],
       }),
@@ -357,12 +380,23 @@ const siteConfig = defineConfig({
             items: [
               {
                 text: "插件开发",
-                base: "/dev/star",
+                base: guideBase.sdk,
                 collapsed: true,
                 items: [
-                  { text: "🌠 从这里开始", link: "/plugin-new" },
+                  { text: "简介", link: "/introduction" },
+                  { text: "开始", link: "/plugin-new" },
                   { text: "最小实例", link: "/guides/simple" },
-                  { text: "接收消息事件", link: "/guides/listen-message-event" },
+                  { text: "插件元数据", link: "/guides/plugin-metadata" },
+                  {
+                    text: "事件处理",
+                    link: "/guides/listen-message-event",
+                    collapsed: false,
+                    items: [
+                      { text: "指令", link: "/guides/commands" },
+                      { text: "监听器", link: "/guides/listeners" },
+                      { text: "事件钩子", link: "/guides/hooks" },
+                    ],
+                  },
                   { text: "发送消息", link: "/guides/send-message" },
                   { text: "插件配置", link: "/guides/plugin-config" },
                   { text: "插件间服务调用", link: "/guides/plugin-services" },
@@ -395,7 +429,7 @@ const siteConfig = defineConfig({
                   { text: "存储", link: "/guides/storage" },
                   { text: "文转图", link: "/guides/html-to-pic" },
                   { text: "会话控制器", link: "/guides/session-control" },
-                  { text: "杂项", link: "/guides/other" },
+                  { text: "平台和插件信息", link: "/guides/other" },
                   { text: "发布插件", link: "/plugin-publish" },
                 ],
               },
@@ -408,10 +442,6 @@ const siteConfig = defineConfig({
                   { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
-              },
-              {
-                text: "接入平台适配器",
-                link: "/plugin-platform-adapter",
               },
               {
                 text: "AstrBot HTTP API",
@@ -667,12 +697,23 @@ const siteConfig = defineConfig({
             items: [
               {
                 text: "Plugin Development",
-                base: "/en/dev/star",
+                base: `/en${guideBase.sdk}`,
                 collapsed: true,
                 items: [
-                  { text: "🌠 Getting Started", link: "/plugin-new" },
+                  { text: "Introduction", link: "/introduction" },
+                  { text: "Getting Started", link: "/plugin-new" },
                   { text: "Minimal Example", link: "/guides/simple" },
-                  { text: "Listen to Message Events", link: "/guides/listen-message-event" },
+                  { text: "Plugin Metadata", link: "/guides/plugin-metadata" },
+                  {
+                    text: "Handling Events",
+                    link: "/guides/listen-message-event",
+                    collapsed: false,
+                    items: [
+                      { text: "Commands", link: "/guides/commands" },
+                      { text: "Listeners", link: "/guides/listeners" },
+                      { text: "Event Hooks", link: "/guides/hooks" },
+                    ],
+                  },
                   { text: "Send Messages", link: "/guides/send-message" },
                   { text: "Plugin Configuration", link: "/guides/plugin-config" },
                   { text: "Inter-plugin Service Calls", link: "/guides/plugin-services" },
@@ -705,6 +746,7 @@ const siteConfig = defineConfig({
                   { text: "Storage", link: "/guides/storage" },
                   { text: "HTML to Image", link: "/guides/html-to-pic" },
                   { text: "Session Control", link: "/guides/session-control" },
+                  { text: "Platform and Plugin Information", link: "/guides/other" },
                   { text: "Publish Plugin", link: "/plugin-publish" },
                 ],
               },
@@ -717,10 +759,6 @@ const siteConfig = defineConfig({
                   { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
-              },
-              {
-                text: "Platform Adapter Integration",
-                link: "/plugin-platform-adapter",
               },
               {
                 text: "AstrBot HTTP API",
@@ -786,6 +824,15 @@ const siteConfig = defineConfig({
     search: {
       provider: "local",
       options: {
+        // Disambiguate matching topics without changing the original heading IDs.
+        _render(src, env, md) {
+          const html = md.render(src, env);
+          if (env.frontmatter?.search === false) return "";
+          const mode = guideApi(env.relativePath);
+          if (!mode) return html;
+          const label = mode === "sdk" ? "SDK" : "In-Process";
+          return html.replace(/(<h1\b[^>]*>)/, `$1${label} · `);
+        },
         locales: {
           root: {
             translations: {

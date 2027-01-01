@@ -350,6 +350,26 @@ class SyncDocsHelpersTest(unittest.TestCase):
 
             self.assertEqual(page_info.group, "agent runners")
 
+    def test_wiki_distinguishes_plugin_guides_with_the_same_title(self):
+        module = load_sync_module()
+        with TemporaryDirectory() as temp_dir:
+            source_root = Path(temp_dir) / "docs"
+            wiki_root = Path(temp_dir) / "wiki"
+            for mode in ("sdk-star", "star"):
+                page = source_root / "en" / "dev" / mode / "guides" / "simple.md"
+                page.parent.mkdir(parents=True)
+                page.write_text("# Minimal example", encoding="utf-8")
+
+            module.sync_docs_to_wiki(source_root=source_root, wiki_root=wiki_root)
+            sidebar = (wiki_root / "_Sidebar.md").read_text(encoding="utf-8")
+            self.assertIn(
+                "dev · SDK\n  - [Minimal example](en-dev-sdk-star-guides-simple)", sidebar
+            )
+            self.assertIn(
+                "dev · In-Process\n  - [Minimal example](en-dev-star-guides-simple)",
+                sidebar,
+            )
+
     def test_sync_writes_pages_and_sidebar(self):
         module = load_sync_module()
 
@@ -389,6 +409,36 @@ class SyncDocsHelpersTest(unittest.TestCase):
                 "[Guide](zh-deploy-guide)",
                 (wiki_root / "zh-index.md").read_text(encoding="utf-8"),
             )
+
+    def test_shared_guide_sections_use_the_consuming_pages_links(self):
+        module = load_sync_module()
+        with TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "docs"
+            wiki = Path(temp_dir) / "wiki"
+            shared = source / "zh/dev/_shared"
+            shared.mkdir(parents=True)
+            (shared / "guide.md").write_text(
+                "Before\n<!-- #region intro -->\n[Next](./next.md)\n"
+                "<!-- #endregion intro -->\nAfter\n",
+                encoding="utf-8",
+            )
+            for api in ("star", "sdk-star"):
+                guides = shared.parent / api / "guides"
+                guides.mkdir(parents=True)
+                (guides / "start.md").write_text(
+                    "# Start\n\n<!--@include: ../../_shared/guide.md#intro-->\n",
+                    encoding="utf-8",
+                )
+                (guides / "next.md").write_text("# Next\n", encoding="utf-8")
+
+            module.sync_docs_to_wiki(source_root=source, wiki_root=wiki)
+            self.assertFalse((wiki / "zh-dev-_shared-guide.md").exists())
+            for api in ("star", "sdk-star"):
+                page = wiki / f"zh-dev-{api}-guides-start.md"
+                self.assertEqual(
+                    page.read_text(encoding="utf-8"),
+                    f"# Start\n\n[Next](zh-dev-{api}-guides-next)\n",
+                )
 
     def test_sync_preserves_unknown_wiki_pages(self):
         module = load_sync_module()

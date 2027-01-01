@@ -52,13 +52,20 @@
   line-height: 26px;
 }
 
-.VPDoc .vp-doc .doc-table {
+.VPDoc .vp-doc .doc-diagram img {
+  width: 100%;
+  min-width: 36rem;
+  max-width: 44rem;
+  margin-inline: auto;
+}
+
+.VPDoc .vp-doc :is(.doc-table, .doc-diagram) {
   max-width: 100%;
   margin: 24px 0;
   overflow-x: auto;
 }
 
-.VPDoc .vp-doc .doc-table:focus-visible {
+.VPDoc .vp-doc :is(.doc-table, .doc-diagram):focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }

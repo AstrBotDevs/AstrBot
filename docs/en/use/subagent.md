@@ -54,4 +54,4 @@ Existing global settings and expert configurations migrate automatically. Existi
 
 API clients should replace `/api/v1/subagents/config` and `/api/subagent/config` with `/api/v1/agent-configs` and `/api/v1/agent-configs/{config_id}`. Use `/api/v1/agent-runtimes` to list runtimes and their defaults. These endpoints require the `config` scope; see [OpenAPI scopes](../dev/openapi-scopes.md).
 
-For plugin integration, see [running an Agent](../dev/star/guides/ai/agent.md#run-session-agent) and [runtime events](../dev/star/guides/ai/agent.md#runtime-events).
+To run an agent and read runtime events in a plugin, see the [SDK](../dev/sdk-star/guides/ai/agent.md#run-session-agent) or [In-Process](../dev/star/guides/ai/agent.md#run-session-agent) guide.

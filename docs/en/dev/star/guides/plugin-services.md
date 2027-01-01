@@ -1,76 +1,78 @@
 # Inter-plugin service calls <Badge type="warning" text="beta" />
 
-Call async methods provided by another plugin in the same AstrBot instance through `ctx.service`. This guide uses an `echo-me` service that returns its input text.
+<!--@include: ../../_shared/plugin-services.md#intro-->
 
-## Provide a service
+Define the provider in `astrbot_plugin_catalog/metadata.yaml`.
 
-### Define the contract
+```yaml
+name: astrbot_plugin_catalog
+desc: Provide a product lookup service
+author: acme
+version: 1.0.0
+```
 
-Define the service contract in `service_protocol.py` in the plugin root. Declare its ID with `@service_contract(...)` and define at least one public async method on the `Protocol`.
-
-**Write docstrings for the protocol class and all public contract methods.** Describe the service on the class and explain each method’s behavior, parameters, and return value. Document exceptions and side effects callers should account for. Keep these docstrings in any type stub you publish.
-
-**Contract method arguments and return values must be serializable.** Prefer JSON-compatible data such as strings, numbers, booleans, `None`, lists, and dicts with string keys. Convert complex objects to plain data first. Register callbacks by plugin ID and service ID. Functions, bound methods, and service handles cannot be passed as contract data.
-
-A `service_id` begins with a lowercase ASCII letter and can contain lowercase letters and digits. A single hyphen can separate parts of the ID. `echo-me` and `echo-2` are valid. Passing an ID such as `echo_me` or `EchoMe` to `@service_contract` raises `ValueError`.
-
-This contract exposes the `echo()` method.
+<!--@include: ../../_shared/plugin-services.md#contract-->
 
 ```python
 from typing import Protocol
 
-from astrbot.api.star import service_contract
+from astrbot.api.star import Star, service_contract
 
 
-@service_contract("echo-me")
-class EchoService(Protocol):
-    """A text round-trip service for checking plugin connectivity."""
+@service_contract("lookup")
+class Lookup(Protocol):
+    """Look up prices in the catalog."""
 
-    async def echo(self, text: str) -> str:
-        """Return the supplied text unchanged."""
+    async def price(self, item: str) -> int | None:
+        """Return the unit price for an item, or None for an unknown item."""
         ...
+
+
+class Main(Star):
+    async def initialize(self):
+        self.context.service.provide((Lookup, self))
+
+    async def price(self, item: str) -> int | None:
+        return {"tea": 3, "coffee": 4}.get(item)
 ```
 
-Keep published service contracts stable. Within a plugin major version, preserve existing service IDs and keep existing calls compatible. For breaking changes such as removing a method, adding a required parameter, or changing a return structure in an incompatible way, **increment the provider plugin’s major version** and include migration instructions in the release notes.
+<!--@include: ../../_shared/plugin-services.md#consume-->
 
-### Register the implementation
+Define the consumer in `astrbot_plugin_shop/metadata.yaml`.
 
-Define a standalone `EchoServiceImpl` class that inherits from `EchoService`. Pass the protocol class and an implementation instance as a tuple to `provide()` in the plugin's `initialize()` method. The registry reads the ID from the protocol and publishes the service after `initialize()` returns successfully.
+```yaml
+name: astrbot_plugin_shop
+desc: Query product prices
+author: acme
+version: 1.0.0
+```
+
+In `astrbot_plugin_shop/main.py`, acquire a handle using the plugin ID and service ID. `timeout=2` limits the wait for service availability to two seconds.
 
 ```python
-from astrbot.api.star import Star
-
-from .service_protocol import EchoService
-
-
-class EchoServiceImpl(EchoService):
-    async def echo(self, text: str) -> str:
-        return text
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import ServiceUnavailableError, Star
 
 
-class EchoProvider(Star):
-    async def initialize(self) -> None:
-        self.context.service.provide((EchoService, EchoServiceImpl()))
+class Main(Star):
+    @filter.command("price")
+    async def price(self, event: AstrMessageEvent, item: str):
+        try:
+            catalog = await self.context.service.require(
+                "acme/astrbot_plugin_catalog", "lookup", timeout=2
+            )
+            value = await catalog.price(item)
+        except ServiceUnavailableError:
+            yield event.plain_result("Catalog unavailable.")
+            return
+        yield event.plain_result("Unknown item." if value is None else str(value))
 ```
 
-The example provider uses `author: Team-Alpha` and `name: image-tools` in `metadata.yaml`.
+<!--@include: ../../_shared/plugin-services.md#test-->
 
-Pass multiple tuples to register multiple services in one call. The registry validates the entire batch before staging it. For an existing list of tuples, use `provide(*registrations)`.
+In lifecycle callbacks, an unavailable service causes `require()` to raise `ServiceUnavailableError` immediately. To check availability, use the synchronous method `self.context.service.probe("acme/astrbot_plugin_catalog", "lookup")`.
 
-## Call a service
-
-### Choose how to call a service
-
-Install and enable the provider. Use `attach()` for a component with a long-lived dependency and `require()` for an on-demand call. Both use a plugin ID and a service ID to find the provider.
-
-| Argument | Where to find it |
-| --- | --- |
-| `plugin_id` | Lowercase `author` and `name` from the provider's `metadata.yaml`, then join them as `author/name`. |
-| `service_id` | The ID in the provider's `@service_contract(...)` declaration, such as `echo-me`. |
-
-#### Bind a component
-
-Declare the dependency with `@requires_services([...])`, then attach the component in `Star.initialize()`. This example uses the [Echo type stub](#type-hints-and-code-completion).
+<!--@include: ../../_shared/plugin-services.md#dependencies-->
 
 ```python
 from typing import TYPE_CHECKING
@@ -78,34 +80,32 @@ from typing import TYPE_CHECKING
 from astrbot.api.star import ServiceRequirement, Star, requires_services
 
 if TYPE_CHECKING:
-    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
+    from catalog_contract import Lookup  # pyright: ignore[reportMissingModuleSource]
 
 
 @requires_services([
-    ServiceRequirement("_echo", "team-alpha/image-tools", "echo-me"),
+    ServiceRequirement("_catalog", "acme/astrbot_plugin_catalog", "lookup"),
 ])
-class EchoConsumer:
-    _echo: "EchoService"
-    reply: str | None = None
+class PriceCache:
+    _catalog: "Lookup"
+    tea: int | None = None
 
     async def on_services_ready(self) -> None:
-        self.reply = await self._echo.echo("hello")
+        self.tea = await self._catalog.price("tea")
 
     async def on_services_lost(self) -> None:
-        self.reply = None
+        self.tea = None
 
 
-class EchoPlugin(Star):
+class Main(Star):
     async def initialize(self) -> None:
-        self.consumer = EchoConsumer()
-        self.context.service.attach(self.consumer)
+        self.cache = PriceCache()
+        self.context.service.attach(self.cache)
 ```
 
 `attach()` records the component. Binding starts after `initialize()` returns successfully. A plugin can attach several instances. Attaching the same instance twice records it once.
 
-- Each dependency uses one field. After injecting all fields, AstrBot calls the optional async hook `on_services_ready()`.
-- When any dependency becomes unavailable, AstrBot clears the fields and calls the optional async hook `on_services_lost()`. When services return, AstrBot injects fresh handles and calls the ready hook again.
-- Unloading the consumer plugin detaches its components. Use the ready hook to start background work and the lost hook to stop it.
+<!--@include: ../../_shared/plugin-services.md#types-->
 
 #### Call a service on demand
 
@@ -117,57 +117,19 @@ from typing import TYPE_CHECKING, cast
 from astrbot.api.star import Context
 
 if TYPE_CHECKING:
-    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
+    from catalog_contract import Lookup  # pyright: ignore[reportMissingModuleSource]
 
 
-async def echo_from_provider(ctx: Context, text: str) -> str:
+async def price_from_provider(ctx: Context, item: str) -> int | None:
     service = cast(
-        "EchoService",
+        "Lookup",
         await ctx.service.require(
-            plugin_id="team-alpha/image-tools",
-            service_id="echo-me",
+            plugin_id="acme/astrbot_plugin_catalog",
+            service_id="lookup",
         ),
     )
-    return await service.echo(text)
+    return await service.price(item)
 ```
-
-### Declare a provider plugin dependency (optional)
-
-If the consumer needs a provider to function, declare an [AstrBot plugin dependency](../plugin-new.md#declare-astrbot-plugin-dependencies) in the consumer’s `metadata.yaml`. Use the provider’s plugin ID as the key and a quoted PEP 440 version range as the value.
-
-```yaml
-dependencies:
-  team-alpha/image-tools: ">=1.2,<2"
-```
-
-The version range depends on the consumer’s actual compatibility. For example, `>=1.2,<2` is a suggested starting point if the required contract first appeared in `1.2` and you have verified compatibility only with `1.x`. You can declare a wider range if you have verified compatibility with other major versions.
-
-With this declaration, AstrBot checks that the provider is enabled and satisfies the version range before loading the consumer. Features that can operate with reduced functionality can look up the service on demand and handle its absence.
-
-### Handle unavailable services
-
-- `require()` waits up to five seconds by default. Pass `timeout=0` to try immediately. An unavailable service raises `astrbot.api.star.ServiceUnavailableError`.
-- `probe(plugin_id, service_id)` returns immediately and reports whether the service is currently registered. The provider can still unload before the call.
-- In plugin lifecycle callbacks, `require()` immediately raises `ServiceUnavailableError` if the service is unavailable. Acquire the handle in an event handler if you need to wait for the service.
-- Unloading or reloading the provider invalidates existing handles. Call `require()` again to get a new handle.
-
-### Type hints and code completion
-
-The provider can include a type stub at `contract/echo-me/__init__.pyi` with the protocol's method signatures and docstrings.
-
-```python
-from typing import Protocol
-
-
-class EchoService(Protocol):
-    """A text round-trip service for checking plugin connectivity."""
-
-    async def echo(self, text: str) -> str:
-        """Return the supplied text unchanged."""
-        ...
-```
-
-The consumer can place the stub on its type checker's search path, such as `typings/echo_contract/__init__.pyi` for Pyright. Import the protocol under `TYPE_CHECKING` to annotate an injected field or cast the result of `require()`.
 
 ## Practice
 
