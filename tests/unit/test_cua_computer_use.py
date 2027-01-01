@@ -843,37 +843,42 @@ async def test_cua_filesystem_uses_legacy_filesystem_when_files_lacks_method():
 
 
 @pytest.mark.asyncio
-async def test_cua_shell_normalizes_output_returncode_shape():
+@pytest.mark.parametrize(
+    ("shell_factory", "command", "expected"),
+    [
+        pytest.param(
+            ProcessShapeShell,
+            "echo ok",
+            {
+                "stdout": "shape-ok",
+                "stderr": "",
+                "exit_code": 0,
+                "success": True,
+            },
+            id="output_returncode",
+        ),
+        pytest.param(
+            lambda: CommandResultShapeShell(stdout="hello\n", returncode=0),
+            "echo hello",
+            {
+                "stdout": "hello\n",
+                "stderr": "",
+                "exit_code": 0,
+                "success": True,
+            },
+            id="command_result_object",
+        ),
+    ],
+)
+async def test_cua_shell_normalizes_output_shapes(shell_factory, command, expected):
     from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
 
     sandbox = FakeSandbox()
-    sandbox.shell = ProcessShapeShell()
+    sandbox.shell = shell_factory()
 
-    result = await CuaShellComponent(sandbox).exec("echo ok")
+    result = await CuaShellComponent(sandbox).exec(command)
 
-    assert result == {
-        "stdout": "shape-ok",
-        "stderr": "",
-        "exit_code": 0,
-        "success": True,
-    }
-
-
-@pytest.mark.asyncio
-async def test_cua_shell_normalizes_command_result_object_shape():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
-
-    sandbox = FakeSandbox()
-    sandbox.shell = CommandResultShapeShell(stdout="hello\n", returncode=0)
-
-    result = await CuaShellComponent(sandbox).exec("echo hello")
-
-    assert result == {
-        "stdout": "hello\n",
-        "stderr": "",
-        "exit_code": 0,
-        "success": True,
-    }
+    assert result == expected
 
 
 @pytest.mark.asyncio
@@ -1590,70 +1595,6 @@ _PNG_BYTES = base64.b64decode(
 )
 
 
-@pytest.mark.asyncio
-async def test_screenshot_tool_returns_image_and_sends_file(monkeypatch, tmp_path):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import cua as cua_tools
-    from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
-        CuaScreenshotTool,
-    )
-
-    sent_messages = []
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-        async def send(self, message):
-            sent_messages.append(message)
-
-    class FakeAstrContext:
-        send_to_user = True
-        _output_turn = None
-        event = FakeEvent()
-        context = FakeContext(
-            {
-                "provider_settings": {
-                    "computer_use_runtime": "sandbox",
-                    "computer_use_require_admin": True,
-                    "sandbox": {"booter": "cua"},
-                }
-            }
-        )
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
-    class FakeGUI:
-        async def screenshot(self, path: str):
-            Path(path).write_bytes(b"fake-png")
-            return {
-                "success": True,
-                "path": path,
-                "mime_type": "image/png",
-                "base64": base64.b64encode(b"fake-png").decode(),
-            }
-
-    class FakeBooter:
-        gui = FakeGUI()
-
-    async def fake_get_booter(context, session_id):
-        return FakeBooter()
-
-    monkeypatch.setattr(cua_tools, "get_booter", fake_get_booter)
-    monkeypatch.setattr(cua_tools, "get_astrbot_temp_path", lambda: str(tmp_path))
-
-    result = await CuaScreenshotTool().call(FakeWrapper(), send_to_user=True)
-
-    assert isinstance(result, mcp.types.CallToolResult)
-    image_parts = [part for part in result.content if part.type == "image"]
-    text_parts = [part for part in result.content if part.type == "text"]
-    payload = json.loads(text_parts[0].text)
-    assert image_parts[0].data == base64.b64encode(b"fake-png").decode()
-    assert "base64" not in payload
-    assert Path(payload["path"]).exists()
-    assert sent_messages
-
-
 @pytest.mark.parametrize(
     "screenshot_shape",
     [
@@ -1686,7 +1627,7 @@ async def test_screenshot_tool_normalizes_supported_screenshot_shapes(
 
     class FakeAstrContext:
         send_to_user = True
-        _output_turn = None
+        _output_chat = None
         event = FakeEvent()
         context = FakeContext(
             {
@@ -1742,7 +1683,16 @@ async def test_screenshot_tool_normalizes_supported_screenshot_shapes(
 
 
 @pytest.mark.asyncio
-async def test_screenshot_tool_can_opt_in_to_llm_image_content(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("return_image_to_llm", "expect_image_content"),
+    [
+        pytest.param(True, True, id="opt_in"),
+        pytest.param(False, False, id="opt_out"),
+    ],
+)
+async def test_screenshot_tool_can_control_llm_image_content(
+    monkeypatch, tmp_path, return_image_to_llm, expect_image_content
+):
     from astrbot.core.astr_agent_runtime.tools.computer_tools import cua as cua_tools
     from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
         CuaScreenshotTool,
@@ -1784,66 +1734,16 @@ async def test_screenshot_tool_can_opt_in_to_llm_image_content(monkeypatch, tmp_
     monkeypatch.setattr(cua_tools, "get_astrbot_temp_path", lambda: str(tmp_path))
 
     result = await CuaScreenshotTool().call(
-        FakeWrapper(), send_to_user=False, return_image_to_llm=True
+        FakeWrapper(), send_to_user=False, return_image_to_llm=return_image_to_llm
     )
 
     image_parts = [part for part in result.content if part.type == "image"]
     text_parts = [part for part in result.content if part.type == "text"]
     payload = json.loads(text_parts[0].text)
-    assert image_parts[0].data == base64.b64encode(b"fake-png").decode()
-    assert "base64" not in payload
-
-
-@pytest.mark.asyncio
-async def test_screenshot_tool_can_opt_out_of_llm_image_content(monkeypatch, tmp_path):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import cua as cua_tools
-    from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
-        CuaScreenshotTool,
-    )
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-        async def send(self, message):
-            pass
-
-    class FakeAstrContext:
-        event = FakeEvent()
-        context = FakeContext(
-            {"provider_settings": {"computer_use_require_admin": True}}
-        )
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
-    class FakeGUI:
-        async def screenshot(self, path: str):
-            Path(path).write_bytes(b"fake-png")
-            return {
-                "success": True,
-                "path": path,
-                "mime_type": "image/png",
-                "base64": base64.b64encode(b"fake-png").decode(),
-            }
-
-    class FakeBooter:
-        gui = FakeGUI()
-
-    async def fake_get_booter(context, session_id):
-        return FakeBooter()
-
-    monkeypatch.setattr(cua_tools, "get_booter", fake_get_booter)
-    monkeypatch.setattr(cua_tools, "get_astrbot_temp_path", lambda: str(tmp_path))
-
-    result = await CuaScreenshotTool().call(
-        FakeWrapper(), send_to_user=False, return_image_to_llm=False
-    )
-
-    image_parts = [part for part in result.content if part.type == "image"]
-    text_parts = [part for part in result.content if part.type == "text"]
-    payload = json.loads(text_parts[0].text)
-    assert image_parts == []
+    if expect_image_content:
+        assert image_parts[0].data == base64.b64encode(b"fake-png").decode()
+    else:
+        assert image_parts == []
     assert "base64" not in payload
 
 

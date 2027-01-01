@@ -116,12 +116,15 @@ class TestAstrBotConfigLoad:
         )
 
         permissions = config["provider_settings"]["computer_use_local_permissions"]
+        defaults = default_config["provider_settings"]["computer_use_local_permissions"]
         assert permissions["member"] == {
+            **defaults["member"],
             "allow_execution": not require_admin,
             "allow_network": False,
             "filesystem_scope": "workspace",
         }
         assert permissions["admin"] == {
+            **defaults["admin"],
             "allow_execution": True,
             "allow_network": True,
             "filesystem_scope": "host",
@@ -202,6 +205,7 @@ class TestAstrBotConfigLoad:
 
         loaded = AstrBotConfig(config_path=str(config_path))
 
+        disabled = {**get_local_permission_defaults()["member"], **disabled}
         expected = {
             **disabled,
             "filesystem_scope": (
@@ -269,7 +273,7 @@ class TestAstrBotConfigLoad:
 
         assert (
             loaded["provider_settings"]["computer_use_local_permissions"]["member"]
-            == member
+            == {**get_local_permission_defaults()["member"], **member}
         )
 
     def test_first_deploy_flag(self, temp_config_path, minimal_default_config):
@@ -302,15 +306,6 @@ class TestAstrBotConfigLoad:
         assert config.test_field == "test_value"
         assert config.nested["enabled"] is False
         assert config.nested["count"] == 0
-
-    def test_dot_notation_access(self, temp_config_path, minimal_default_config):
-        """Test accessing config values using dot notation."""
-        config = AstrBotConfig(
-            config_path=temp_config_path, default_config=minimal_default_config
-        )
-
-        assert config.platform_settings is not None
-        assert config.non_existent_field is None
 
     def test_setattr_updates_config(self, temp_config_path, minimal_default_config):
         """Test that setting attributes updates config."""

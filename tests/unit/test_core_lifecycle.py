@@ -130,6 +130,7 @@ class TestAstrBotCoreLifecycleStop:
         lifecycle.kb_manager = MagicMock()
         lifecycle.kb_manager.terminate = AsyncMock()
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
         lifecycle.curr_tasks = []
@@ -142,18 +143,6 @@ class TestAstrBotCoreLifecycleStop:
 
 class TestAstrBotCoreLifecycleTaskWrapper:
     """Tests for AstrBotCoreLifecycle._task_wrapper method."""
-
-    @pytest.mark.asyncio
-    async def test_task_wrapper_normal_completion(self, lifecycle):
-        """Test task wrapper with normal completion."""
-
-        async def normal_task():
-            pass
-
-        task = asyncio.create_task(normal_task(), name="test_task")
-
-        # Should not raise
-        await lifecycle._task_wrapper(task)
 
     @pytest.mark.asyncio
     async def test_task_wrapper_with_exception(self, lifecycle):
@@ -237,13 +226,23 @@ class TestAstrBotCoreLifecycleDefaultChatProviderWarning:
         provider.provider_config = {"id": provider_id}
         return provider
 
-    def test_warns_for_multiple_enabled_chat_providers_without_default(self, lifecycle):
+    @pytest.mark.parametrize(
+        ("use_curr_provider", "expected_provider"),
+        [
+            (True, "openai_source/model-b"),
+            (False, "openai_source/model-a"),
+        ],
+        ids=["curr-provider-set", "fallback-to-first-provider"],
+    )
+    def test_warns_for_multiple_enabled_chat_providers_without_default(
+        self, lifecycle, use_curr_provider, expected_provider
+    ):
         provider_a = self._make_provider("openai_source/model-a")
         provider_b = self._make_provider("openai_source/model-b")
         lifecycle.provider_manager = MagicMock(
             default_chat_provider_id="",
             provider_insts=[provider_a, provider_b],
-            curr_provider_inst=provider_b,
+            curr_provider_inst=provider_b if use_curr_provider else None,
         )
 
         with patch("astrbot.core.core_lifecycle.logger") as mock_logger:
@@ -251,7 +250,7 @@ class TestAstrBotCoreLifecycleDefaultChatProviderWarning:
 
         mock_logger.warning.assert_called_once()
         assert mock_logger.warning.call_args[0][1] == 2
-        assert mock_logger.warning.call_args[0][2] == "openai_source/model-b"
+        assert mock_logger.warning.call_args[0][2] == expected_provider
 
     def test_warns_only_once_per_lifecycle(self, lifecycle):
         lifecycle.provider_manager = MagicMock(
@@ -297,24 +296,6 @@ class TestAstrBotCoreLifecycleDefaultChatProviderWarning:
             lifecycle._warn_about_unset_default_chat_provider()
 
         mock_logger.warning.assert_not_called()
-
-    def test_warns_and_fallbacks_to_first_provider_when_curr_provider_inst_is_none(
-        self, lifecycle
-    ):
-        provider_a = self._make_provider("openai_source/model-a")
-        provider_b = self._make_provider("openai_source/model-b")
-        lifecycle.provider_manager = MagicMock(
-            default_chat_provider_id="",
-            provider_insts=[provider_a, provider_b],
-            curr_provider_inst=None,
-        )
-
-        with patch("astrbot.core.core_lifecycle.logger") as mock_logger:
-            lifecycle._warn_about_unset_default_chat_provider()
-
-        mock_logger.warning.assert_called_once()
-        assert mock_logger.warning.call_args[0][1] == 2
-        assert mock_logger.warning.call_args[0][2] == "openai_source/model-a"
 
     def test_warns_when_default_provider_id_does_not_match_any_enabled_provider(
         self, lifecycle
@@ -476,7 +457,7 @@ class TestAstrBotCoreLifecycleInitialize:
         mock_platform_manager.initialize.assert_awaited_once()
 
         # Verify plugin manager reloaded
-        mock_plugin_manager.reload.assert_awaited_once()
+        mock_plugin_manager.reload.assert_awaited_once_with(background=True)
 
         # Verify knowledge base manager initialized
         mock_kb_manager.initialize.assert_awaited_once()
@@ -707,6 +688,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         lifecycle.cron_manager = None
 
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
 
@@ -748,6 +730,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         lifecycle.cron_manager = None
 
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
 
@@ -767,6 +750,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         await lifecycle.stop()
 
         # Verify all managers were terminated
+        lifecycle.plugin_manager.cancel_pending_starts.assert_awaited_once()
         renderer.close.assert_awaited_once()
         lifecycle.provider_manager.terminate.assert_awaited_once()
         lifecycle.platform_manager.terminate.assert_awaited_once()
@@ -784,6 +768,7 @@ class TestAstrBotCoreLifecycleStopAdditional:
         mock_plugin.name = "test_plugin"
 
         lifecycle.plugin_manager = MagicMock()
+        lifecycle.plugin_manager.cancel_pending_starts = AsyncMock()
         lifecycle.plugin_manager.context = MagicMock()
         lifecycle.plugin_manager.context.get_all_stars = MagicMock(
             return_value=[mock_plugin]

@@ -1,14 +1,13 @@
-import asyncio
 import json
+from unittest.mock import Mock
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from qqbot import Client, verify_signature
+from qqofficial_helpers import sign, signed_request
 
 from astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_server import (
-    _SIGNATURE_HEADER,
-    _SIGNATURE_TIMESTAMP_HEADER,
     QQOfficialWebhook,
-    _sign_qq_webhook_payload,
-    _verify_qq_webhook_signature,
 )
 
 
@@ -21,30 +20,22 @@ class FakeRequest:
         return self._body
 
 
-class FakeBotpyClient:
-    api = None
-    http = None
-
-    def ws_dispatch(self, *_args, **_kwargs) -> None:
-        return None
-
-
 def test_qq_webhook_signature_verification_accepts_valid_signature():
     secret = "test-secret"
     timestamp = "1710000000"
     body = b'{"op":12,"d":0}'
-    signature = _sign_qq_webhook_payload(secret, timestamp, body)
+    signature = sign(secret, timestamp, body)
 
-    assert _verify_qq_webhook_signature(secret, timestamp, signature, body)
+    assert verify_signature(secret, timestamp, signature, body)
 
 
 def test_qq_webhook_signature_verification_rejects_tampered_body():
     secret = "test-secret"
     timestamp = "1710000000"
     body = b'{"op":12,"d":0}'
-    signature = _sign_qq_webhook_payload(secret, timestamp, body)
+    signature = sign(secret, timestamp, body)
 
-    assert not _verify_qq_webhook_signature(
+    assert not verify_signature(
         secret,
         timestamp,
         signature,
@@ -54,8 +45,7 @@ def test_qq_webhook_signature_verification_rejects_tampered_body():
 
 @pytest.mark.asyncio
 async def test_qq_webhook_callback_rejects_missing_signature():
-    webhook = object.__new__(QQOfficialWebhook)
-    webhook.secret = "test-secret"
+    webhook = QQOfficialWebhook({}, Client("123", "test-secret"))
 
     result = await webhook.handle_callback(FakeRequest(b'{"op":12,"d":0}'))
 
@@ -71,14 +61,13 @@ async def test_qq_webhook_callback_accepts_unsigned_validation():
         {"op": 13, "d": {"event_ts": event_ts, "plain_token": plain_token}},
         separators=(",", ":"),
     ).encode("utf-8")
-    webhook = object.__new__(QQOfficialWebhook)
-    webhook.secret = secret
+    webhook = QQOfficialWebhook({}, Client("123", secret))
 
     result = await webhook.handle_callback(FakeRequest(body))
 
     assert result == {
         "plain_token": plain_token,
-        "signature": _sign_qq_webhook_payload(secret, event_ts, plain_token.encode()),
+        "signature": sign(secret, event_ts, plain_token.encode()),
     }
 
 
@@ -99,51 +88,86 @@ async def test_qq_webhook_callback_accepts_unsigned_validation():
     ],
 )
 async def test_qq_webhook_validation_rejects_invalid_payloads(monkeypatch, payload):
-    webhook = object.__new__(QQOfficialWebhook)
-    webhook.secret = "test-secret"
-
-    def _forbid_signing(*_args, **_kwargs):
-        raise AssertionError("signing must not run for invalid validation payloads")
-
-    monkeypatch.setattr(
-        "astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_server._sign_qq_webhook_payload",
-        _forbid_signing,
-    )
+    key = Mock()
+    monkeypatch.setattr(Ed25519PrivateKey, "from_private_bytes", Mock(return_value=key))
+    webhook = QQOfficialWebhook({}, Client("123", "test-secret"))
     body = json.dumps({"op": 13, "d": payload}, separators=(",", ":")).encode("utf-8")
 
     result = await webhook.handle_callback(FakeRequest(body))
 
+    key.sign.assert_not_called()
     assert result == ({"error": "Invalid validation payload"}, 400)
 
 
 @pytest.mark.asyncio
-async def test_qq_webhook_callback_lazily_creates_botpy_connection():
-    secret = "test-secret"
-    timestamp = "1710000000"
-    body = json.dumps(
-        {"op": 0, "t": "UNKNOWN_EVENT", "id": "event-id", "d": {"id": "message-id"}},
-        separators=(",", ":"),
-    ).encode("utf-8")
-    signature = _sign_qq_webhook_payload(secret, timestamp, body)
-    webhook = QQOfficialWebhook(
-        {"appid": "123", "secret": secret},
-        asyncio.Queue(),
-        FakeBotpyClient(),
+async def test_qq_webhook_callback_delivers_unknown_event_once_without_login():
+    payload = {
+        "op": 0,
+        "t": "UNKNOWN_EVENT",
+        "id": "event-id",
+        "d": {"id": "message-id"},
+    }
+    async with Client("123", "test-secret") as client:
+        received = []
+        webhook = QQOfficialWebhook({}, client)
+
+        @client.on("*")
+        async def handle(event):
+            assert event.client is client
+            received.append(event.raw)
+
+        for _ in range(2):
+            result = await webhook.handle_callback(
+                signed_request("test-secret", payload)
+            )
+            assert result == {"op": 12, "d": 0}
+        assert received == [payload]
+
+
+@pytest.mark.asyncio
+async def test_standalone_webhook_to_astrbot_queue_preserves_raw_body_and_dedup():
+    import asyncio
+
+    import httpx
+
+    from astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_adapter import (
+        QQOfficialWebhookPlatformAdapter,
     )
 
-    result = await webhook.handle_callback(
-        FakeRequest(
-            body,
-            {
-                _SIGNATURE_TIMESTAMP_HEADER: timestamp,
-                _SIGNATURE_HEADER: signature,
-            },
-        )
-    )
-
-    assert result == {"opcode": 12}
-    assert webhook._connection is not None
-    assert webhook.http._token is not None
-    assert webhook.http._token.app_id == "123"
-    assert webhook.client.api is webhook.api
-    assert webhook.client.http is webhook.http
+    queue = asyncio.Queue()
+    config = {"id": "qq-test", "appid": "123", "secret": "test-secret"}
+    platform = QQOfficialWebhookPlatformAdapter(config, {}, queue)
+    webhook = QQOfficialWebhook(config, platform.client)
+    payload = {
+        "op": 0,
+        "id": "event",
+        "t": "C2C_MESSAGE_CREATE",
+        "d": {
+            "id": "message",
+            "content": "你好",
+            "author": {"user_openid": "user"},
+            "message_scene": {"ext": ["msg_idx=REFIDX_1"]},
+        },
+    }
+    request = signed_request(config["secret"], payload)
+    body = await request.get_data()
+    async with (
+        platform.client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=webhook.server.app),
+            base_url="http://test",
+        ) as client,
+    ):
+        path = "/astrbot-qo-webhook/callback"
+        invalid = await client.post(path, content=body + b" ", headers=request.headers)
+        assert invalid.status_code == 401
+        assert queue.empty()
+        for _ in range(2):
+            response = await client.post(path, content=body, headers=request.headers)
+            assert response.status_code == 200 and response.json() == {"op": 12, "d": 0}
+        assert queue.qsize() == 1
+        event = queue.get_nowait()
+        assert event.message_str == "你好"
+        assert event.get_sender_id() == "user"
+        assert event.bot is platform.client
+        assert event.message_obj.raw_message.reference_id == "REFIDX_1"

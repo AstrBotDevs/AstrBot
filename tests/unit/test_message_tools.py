@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.agent_chat import ActiveChat
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.respond.stage import RespondStage
@@ -42,7 +43,7 @@ def _make_context(
         context=SimpleNamespace(
             event=event,
             send_to_user=True,
-            _output_turn=None,
+            _output_chat=None,
             context=SimpleNamespace(
                 get_config=lambda umo: cfg,
                 send_message=AsyncMock(),
@@ -149,13 +150,15 @@ async def test_send_message_defaults_to_current_session(send_to_user):
     """LLM does not pass session — uses current_session directly."""
     tool = SendMessageToUserTool()
     ctx = _make_context(current_session="feishu:GroupMessage:oc_xxx")
-    ctx.context.send_to_user = send_to_user
-    ctx.context._output_turn = SimpleNamespace(done=False, emit=MagicMock())
+    # A mutable context cannot override the host delivery policy.
+    ctx.context.send_to_user = True
+    output = SimpleNamespace(done=False, emit=MagicMock())
+    ctx.context._output_chat = ActiveChat(output, ctx.context.event, send_to_user)
     result = await tool.call(
         ctx,
         messages=[{"type": "plain", "text": "hello"}],
     )
-    output = ctx.context._output_turn.emit.call_args.args[0]
+    output = output.emit.call_args.args[0]
     assert output.target_umo == "feishu:GroupMessage:oc_xxx"
     assert output.content[0].text == "hello"
     if not send_to_user:
@@ -633,6 +636,45 @@ async def test_send_message_local_runtime_skips_sandbox_file_probe(
 
     with pytest.raises(FileNotFoundError):
         await tool._resolve_path_from_sandbox(ctx, "host-only.txt")
+
+
+@pytest.mark.asyncio
+async def test_send_message_none_runtime_enforces_local_permissions_without_booter(
+    tmp_path, monkeypatch
+):
+    """Default runtime='none' must raise PermissionError / FileNotFoundError instead of querying a disabled booter."""
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    allowed = temp_root / "allowed.png"
+    allowed.write_bytes(b"ok")
+    secret = tmp_path / "host-secret.png"
+    secret.write_bytes(b"secret")
+
+    async def mock_get_booter(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError("runtime='none' must not query a sandbox booter")
+
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
+        lambda: str(temp_root),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_booter",
+        mock_get_booter,
+    )
+
+    tool = SendMessageToUserTool()
+    ctx = _make_context(role="admin", runtime="none")
+
+    resolved, downloaded = await tool._resolve_path_from_sandbox(ctx, str(allowed))
+    assert resolved == str(allowed.resolve())
+    assert downloaded is False
+
+    with pytest.raises(PermissionError):
+        await tool._resolve_path_from_sandbox(ctx, str(secret))
+
+    with pytest.raises(FileNotFoundError):
+        await tool._resolve_path_from_sandbox(ctx, str(tmp_path / "missing.png"))
 
 
 @pytest.mark.asyncio

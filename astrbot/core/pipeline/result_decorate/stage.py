@@ -16,7 +16,7 @@ from astrbot.core.platform.message_type import MessageType
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.utils.media_utils import resolve_image_ref_to_base64_data
-from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage, registered_stages
@@ -217,7 +217,9 @@ class ResultDecorateStage(Stage):
                         "Plugins that depend on the pre-send event hook may not work "
                         "correctly when streaming output is enabled.",
                     )
-                with plugin_scope(star_map[handler.handler_module_path].plugin_id):
+                owner = star_map[handler.handler_module_path]
+                call = PluginInvocation(owner.plugin_id, handler.handler_name, owner)
+                with call, call.scope():
                     await handler.handler(event)
 
                 if (result := event.get_result()) is None or not result.chain:
@@ -275,11 +277,19 @@ class ResultDecorateStage(Stage):
                                 split_response = self._split_text_by_words(comp.text)
                             else:  # regex 模式
                                 try:
-                                    split_response = re.findall(
-                                        self.regex,
-                                        comp.text,
-                                        re.DOTALL | re.MULTILINE,
+                                    pattern = re.compile(
+                                        self.regex, re.DOTALL | re.MULTILINE
                                     )
+                                    # Preserve single-group extraction. With multiple
+                                    # groups findall returns tuples, not reply text.
+                                    if pattern.groups > 1:
+                                        split_response = [
+                                            match.group(0)
+                                            for match in pattern.finditer(comp.text)
+                                            if match.end() > match.start()
+                                        ]
+                                    else:
+                                        split_response = pattern.findall(comp.text)
                                 except re.error:
                                     logger.error(
                                         "Invalid segmented-reply regular expression; "

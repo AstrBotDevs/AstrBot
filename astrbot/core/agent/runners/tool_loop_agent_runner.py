@@ -86,6 +86,9 @@ from ..run_context import ContextWrapper, TContext
 from ..tool_executor import BaseFunctionToolExecutor
 from .base import AgentState, BaseAgentRunner
 
+if T.TYPE_CHECKING:
+    from ..conversation_events import ConversationEventWriter
+
 
 @dataclass(slots=True)
 class _HandleFunctionToolsResult:
@@ -288,11 +291,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         conversation_event_sink: Callable[[AgentResponse], Awaitable[bool]]
         | None = None,
         fallback_context_limits: dict[str, int] | None = None,
+        history_prefix_length: int | None = None,
+        conversation_writer: "ConversationEventWriter | None" = None,
+        *,
+        tool_image_max_size: int | None = None,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
         self._message_id = str(uuid.uuid4())
         self.req = request
+        self._conversation_writer = conversation_writer
+        if conversation_writer is not None:
+            conversation_event_sink = conversation_writer.consume
         self._conversation_event_sink = conversation_event_sink
         self._pending_assistant_event: AgentResponse | None = None
         self._context_initialized = False
@@ -304,6 +314,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.custom_compressor = custom_compressor
         self.request_max_retries = request_max_retries
         self.tool_result_overflow_dir = tool_result_overflow_dir
+        self.tool_image_max_size = tool_image_max_size
         self.read_tool = read_tool
         self._tool_result_token_counter = EstimateTokenCounter()
         self.request_context_manager_config = ContextConfig(
@@ -340,6 +351,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if fallback_id and fallback_id in seen_provider_ids:
                 continue
             self.fallback_providers.append(fallback_provider)
+            raw_limit = fallback_provider.provider_config.get("max_context_tokens")
+            if (
+                isinstance(raw_limit, int)
+                and not isinstance(raw_limit, bool)
+                and raw_limit > 0
+            ):
+                self._fallback_context_limits[fallback_id] = raw_limit
             if fallback_id:
                 seen_provider_ids.add(fallback_id)
         self.final_llm_resp = None
@@ -375,8 +393,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 0,
                 Message(role="system", content=request.system_prompt),
             )
-        # The previous report covers history and the system prompt.
+        # The previous report excludes messages appended by request hooks.
         self._usage_prefix_length: int | None = len(messages)
+        if history_prefix_length is not None:
+            prefix = history_prefix_length + int(bool(request.system_prompt))
+            self._usage_prefix_length = prefix if 0 <= prefix <= len(messages) else None
         if (
             request.prompt is not None
             or request.image_urls
@@ -591,6 +612,31 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
+        writer = self._conversation_writer
+        if (
+            writer is not None
+            and not self._is_stop_requested()
+            and not self._steering_signal.is_set()
+        ):
+            await writer.record_prompt(self.req.system_sections, request_id)
+            if writer.prompt.sections and contexts is self.run_context.messages:
+                projected = writer.prompt.project(self.run_context.messages)
+                limit = self.request_context_manager_config.max_context_tokens
+                if self.provider is not self._primary_provider:
+                    limit = self._fallback_context_limits.get(
+                        str(self.provider.provider_config.get("id", "")), 0
+                    )
+                # Extra notices must not push an otherwise valid request over
+                # the route's context window. Fall back to the current full text.
+                if (
+                    projected is contexts
+                    or not limit
+                    or self.request_context_manager.token_counter.count_tokens(
+                        projected
+                    )
+                    <= limit
+                ):
+                    contexts = projected
         payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
         if self._events.active:
             if completed := self._finish_message():
@@ -852,13 +898,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     else candidate_id
                 )
                 if not is_primary:
-                    raw_limit = candidate.provider_config.get("max_context_tokens", 0)
-                    candidate_limit = (
-                        raw_limit
-                        if isinstance(raw_limit, int)
-                        and not isinstance(raw_limit, bool)
-                        and raw_limit > 0
-                        else self._fallback_context_limits.get(candidate_id, 0)
+                    candidate_limit = self._fallback_context_limits.get(
+                        str(candidate.provider_config.get("id", "")), 0
                     )
                     if candidate_limit > 0:
                         if context_tokens is None:
@@ -1763,15 +1804,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         Returns:
             Inline text with overflow references, and images cached for model review.
         """
-        if not result.content and result.structuredContent is None:
-            return "The tool returned no content.", []
         cached_images = []
-        inline_result = ""
         result_parts: list[str] = []
-        if not result.content:
-            result_parts.append(
-                json.dumps(result.structuredContent, ensure_ascii=False)
-            )
         for index, content_item in enumerate(result.content):
             if isinstance(content_item, TextContent):
                 result_parts.append(content_item.text)
@@ -1819,12 +1853,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     result_parts.append(
                         "The tool has returned a data type that is not supported."
                     )
-        if result_parts:
-            inline_result = "\n\n".join(result_parts)
-            inline_result = await self._materialize_large_tool_result(
-                tool_call_id=tool_call_id,
-                content=inline_result,
-            )
+        # Only the caller knows whether another result chunk can still arrive.
+        structured_only = not any(result_parts)
+        if structured_only and result.structuredContent is None:
+            return "", cached_images
+        inline_result = await self._materialize_large_tool_result(
+            tool_call_id=tool_call_id,
+            content=json.dumps(result.structuredContent, ensure_ascii=False)
+            if structured_only
+            else "\n\n".join(result_parts),
+        )
+        if structured_only and result.isError:
+            # Keep the failure visible even when the JSON is stored in a file.
+            inline_result = f"error: The tool failed.\n{inline_result}"
         return inline_result, cached_images
 
     async def append_tool_result_images(
@@ -1861,19 +1902,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             prepare_model_image,
         )
 
-        agent_ctx = getattr(self.run_context, "context", None)
-        get_config = getattr(getattr(agent_ctx, "context", None), "get_config", None)
-        umo = getattr(getattr(agent_ctx, "event", None), "unified_msg_origin", None)
-        cfg = get_config(umo=umo) if callable(get_config) else None
-        opts = (
-            (cfg.get("provider_settings") or {}).get("image_compress_options")
-            if isinstance(cfg, dict)
-            else None
-        )
-        max_size = normalize_model_image_max_size(
-            opts.get("max_size") if isinstance(opts, dict) else None
-        )
-
+        max_size = normalize_model_image_max_size(self.tool_image_max_size)
         output_dir = Path(get_astrbot_temp_path())
         image_parts = []
         batch_bytes = 0
@@ -2177,6 +2206,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     func_tool, str(func_tool_id), valid_params
                 )
 
+                empty_result_error = False
                 _final_resp: CallToolResult | None = None
                 async for resp in executor:
                     if isinstance(resp, CallToolResult):
@@ -2187,6 +2217,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             tool_call_id=func_tool_id,
                             tool_name=func_tool_name,
                         )
+                        if not inline_result:
+                            empty_result_error = empty_result_error or res.isError
                         if cached_images:
                             image_parts: list[ContentPart] = []
                             remaining_image_bytes -= (
@@ -2247,6 +2279,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                 except Exception as e:
                     logger.error(f"Error in on_tool_end hook: {e}", exc_info=True)
+
+                # An executor can finish without yielding, or yield empty chunks
+                # before real output. Add a reply only if this call still lacks one.
+                if len(tool_call_result_blocks) == tool_result_blocks_start:
+                    message = (
+                        "error: The tool failed without returning any content."
+                        if empty_result_error
+                        else "The tool returned no content."
+                    )
+                    _append_tool_call_result(
+                        func_tool_id,
+                        message
+                        + self._build_repeated_tool_call_guidance(
+                            func_tool_name, tool_call_streak
+                        ),
+                    )
             except Exception as e:
                 if isinstance(e, _ToolExecutionInterrupted):
                     raise
