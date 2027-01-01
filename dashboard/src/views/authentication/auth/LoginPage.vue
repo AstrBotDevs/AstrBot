@@ -9,6 +9,7 @@ import { useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
 import { authApi, publicApi, type PublicVersionData } from '@/api/v1';
 import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
+import { versionsMismatch } from '@/utils/versionCompare.mjs';
 
 const cardVisible = ref(false);
 const router = useRouter();
@@ -59,26 +60,18 @@ const versionValues = computed(() => {
   };
 });
 
-const normalizedVersionValues = computed(() => {
-  return {
-    webui: versionValues.value.webui.replace(/^v/i, ''),
-    runtime: versionValues.value.runtime.replace(/^v/i, ''),
-    code: versionValues.value.code.replace(/^v/i, ''),
-  };
-});
-
 const versionWarnings = computed(() => {
-  const normalized = normalizedVersionValues.value;
+  const { webui, runtime, code } = versionValues.value;
   const warnings: VersionWarning[] = [];
 
-  if (normalized.webui && normalized.runtime && normalized.webui !== normalized.runtime) {
+  if (versionsMismatch(webui, runtime)) {
     warnings.push({
       key: 'webui-runtime',
       title: t('versions.webuiMismatchTitle'),
       message: t('versions.webuiMismatchMessage'),
     });
   }
-  if (normalized.runtime && normalized.code && normalized.runtime !== normalized.code) {
+  if (versionsMismatch(runtime, code)) {
     warnings.push({
       key: 'runtime-code',
       title: t('versions.runtimeMismatchTitle'),
@@ -91,7 +84,6 @@ const versionWarnings = computed(() => {
 
 const versionItems = computed(() => {
   const { webui, runtime, code } = versionValues.value;
-  const normalized = normalizedVersionValues.value;
   const items: VersionItem[] = [];
 
   if (webui) {
@@ -108,7 +100,7 @@ const versionItems = computed(() => {
       value: runtime,
     });
   }
-  if (runtime && code && normalized.runtime !== normalized.code) {
+  if (versionsMismatch(runtime, code)) {
     items.push({
       key: 'astrbot-code',
       label: t('versions.astrbotCode'),

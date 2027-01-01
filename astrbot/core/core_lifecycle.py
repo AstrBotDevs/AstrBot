@@ -270,12 +270,11 @@ class AstrBotCoreLifecycle:
             raise
 
     async def _initialize_plugins_and_platforms(self) -> None:
-        self.subagents = SubAgentService(SubAgentStore(self.db), self.agent_runtimes)
-        runtime = AstrAgentRuntime(
-            self.star_context,
-            agent_configs=self.agent_configs,
-            subagents=self.subagents,
+        self.subagents = SubAgentService(
+            SubAgentStore(self.db), self.agent_runtimes, self.agent_configs
         )
+        self.star_context.agent.subagents = self.subagents
+        runtime = AstrAgentRuntime(self.star_context)
         self.star_context.agent.register_runtime("astrbot", runtime)
         await runtime.initialize()
 
@@ -289,7 +288,7 @@ class AstrBotCoreLifecycle:
         )
 
         # 扫描、注册插件、实例化插件类
-        await self.plugin_manager.reload()
+        await self.plugin_manager.reload(background=True)
 
         # 根据配置实例化各个 Provider
         self._default_chat_provider_warning_emitted = False
@@ -401,7 +400,9 @@ class AstrBotCoreLifecycle:
         self._load()
         logger.info("AstrBot started.")
 
-        # 执行启动完成事件钩子
+        # Take the snapshot without yielding. Late native consumers run this hook
+        # when their SDK dependencies have finished starting.
+        self.plugin_manager.core_started = True
         handlers = star_handlers_registry.get_handlers_by_event_type(
             EventType.OnAstrBotLoadedEvent,
         )
@@ -439,6 +440,7 @@ class AstrBotCoreLifecycle:
 
     async def stop(self) -> None:
         """停止 AstrBot 核心生命周期管理类, 取消所有当前任务并终止各个管理器."""
+        await self.plugin_manager.cancel_pending_starts()
         if self.temp_dir_cleaner:
             await self.temp_dir_cleaner.stop()
 
@@ -497,6 +499,8 @@ class AstrBotCoreLifecycle:
 
     async def restart(self) -> None:
         """重启 AstrBot 核心生命周期管理类, 终止各个管理器并重新加载平台实例"""
+        if manager := getattr(self, "plugin_manager", None):
+            await manager.cancel_pending_starts()
         if event_bus := getattr(self, "event_bus", None):
             await event_bus.close()
         context = getattr(self, "star_context", None)

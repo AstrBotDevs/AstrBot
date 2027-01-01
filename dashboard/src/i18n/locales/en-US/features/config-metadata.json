@@ -366,6 +366,20 @@
       "local_permissions": {
         "role": "Role",
         "execution": "Allow code execution",
+        "shellCommands": "Shell commands",
+        "shellEdit": "Edit",
+        "shellTitle": "{role} · Shell {mode}",
+        "shellFallback": "Invalid Shell command filter for {role}. The default blocklist is in use.",
+        "invalidInactiveList": "The inactive Shell {mode} for {role} is invalid. Edit it before saving.",
+        "shellModes": {
+          "blocklist": "Blocklist",
+          "allowlist": "Allowlist",
+          "none": "Unrestricted"
+        },
+        "shellHints": {
+          "blocklist": "Block commands containing a listed pattern, ignoring case. An empty list blocks nothing.",
+          "allowlist": "Allow only exact, case-sensitive command lines. An empty list blocks all shell commands."
+        },
         "network": "Allow execution network access",
         "filesystem": "File access scope",
         "scopes": {
@@ -1766,7 +1780,7 @@
       },
       "gm_resp_image_modal": {
         "description": "Enable image modality",
-        "hint": "When enabled, responses can include images. Requires model support or it will error. See the Google Gemini website for supported models. Tip: if you need image generation, disable the `Enable member recognition` setting for better results."
+        "hint": "When enabled, responses can include images. Requires model support or it will error. See the Google Gemini website for supported models. Upstream requests for this provider use non-streaming mode while enabled. Tip: if you need image generation, disable the `Enable member recognition` setting for better results."
       },
       "gm_native_search": {
         "description": "Enable native search",
@@ -1903,6 +1917,10 @@
         "description": "voice",
         "hint": "OpenAI TTS voice. OpenAI defaults: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'."
       },
+      "openai-realtime-tts-voice": {
+        "description": "Voice",
+        "hint": "OpenAI Realtime TTS voice. Built-in voices: 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'."
+      },
       "stepfun-tts-voice": {
         "description": "Voice ID"
       },
@@ -2012,6 +2030,10 @@
       "proxy": {
         "description": "Proxy address",
         "hint": "HTTP/HTTPS proxy URL, e.g. http://127.0.0.1:7890. Applies only to this provider's API requests and does not affect Docker internal networking."
+      },
+      "streaming_request": {
+        "description": "Streaming request",
+        "hint": "When enabled, always call the provider through the streaming API and let AstrBot deliver or aggregate the output according to output settings. Disable it to use non-streaming requests for relays that reject streaming or return broken SSE tool calls."
       },
       "model": {
         "description": "Model ID",

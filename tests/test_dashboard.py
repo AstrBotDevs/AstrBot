@@ -26,7 +26,8 @@ from astrbot.core.log import LogBroker
 from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
-from astrbot.core.star.star import StarMetadata, star_registry
+from astrbot.core.star.runtime.in_process import discover_local_views
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
@@ -264,6 +265,7 @@ window.renderTabs = renderTabs;
         display_name="Plugin Page Demo",
         root_dir_name=PLUGIN_PAGE_DEMO_NAME,
         activated=True,
+        views=discover_local_views(plugin_root, []),
     )
 
     monkeypatch.setattr(
@@ -1964,6 +1966,37 @@ async def test_plugin_get_excludes_scanned_pages(
 
 
 @pytest.mark.asyncio
+async def test_plugin_page_unavailable_runtime_never_serves_stale_files(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    """A valid view token cannot bypass the runtime after a plugin is replaced."""
+    pages = PluginPageService(core_lifecycle_td.plugin_manager)
+    registered_plugin_page.views = [
+        ViewSpec(
+            name=PLUGIN_PAGE_DEMO_PAGE_NAME,
+            icon=f"pages/{PLUGIN_PAGE_DEMO_PAGE_NAME}/images/logo.svg",
+        )
+    ]
+    client = app.test_client()
+    entry = await client.get(
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
+        headers=authenticated_header,
+    )
+    assert entry.status_code == 200
+    view = (await entry.get_json())["data"]
+    assert (await client.get(view["content_path"])).status_code == 200
+    assert (await client.get(view["icon_url"])).status_code == 200
+
+    registered_plugin_page.runtime_kind = PluginRuntimeKind.SDK
+    assert await pages.discover_plugin_pages(registered_plugin_page) == []
+    assert (await client.get(view["content_path"])).status_code == 404
+    assert (await client.get(view["icon_url"])).status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_plugin_view_list_issues_a_scoped_icon_url(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
@@ -3127,14 +3160,19 @@ async def test_t2i_update_active_template_reloads_all_schedulers(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("version_prefix", ["v", ""])
 async def test_check_update(
     app: FastAPIAppAdapter,
     authenticated_header: dict,
     core_lifecycle_td: AstrBotCoreLifecycle,
     monkeypatch,
+    version_prefix: str,
 ):
     """测试检查更新 API，使用 Mock 避免真实网络调用。"""
+    from astrbot.core.config.default import VERSION
+
     test_client = app.test_client()
+    dashboard_version = f"{version_prefix}{VERSION}"
 
     # Mock 更新检查和网络请求
     async def mock_check_update(*args, **kwargs):
@@ -3143,9 +3181,7 @@ async def test_check_update(
 
     async def mock_get_dashboard_version(*args, **kwargs):
         """Mock Dashboard 版本获取。"""
-        from astrbot.core.config.default import VERSION
-
-        return f"v{VERSION}"  # 返回当前版本
+        return dashboard_version
 
     monkeypatch.setattr(
         core_lifecycle_td.astrbot_updater,
@@ -3161,6 +3197,15 @@ async def test_check_update(
     assert response.status_code == 200
     data = await response.get_json()
     assert data["status"] == "success"
+    assert data["data"]["has_new_version"] is False
+    assert data["data"]["dashboard_has_new_version"] is False
+
+    response = await test_client.get(
+        "/api/update/check?type=dashboard", headers=authenticated_header
+    )
+    assert response.status_code == 200
+    data = await response.get_json()
+    assert data["data"]["current_version"] == dashboard_version
     assert data["data"]["has_new_version"] is False
 
 

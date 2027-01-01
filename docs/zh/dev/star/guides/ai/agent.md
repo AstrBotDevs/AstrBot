@@ -1,26 +1,32 @@
 # Agent
 
-通过 `ctx.agent.run_turn()` 调用现有会话的 Agent，或通过 `tool_loop_agent()` 自行组合模型、提示词和工具。以下示例用于插件的异步方法。
+<!--@include: ../../../_shared/ai/agent.md#intro-->
 
-## 调用现有会话的 Agent {#run-session-agent}
+下面两个完整示例可以分别替换[术语解释插件](../ai.md)的 `main.py`。其他片段放在异步处理器中。
 
-通过 `self.context.agent.run_turn()` 向会话提交程序触发的输入。使用内置 runtime 时，会沿用该会话的人格、历史、工具、skills 和 Agent hooks，无需自行构造消息事件或 runner。
+<!--@include: ../../../_shared/ai/agent.md#recap-->
 
-```py
+```python
 from astrbot.api.agents import PlainInput
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
 
-run = await self.context.agent.run_turn(
-    umo=event.unified_msg_origin,
-    input_message=[PlainInput(text="视频分析已完成，请向用户简要说明结果。")],
-)
-result = await run.result()
+
+class GlossaryPlugin(Star):
+    @filter.command("recap")
+    async def recap(self, event: AstrMessageEvent) -> None:
+        run = await self.context.agent.run_turn(
+            umo=event.unified_msg_origin,
+            source_event=event,
+            input_message=[PlainInput(text="用三句话总结我们之前的对话。")],
+            send_to_user=True,
+        )
+        await run.result()
 ```
 
-`run_turn()` 提交后即返回，不等待执行完成。同一 session 的 turn 串行执行。`await run.result()` 等待执行、历史保存和输出处理完成。AstrBot 默认发送回复，插件无需再次发送 `result.text`。
+<!--@include: ../../../_shared/ai/agent.md#delivery-->
 
-用 `conversation_id=cid` 指定一段属于该 `umo` 的已有对话。省略时使用当前对话。（为兼容旧代码，仍保留 `session_id` 作为 `conversation_id` 的已弃用别名；传入时会触发 `DeprecationWarning`，若与 `conversation_id` 同时传入且取值不同会抛出 `ValueError`。）
-
-停止执行请使用 `await run.cancel()`。取消结果等待者不会停止 turn。
+`session_id` 是 `conversation_id` 的旧别名，使用时会触发 `DeprecationWarning`。两者同时传入且值不同时会抛出 `ValueError`。
 
 ### 向 hooks 传递 metadata
 
@@ -30,6 +36,7 @@ result = await run.result()
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="请简短地问候用户。")],
+    send_to_user=True,
     metadata={
         "private_companion": {
             "kind": "proactive_message",
@@ -52,7 +59,7 @@ Metadata 默认为 `{}`，不会从 `source_event` 或 `follow_up()` 继承。�
 
 ### 收集待发送消息
 
-设置 `send_to_user=False` 后，可以通过 `run.events()` 收集待发送消息，再由插件处理和发送。在插件的异步方法中使用：
+使用默认设置时，可以通过 `run.events()` 收集待发送消息，再由插件处理和发送。以下示例在消息处理器中直接回复当前事件，并将发往其他聊天的消息发送到各自的目标。
 
 ```py
 from astrbot.api.agents import PlainInput, TurnStatus, chain_from_content
@@ -71,9 +78,11 @@ result = await run.result()
 if result.status == TurnStatus.COMPLETED:
     # Review or transform the outputs before sending.
     for output in outputs:
-        await self.context.send_message(
-            output.target_umo, chain_from_content(output.content)
-        )
+        chain = chain_from_content(output.content)
+        if output.target_umo == event.unified_msg_origin:
+            await event.send(chain)
+        else:
+            await self.context.send_message(output.target_umo, chain)
 ```
 
 `output.ready` 的 payload 类型为 `OutputReady`：
@@ -86,92 +95,57 @@ if result.status == TurnStatus.COMPLETED:
 
 这些事件已包含最终回复，无需再次发送 `result.text`。只需要最终回复时，可筛选 `output.source == "reply"`。`output.ready` 表示内容就绪，不代表平台投递成功。
 
-### 继续对话与追加输入
+<!--@include: ../../../_shared/ai/agent.md#continue-turn-->
 
-```py
-# Queue another turn in this exact conversation, inheriting the output policy.
-next_run = await run.follow_up(
-    input_message=[PlainInput(text="再给出三条改进建议。")],
-)
+<!--@include: ../../../_shared/ai/agent.md#runtime-events-->
 
-# Submit steering while the current turn is still active.
-receipt = await run.steer(
-    input_message=[PlainInput(text="补充：请重点说明安全隐患。")],
-)
-if receipt is not None:
-    consumed = await receipt
+原先读取 `run.session` 属性的代码改为调用 `await run.get_session()`。`event.data` 改为 `event.payload`，`result.chain` 改为 `result.content`。`streaming_delta` / `llm_result` 改用 `text.delta`、`reasoning.delta` / `message.completed`，`agent_stats` 改用 `usage.updated`。从最终结果读取状态、错误和执行指标。
+
+<!--@include: ../../../_shared/ai/agent.md#custom-agent-->
+
+```python
+from pydantic import Field
+from pydantic.dataclasses import dataclass
+
+from astrbot.api import FunctionTool, ToolExecResult, ToolSet
+from astrbot.api.agents import AstrAgentContext, ContextWrapper
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+@dataclass
+class LookupPrice(FunctionTool[AstrAgentContext]):
+    name: str = "lookup_price"
+    description: str = "Return the unit price of a drink in USD."
+    parameters: dict = Field(default_factory=lambda: {
+        "type": "object",
+        "properties": {"drink": {"type": "string", "enum": ["tea", "coffee"]}},
+        "required": ["drink"],
+    })
+
+    async def call(self, context: ContextWrapper[AstrAgentContext], **kwargs) -> ToolExecResult:
+        return {"tea": "$3", "coffee": "$4"}.get(kwargs["drink"], "Unknown drink")
+
+
+class GlossaryPlugin(Star):
+    @filter.command("quote")
+    async def quote(self, event: AstrMessageEvent):
+        provider_id = await self.context.get_current_chat_provider_id(
+            event.unified_msg_origin
+        )
+        reply = await self.context.tool_loop_agent(
+            event=event,
+            chat_provider_id=provider_id,
+            system_prompt="Call lookup_price with tea or coffee to get unit prices.",
+            prompt="两杯茶多少钱？",
+            tools=ToolSet([LookupPrice()]),
+            max_steps=5,
+            tool_call_timeout=120,
+        )
+        yield event.plain_result(reply.completion_text or "未能取得报价。")
 ```
 
-`follow_up()` 在原 runtime 和 conversation 中排队开始下一轮。`steer()` 向活跃 turn 追加输入：被拒绝时返回 `None`，接收时返回 `InputReceipt`，等待回执得到的布尔值表示输入是否已消费并保存。被拒绝的输入不会自动排队。目前 steer 中的图片、文件以文本引用传递。
-
-在原生 runtime 中，steer 会中断正在进行的模型生成，并在同一 turn 内带上补充消息重新请求模型。如果一批工具已在执行，runner 会等工具结果返回，再将 steer 加入下一次模型请求。如果 steer 改变了做法且任务还需继续，临时提示会请模型先用一两句可见文字说明接下来怎么调整。
-
-使用事件存储的主会话会增量保存用户和助手消息。助手的工具调用会在执行工具前持久化，工具结果保存在 `message.appended` 中；`tool.started` 和 `tool.finished` 仅作为运行时通知，不写入会话事件表。执行中断后缺失的工具结果，会在准备下一轮上下文时补为结果未知。
-
-用 `session = await run.get_session()` 获取最新的会话快照。其 `state` 为 `idle`、`queued`、`running` 或 `closed`，还包含 `ref`、`pending_turn_count` 和 `active_turn_id`。原先读取 `run.session` 属性的代码改为调用此方法。
-
-Core 根据 `source_event` 或当前活跃的同 UMO 事件解析权限。没有来源事件的后台调用使用 member 权限，来源事件与目标 UMO 不一致会报错。
-
-不要在当前 turn 的工具中等待同 session 的排队 turn 完成，这会形成互相等待。可以提交后返回，或按目的使用 steer。
-
-### Agent Runtime 事件 {#runtime-events}
-
-`run.events()` 产生有类型的 `RuntimeEvent` 对象，通过 `event.type` 读取事件名称、`event.payload` 读取数据。多个读者可独立重放事件，读取本身不会发送消息。
-
-```py
-from astrbot.api.agents import MessageCompleted, TextDelta
-
-async for event in run.events():
-    payload = event.payload
-    if isinstance(payload, TextDelta):
-        print(payload.text, end="")
-    elif isinstance(payload, MessageCompleted):
-        # Replace earlier deltas for this message_id with the complete content.
-        print(payload.message_id, payload.content)
-
-result = await run.result()
-print(result.status, result.text)
-```
-
-| 事件 | 用途 |
-| --- | --- |
-| `text.delta`、`reasoning.delta` | 展示增量内容。 |
-| `message.completed` | 按 `message_id` 用完整快照替换该消息的增量内容。 |
-| `output.ready` | 在 `send_to_user=False` 时收集待发送消息。 |
-| `tool.started/progress/finished/rejected` | 跟踪工具执行。 |
-| `request.started/finished` | 跟踪提供商调用。 |
-| `usage.updated` | 读取累计用量；替换上次快照，不要累加。 |
-| `turn.started/prepared/finished` | 跟踪 turn 生命周期。SDK 的 `turn.finished` 在输出处理后发布。 |
-
-`result.content` 包含最终回复，`result.text` 提取其中的纯文本。`result.usage` 提供累计用量，`result.metrics.steps` 提供执行步数。未知用量为 `None`，不等同于零；缓存命中 token 包含在输入 token 中。
-
-接口迁移：`event.data` 改为 `event.payload`，`result.chain` 改为 `result.content`。`streaming_delta` / `llm_result` 改用 `text.delta`、`reasoning.delta` / `message.completed`，`agent_stats` 改用 `usage.updated`。从最终结果读取状态、错误和执行指标。
-
-## 构建自定义 Agent {#build-agent}
-
-> [!TIP]
-> 本节及下文的多 Agent 编排示例适用于由插件自行配置模型、提示词、上下文和工具，构建 Agent 执行流程。若要在已有会话中触发任务，并沿用会话的人格、历史和工具配置，请使用[调用现有会话的 Agent](#run-session-agent)的方式。
-
-使用 `tool_loop_agent()` 组合模型、提示词与工具。以下示例使用[工具定义示例](./tools.md#定义-tool)中的 `BilibiliTool`：
-
-```py
-# AstrBot v4.30.0 之前的导入方式：
-# from astrbot.core.agent.tool import ToolSet
-from astrbot.api import ToolSet
-
-prov_id = await self.context.get_current_chat_provider_id(event.unified_msg_origin)
-llm_resp = await self.context.tool_loop_agent(
-    event=event,
-    chat_provider_id=prov_id,
-    prompt="搜索一下 bilibili 上关于 AstrBot 的相关视频。",
-    tools=ToolSet([BilibiliTool()]),
-    max_steps=30,  # Agent 最大执行步骤
-    tool_call_timeout=120,  # 工具调用超时时间
-)
-# print(llm_resp.completion_text) # 获取返回的文本
-```
-
-`tool_loop_agent()` 方法会自动处理工具调用和大模型请求的循环，直到大模型不再调用工具或者达到最大步骤数为止。
+`tool_loop_agent()` 会反复调用模型和工具，直到模型不再请求工具或达到 `max_steps`。在 `ToolSet` 中还可以传入[其他工具](./tools.md#定义-tool)。
 
 ### 示例：多 Agent 编排 {#multi-agent}
 
@@ -332,4 +306,3 @@ async def test(self, event: AstrMessageEvent):
     )
     yield event.plain_result(llm_resp.completion_text)
 ```
-

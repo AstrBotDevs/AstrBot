@@ -382,6 +382,20 @@
       "local_permissions": {
         "role": "用户身份",
         "execution": "允许执行代码",
+        "shellCommands": "Shell 命令限制",
+        "shellEdit": "编辑",
+        "shellTitle": "{role} · Shell 命令{mode}",
+        "shellFallback": "{role}的 Shell 命令限制配置无效，当前使用默认黑名单。",
+        "invalidInactiveList": "{role}未启用的 Shell {mode}格式无效，请编辑后再保存。",
+        "shellModes": {
+          "blocklist": "黑名单",
+          "allowlist": "白名单",
+          "none": "不限制"
+        },
+        "shellHints": {
+          "blocklist": "拦截包含所列内容的命令，不区分大小写。留空时不拦截。",
+          "allowlist": "仅允许完整匹配的命令，区分大小写。留空时禁止所有 Shell 命令。"
+        },
         "network": "允许执行环境联网",
         "filesystem": "文件访问范围",
         "scopes": {
@@ -1790,7 +1804,7 @@
       },
       "gm_resp_image_modal": {
         "description": "启用图片模态",
-        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
+        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。开启后该供应商将自动使用非流式请求。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
       },
       "gm_native_search": {
         "description": "启用原生搜索功能",
@@ -1927,6 +1941,10 @@
         "description": "voice",
         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
       },
+      "openai-realtime-tts-voice": {
+        "description": "音色",
+        "hint": "OpenAI Realtime TTS 音色。内置支持：'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'。"
+      },
       "stepfun-tts-voice": {
         "description": "音色 ID"
       },
@@ -2036,6 +2054,10 @@
       "proxy": {
         "description": "代理地址",
         "hint": "HTTP/HTTPS 代理地址，格式如 http://127.0.0.1:7890。仅对该提供商的 API 请求生效，不影响 Docker 内网通信。"
+      },
+      "streaming_request": {
+        "description": "流式请求",
+        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。"
       },
       "model": {
         "description": "模型 ID",

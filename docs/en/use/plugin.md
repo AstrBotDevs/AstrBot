@@ -8,7 +8,7 @@ Plugins are extensions that add features to AstrBot. They can introduce chat com
 
 For example, if you want your bot to check the weather, subscribe to updates, generate images, or interact with a service in chat, look for a suitable plugin in the market. **Using plugins usually requires no programming. Writing or modifying a plugin does.**
 
-This guide starts with installation and everyday use. If you want to build a plugin, go to the [Plugin Development Guide](../dev/star/plugin-new.md).
+This guide starts with installation and everyday use. If you want to build a plugin, go to the [Plugin Development Guide](#develop-your-own-plugin).
 
 ## What are plugins, and what can they do?
 
@@ -52,13 +52,15 @@ Search by plugin name or a keyword describing the feature you want. The **Catego
 
 If the description is incomplete, click the GitHub icon on the market card to open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
 
-Click a card to open its details. The former **Documentation** section is now under **Overview**. Select **Plugin Handlers** to see commands, tools, and hooks, or **Changelog** to review version changes. Tabs without content are hidden. If the overview or changelog fails to load, select **Retry** to reload that document. Select **Back to Installed** or **Back to Plugin Market** to return to the list.
+Click a card to open its details. The former **Documentation** section is now under **Overview**. Select **Handlers** (formerly **Plugin Handlers**) to see commands, tools, and hooks, plus capability descriptions, required/granted status, reload targets, and permission IDs for local SDK plugins; the tab also appears when an SDK plugin declares permissions but no handlers. Select **Changelog** to review version changes. Tabs without content (handlers or permissions) are hidden. If the overview or changelog fails to load, select **Retry** to reload that document. Select **Back to Installed** or **Back to Plugin Market** to return to the list.
 
 On the **Info** tab, click a contributor’s name to visit their public homepage or the envelope icon to send email when available. If no contributors are listed, **Author** shows the publisher. If the plugin provides one link, click its domain in the summary. Multiple links appear under **Related links**. Funding links appear separately.
 
 ### 3. Install and check that it loads
 
-Click **Install**, confirm the installation source, and wait for the operation to finish. Return to **Installed**, find the plugin, and check that it is open and has no loading errors.
+Select **Install** on the plugin card, check the source, and select **Next**. AstrBot downloads and stages the package, then shows the plugin name and version in the same dialog.
+
+Review the plugin details and select **Install**. Once installation finishes, return to **Installed** and check that the plugin is enabled and has no loading errors.
 
 If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
@@ -89,10 +91,10 @@ The market provides search and sorting. Category options come from the selected 
 When browsing the [AstrBot Cloud Plugin Marketplace](https://cloud.astrbot.app), click **Install to AstrBot** to open your WebUI and confirm installation; if that plugin source has not been added yet, the WebUI prompts you to confirm adding it first.
 
 ::: warning Understand the source before installing
-Plugins run in AstrBot's Python environment. Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. Agent local isolation settings restrict agent execution; they do not automatically isolate arbitrary plugin code.
+Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
 :::
 
-For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). See [Publishing Plugins](../dev/star/plugin-publish.md) for the full process.
+For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). Follow the publishing guide for [SDK](../dev/sdk-star/plugin-publish.md) or [In-Process](../dev/star/plugin-publish.md) plugins.
 
 ## Install from a repository or file
 
@@ -104,14 +106,14 @@ The WebUI blocks installation when the plugin's declared AstrBot version range e
 
 1. Select **Install from URL**.
 2. Enter the plugin's Git repository URL supplied by its author, such as `https://github.com/author/plugin-repository`.
-3. Confirm the source, install, and check its status on the **Installed** page.
+3. Check the source and select **Next**. Review the plugin details, select **Install**, and check its status on the **Installed** page.
 
 Use the code repository URL, rather than a tutorial, a WebUI address, or an arbitrary webpage.
 
 ### Install from a file
 
 1. Obtain the plugin's `.zip` package from its author.
-2. Select **Install from File**, upload the ZIP, and install it.
+2. Select **Install from File**, choose the ZIP, and select **Next**. Review the plugin details and select **Install**.
 3. Check that it loads, then configure and use it as documented.
 
 The archive must contain a complete AstrBot plugin. A standalone Python file, MCP configuration, or Skills archive is not a plugin installation package. Installing from a file also does not guarantee offline operation: installing dependencies or accessing external services may still require network access.
@@ -133,6 +135,10 @@ The following settings control different things:
 
 **First check that the plugin is open, then check the profile and persona used by the current conversation.** Selecting a closed plugin in a profile does not open it. If you route platforms or conversations to different profiles, edit the one that actually applies.
 
+### Check plugin runtime status
+
+Open a plugin under **Plugins → Installed** and select **Info**. The **Runtime** row is collapsed by default and refreshes every five seconds. Expand it to view call counts and recent errors or to refresh manually.
+
 ### Update, reload, close, or delete
 
 On the **Installed** page, you can:
@@ -147,7 +153,9 @@ On the **Installed** page, you can:
 
 Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
 
-Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
+Disabled plugins stay disabled across updates and restarts as long as the installation directory, author, and plugin name stay the same.
+
+The **Also delete plugin configuration file** and **Also delete plugin persistent data** options are independent. By default, AstrBot keeps both settings and data.
 
 If other active plugins declare a dependency on a plugin, close those dependent plugins first before closing, deleting, or updating that provider plugin to an incompatible version.
 
@@ -155,7 +163,7 @@ If other active plugins declare a dependency on a plugin, close those dependent 
 
 | Extension | Main purpose | Learn more |
 | --- | --- | --- |
-| Plugins | Python extensions integrated into AstrBot's message and AI workflows, with commands, tools, event handlers, pages, and more. | This page and the [Plugin Development Guide](../dev/star/plugin-new.md) |
+| Plugins | Python extensions integrated into AstrBot's message and AI workflows, with commands, tools, event handlers, pages, and more. | This page and the [Plugin Development Guide](#develop-your-own-plugin) |
 | MCP | Connect independent tool services through the MCP protocol so models can call their tools. | [MCP](./mcp.md) |
 | Skills | Provide task instructions, workflows, reference materials, and scripts to guide an agent. | [Skills](./skills.md) |
 
@@ -173,7 +181,7 @@ For URL installations, check the repository address. For file installations, che
 
 The **Failed to Load Plugins** panel at the top of **Installed** lists the affected plugins and their errors. You can also read the error on a card marked **Failed to load** or open **Data & Logs → Logs** for details.
 
-- **Missing Python dependency**: install the dependency as documented by the plugin. The logs page also provides a Pip package installation option. Install into the Python environment actually running AstrBot; with Docker, installing only on the host is insufficient.
+- If an **in-process plugin** reports a missing Python package, follow the plugin's instructions to install it in the environment running AstrBot. You can use the Pip installation option on the logs page. For Docker deployments, install it inside the container.
 - **Missing or incompatible AstrBot plugin dependency**: the plugin declares a dependency on another AstrBot plugin in `metadata.yaml`, and that dependency is missing, closed, outside the required version range, or part of a dependency cycle. Install and open a compatible version of the dependency, then reload the plugin.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
@@ -198,13 +206,9 @@ Use the plugin repository's Issues page or the author's stated support channel. 
 
 ## Develop your own plugin
 
-If existing plugins do not meet your needs, you can build one in Python. Basic Python and Git / GitHub experience is recommended. Follow this learning path:
+Choose a guide based on the Python package your plugin uses. On any plugin development topic, use **API Preference** to switch to the other implementation.
 
-1. **Create a project**: follow the [Plugin Development Guide](../dev/star/plugin-new.md) and create a repository from the [helloworld template](https://github.com/Soulter/helloworld). An `astrbot_plugin_` name prefix is recommended.
-2. **Set up development**: place the repository in AstrBot's `data/plugins/<plugin-directory>/` and fill in `metadata.yaml` so AstrBot can identify its name, version, author, and other metadata.
-3. **Build a minimal feature**: start with a command that receives a message and replies. See [Message Event Listening](../dev/star/guides/listen-message-event.md) and [Sending Messages](../dev/star/guides/send-message.md), then test with your bot.
-4. **Add capabilities gradually**: introduce [AI tools and model interaction](../dev/star/guides/ai.md), [plugin configuration](../dev/star/guides/plugin-config.md), [data storage](../dev/star/guides/storage.md), or [plugin pages](../dev/star/guides/plugin-views/plugin-page.md) as needed. Reload through the WebUI after code changes.
-5. **Document usage**: describe features, installation, commands or tools, configuration, dependencies, supported platforms, and version requirements in the README. Declare required Python dependencies and complete the plugin metadata.
-6. **Publish**: push the code to GitHub and follow the [publishing guide](../dev/star/plugin-publish.md) to submit through [AstrBot Cloud](https://cloud.astrbot.app/publish). Publishing requires an AstrBot Cloud account.
+- [SDK (technical preview)](../dev/sdk-star/plugin-new.md) uses `astrbot_plugin` and requires an AstrBot build with the SDK Bridge.
+- [In-Process](../dev/star/plugin-new.md) uses `astrbot.api` for plugins loaded in the Core process.
 
-The development guide covers environment setup and API usage in detail. For a first plugin, get a simple command working before adding configuration, tools, or external services; this makes problems easier to diagnose.
+Start with a command that replies to a message in a plugin under `data/plugins/`. Add configuration, model calls or tools as needed. Document the runtime, compatible versions, dependencies and permissions in the README before publishing.

@@ -155,36 +155,102 @@ class TestEventBusDispatch:
         assert not event_bus._pending_tasks
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        (
+            "origin",
+            "platform_id",
+            "platform_name",
+            "sender_name",
+            "sender_id",
+            "outline",
+            "conf_id",
+            "conf_name",
+            "mapping_key",
+        ),
+        [
+            pytest.param(
+                "test-platform:group:123",
+                "test-platform",
+                "Test Platform",
+                None,
+                "user123",
+                "Hello",
+                "missing-scheduler",
+                "Missing Config",
+                "test-conf-id",
+                id="missing_scheduler",
+            ),
+            pytest.param(
+                "unknown:platform:123",
+                "unknown",
+                "Unknown",
+                "User",
+                "user123",
+                "Test",
+                "nonexistent-conf",
+                "Nonexistent",
+                "existing-conf",
+                id="no_matching_filter",
+            ),
+            pytest.param(
+                "platform:group:123",
+                "platform",
+                "Platform",
+                "User",
+                "user123",
+                "Test",
+                "some-conf",
+                "Some Config",
+                None,
+                id="empty_pipeline_mapping",
+            ),
+        ],
+    )
     async def test_dispatch_handles_missing_scheduler(
         self,
-        event_bus,
-        mock_config_manager,
-        mock_pipeline_scheduler,
+        origin,
+        platform_id,
+        platform_name,
+        sender_name,
+        sender_id,
+        outline,
+        conf_id,
+        conf_name,
+        mapping_key,
     ):
-        """Test that dispatch handles missing scheduler gracefully."""
-        # Configure to return a config ID that has no scheduler
-        mock_config_manager.get_conf_info.return_value = {
-            "id": "missing-scheduler",
-            "name": "Missing Config",
+        """Test that dispatch handles a missing scheduler gracefully."""
+        scheduler = MagicMock()
+        scheduler.execute = AsyncMock()
+
+        config_mgr = MagicMock()
+        config_mgr.get_conf_info.return_value = {
+            "id": conf_id,
+            "name": conf_name,
         }
 
-        mock_event = MagicMock()
-        mock_event.unified_msg_origin = "test-platform:group:123"
-        mock_event.get_platform_id.return_value = "test-platform"
-        mock_event.get_platform_name.return_value = "Test Platform"
-        mock_event.get_sender_name.return_value = None
-        mock_event.get_sender_id.return_value = "user123"
-        mock_event.get_message_outline.return_value = "Hello"
+        pipeline_mapping = {} if mapping_key is None else {mapping_key: scheduler}
 
-        event_bus.event_queue = _finite_event_queue(mock_event)
+        mock_event = MagicMock()
+        mock_event.unified_msg_origin = origin
+        mock_event.get_platform_id.return_value = platform_id
+        mock_event.get_platform_name.return_value = platform_name
+        mock_event.get_sender_name.return_value = sender_name
+        mock_event.get_sender_id.return_value = sender_id
+        mock_event.get_message_outline.return_value = outline
+
+        event_bus = EventBus(
+            event_queue=_finite_event_queue(mock_event),
+            pipeline_scheduler_mapping=pipeline_mapping,
+            astrbot_config_mgr=config_mgr,
+        )
 
         with patch("astrbot.core.event_bus.logger") as mock_logger:
             await _run_dispatch(event_bus)
 
             mock_logger.error.assert_called_once()
-            assert "missing-scheduler" in mock_logger.error.call_args[0][0]
+            assert conf_id in mock_logger.error.call_args[0][0]
 
-        mock_pipeline_scheduler.execute.assert_not_called()
+        scheduler.execute.assert_not_called()
         assert not event_bus._pending_tasks
 
     @pytest.mark.asyncio
@@ -413,31 +479,13 @@ async def test_session_isolation_precedes_registration(
 class TestPrintEvent:
     """Tests for _print_event method."""
 
-    def test_print_event_with_sender_name(self, event_bus):
-        """Test printing event with sender name."""
+    @pytest.mark.parametrize("sender_name", ["TestUser", None])
+    def test_print_event(self, event_bus, sender_name):
+        """Test printing event with and without a sender name."""
         mock_event = MagicMock()
         mock_event.get_platform_id.return_value = "test-platform"
         mock_event.get_platform_name.return_value = "Test Platform"
-        mock_event.get_sender_name.return_value = "TestUser"
-        mock_event.get_sender_id.return_value = "user123"
-        mock_event.get_message_outline.return_value = "Hello"
-
-        with patch("astrbot.core.event_bus.logger") as mock_logger:
-            event_bus._print_event(mock_event, "TestConfig")
-
-        mock_logger.info.assert_called_once()
-        call_args = mock_logger.info.call_args[0][0]
-        assert "TestConfig" in call_args
-        assert "TestUser" in call_args
-        assert "user123" in call_args
-        assert "Hello" in call_args
-
-    def test_print_event_without_sender_name(self, event_bus):
-        """Test printing event without sender name."""
-        mock_event = MagicMock()
-        mock_event.get_platform_id.return_value = "test-platform"
-        mock_event.get_platform_name.return_value = "Test Platform"
-        mock_event.get_sender_name.return_value = None
+        mock_event.get_sender_name.return_value = sender_name
         mock_event.get_sender_id.return_value = "user123"
         mock_event.get_message_outline.return_value = "Hello"
 
@@ -449,8 +497,11 @@ class TestPrintEvent:
         assert "TestConfig" in call_args
         assert "user123" in call_args
         assert "Hello" in call_args
-        # Should not have sender name separator
-        assert "/" not in call_args
+        if sender_name is None:
+            # Should not have sender name separator
+            assert "/" not in call_args
+        else:
+            assert sender_name in call_args
 
 
 class TestEventSubscription:
@@ -759,78 +810,4 @@ class TestEventFiltering:
         scheduler_telegram_group.execute.assert_awaited_once_with(mock_event)
         scheduler_telegram_private.execute.assert_not_called()
         scheduler_discord.execute.assert_not_called()
-        assert not event_bus._pending_tasks
-
-    @pytest.mark.asyncio
-    async def test_no_matching_filter_ignores_event(self):
-        """Test that events with no matching filter are ignored."""
-        scheduler = MagicMock()
-        scheduler.execute = AsyncMock()
-
-        config_mgr = MagicMock()
-        # Return a config ID that doesn't exist in pipeline_mapping
-        config_mgr.get_conf_info.return_value = {
-            "id": "nonexistent-conf",
-            "name": "Nonexistent",
-        }
-
-        pipeline_mapping = {"existing-conf": scheduler}
-
-        mock_event = MagicMock()
-        mock_event.unified_msg_origin = "unknown:platform:123"
-        mock_event.get_platform_id.return_value = "unknown"
-        mock_event.get_platform_name.return_value = "Unknown"
-        mock_event.get_sender_name.return_value = "User"
-        mock_event.get_sender_id.return_value = "user123"
-        mock_event.get_message_outline.return_value = "Test"
-
-        event_bus = EventBus(
-            event_queue=_finite_event_queue(mock_event),
-            pipeline_scheduler_mapping=pipeline_mapping,
-            astrbot_config_mgr=config_mgr,
-        )
-
-        with patch("astrbot.core.event_bus.logger") as mock_logger:
-            await _run_dispatch(event_bus)
-
-            # Verify error was logged
-            mock_logger.error.assert_called_once()
-            assert "nonexistent-conf" in mock_logger.error.call_args[0][0]
-
-        # Scheduler should not have been called
-        scheduler.execute.assert_not_called()
-        assert not event_bus._pending_tasks
-
-    @pytest.mark.asyncio
-    async def test_empty_pipeline_mapping_filters_all(self):
-        """Test that empty pipeline mapping filters out all events."""
-        config_mgr = MagicMock()
-        config_mgr.get_conf_info.return_value = {
-            "id": "some-conf",
-            "name": "Some Config",
-        }
-
-        pipeline_mapping = {}  # Empty mapping
-
-        mock_event = MagicMock()
-        mock_event.unified_msg_origin = "platform:group:123"
-        mock_event.get_platform_id.return_value = "platform"
-        mock_event.get_platform_name.return_value = "Platform"
-        mock_event.get_sender_name.return_value = "User"
-        mock_event.get_sender_id.return_value = "user123"
-        mock_event.get_message_outline.return_value = "Test"
-
-        event_bus = EventBus(
-            event_queue=_finite_event_queue(mock_event),
-            pipeline_scheduler_mapping=pipeline_mapping,
-            astrbot_config_mgr=config_mgr,
-        )
-
-        with patch("astrbot.core.event_bus.logger") as mock_logger:
-            await _run_dispatch(event_bus)
-
-            # Verify error was logged for missing scheduler
-            mock_logger.error.assert_called_once()
-            assert "some-conf" in mock_logger.error.call_args[0][0]
-
         assert not event_bus._pending_tasks

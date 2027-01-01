@@ -38,7 +38,7 @@ Ask the main agent to delegate a task, for example: “Have a subagent review th
 
 The configuration dialog manages saved agents; ask the main agent to check or stop running tasks. Subagents cannot create further subagents.
 
-Delegated input supports text, images, and file references. Images from the original user message are not forwarded automatically. Follow-up instructions retain the subagent's history; in the built-in runtime, follow-up images and files are passed as text references.
+Delegated input supports text, images, and file references. Images from the original user message are not forwarded automatically. The built-in runtime keeps the subagent's history. When you send an image with `send_message`, the image and accompanying text start a new turn after any active turn finishes. Files remain text references.
 
 ## Restart and conversation behavior
 
@@ -54,4 +54,4 @@ Existing global settings and expert configurations migrate automatically. Existi
 
 API clients should replace `/api/v1/subagents/config` and `/api/subagent/config` with `/api/v1/agent-configs` and `/api/v1/agent-configs/{config_id}`. Use `/api/v1/agent-runtimes` to list runtimes and their defaults. These endpoints require the `config` scope; see [OpenAPI scopes](../dev/openapi-scopes.md).
 
-For plugin integration, see [running an Agent](../dev/star/guides/ai/agent.md#run-session-agent) and [runtime events](../dev/star/guides/ai/agent.md#runtime-events).
+To run an agent and read runtime events in a plugin, see the [SDK](../dev/sdk-star/guides/ai/agent.md#run-session-agent) or [In-Process](../dev/star/guides/ai/agent.md#run-session-agent) guide.
