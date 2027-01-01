@@ -809,6 +809,7 @@ class TestAstrBotCoreLifecycleRestart:
 
         def adapter(config, *_):
             return SimpleNamespace(
+                config=config,
                 client_self_id=config["id"],
                 meta=lambda: SimpleNamespace(id=config["id"], name="test"),
                 run=asyncio.Event().wait,
@@ -837,6 +838,77 @@ class TestAstrBotCoreLifecycleRestart:
             assert bot.status is PlatformStatus.STOPPED
             await reload
             assert not platforms.get_insts()
+
+    @pytest.mark.asyncio
+    async def test_overlapping_reloads_keep_one_adapter(self, platforms):
+        bot = platforms.get_insts()[0]
+
+        async def slow_terminate():
+            await asyncio.sleep(0.05)
+
+        bot.terminate.side_effect = slow_terminate
+        config = platforms.platforms_config[0]
+        await asyncio.gather(
+            platforms.reload({**config, "label": "first"}),
+            platforms.reload({**config, "label": "second"}),
+        )
+        insts = platforms.get_insts()
+        assert len(insts) == 1
+        assert insts[0] is platforms._inst_map["bot"]
+        assert insts[0].config["label"] == "second"
+        bot.terminate.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_reload_of_other_bot_not_blocked(self, platforms):
+        other_config = {**platforms.platforms_config[0], "id": "other"}
+        platforms.platforms_config.append(other_config)
+        await platforms.load_platform(other_config)
+        bot = platforms._inst_map["bot"]
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_terminate():
+            closing.set()
+            await release.wait()
+
+        bot.terminate.side_effect = slow_terminate
+        reload_bot = asyncio.create_task(
+            platforms.reload(platforms.platforms_config[0])
+        )
+        try:
+            async with asyncio.timeout(2):
+                await closing.wait()
+                # A different bot's reload must not wait for bot's lock.
+                await platforms.reload(other_config)
+        finally:
+            release.set()
+            await reload_bot
+        assert {inst.client_self_id for inst in platforms.get_insts()} == {
+            "bot",
+            "other",
+        }
+        assert len(platforms.get_insts()) == 2
+
+    @pytest.mark.asyncio
+    async def test_terminate_platform_during_reload(self, platforms):
+        bot = platforms.get_insts()[0]
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_terminate():
+            closing.set()
+            await release.wait()
+
+        bot.terminate.side_effect = slow_terminate
+        reload_bot = asyncio.create_task(
+            platforms.reload(platforms.platforms_config[0])
+        )
+        async with asyncio.timeout(2):
+            await closing.wait()
+            terminate = asyncio.create_task(platforms.terminate_platform("bot"))
+            release.set()
+            await reload_bot
+            await terminate
+        assert not platforms.get_insts()
+        assert "bot" not in platforms._inst_map
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])

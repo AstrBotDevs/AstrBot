@@ -32,6 +32,7 @@ class PlatformManager:
         """Loaded Platform instances."""
 
         self._inst_map: dict[str, Platform] = {}
+        self._bot_locks: dict[str, asyncio.Lock] = {}
         self._platform_tasks: dict[str, PlatformTasks] = {}
         self._terminating: set[asyncio.Task[None]] = set()
         self._shutting_down = False
@@ -318,20 +319,42 @@ class PlatformManager:
                 if platform:
                     platform.record_error(error_msg, tb_str)
 
-    async def reload(self, platform_config: dict) -> None:
-        if self._shutting_down:
-            return
-        await self.terminate_platform(platform_config["id"])
-        if platform_config["enable"]:
-            await self.load_platform(platform_config)
+    def _bot_lock(self, platform_id: str) -> asyncio.Lock:
+        return self._bot_locks.setdefault(platform_id, asyncio.Lock())
 
-        # 和配置文件保持同步
-        config_ids = [provider["id"] for provider in self.platforms_config]
-        for key in list(self._inst_map.keys()):
-            if key not in config_ids:
-                await self.terminate_platform(key)
+    async def reload(self, platform_config: dict) -> None:
+        # Serialize reloads per bot: _terminate_platform() drops the map entry
+        # before the old adapter finishes shutting down, so an overlapping
+        # reload of the same bot would load a second adapter and orphan one
+        # of them. Other bots keep their own lock and are not blocked.
+        async with self._bot_lock(platform_config["id"]):
+            if self._shutting_down:
+                return
+            await self._terminate_platform(platform_config["id"])
+            if platform_config["enable"]:
+                await self.load_platform(platform_config)
+
+            # 和配置文件保持同步
+            config_ids = [provider["id"] for provider in self.platforms_config]
+            for key in list(self._inst_map.keys()):
+                if key in config_ids:
+                    continue
+                lock = self._bot_locks.get(key)
+                if lock is not None and lock.locked():
+                    # That bot is mid-reload; taking its lock here while
+                    # holding this bot's lock could deadlock. Its own reload
+                    # leaves exactly one adapter, cleaned up by a later
+                    # reload or delete.
+                    continue
+                await self._terminate_platform(key)
 
     async def terminate_platform(self, platform_id: str) -> None:
+        # Take the same per-bot lock as reload() so deleting or disabling a
+        # bot cannot interleave with an in-flight reload of that bot.
+        async with self._bot_lock(platform_id):
+            await self._terminate_platform(platform_id)
+
+    async def _terminate_platform(self, platform_id: str) -> None:
         inst = self._inst_map.get(platform_id)
         if inst is None:
             return
