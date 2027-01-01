@@ -297,8 +297,10 @@ class PlatformManager:
         platform_id = (meta.id or platform.config.get("id")) if meta else None
         platform_type = meta.name if meta else None
         with log_context(platform_id, platform_type):
-            # 设置平台状态为运行中
-            if platform:
+            # 设置平台状态为运行中。_start_platform_task 先调度 run()，
+            # 适配器可能在 wrapper 运行前就已 record_error 并返回；
+            # 只从 PENDING 转入 RUNNING，避免覆盖已记录的 ERROR。
+            if platform and platform.status == PlatformStatus.PENDING:
                 platform.status = PlatformStatus.RUNNING
 
             try:
