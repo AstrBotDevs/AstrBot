@@ -297,8 +297,10 @@ class PlatformManager:
         platform_id = (meta.id or platform.config.get("id")) if meta else None
         platform_type = meta.name if meta else None
         with log_context(platform_id, platform_type):
-            # 设置平台状态为运行中
-            if platform:
+            # 设置平台状态为运行中。_start_platform_task 先调度 run()，
+            # 适配器可能在 wrapper 运行前就已 record_error 并返回；
+            # 只从 PENDING 转入 RUNNING，避免覆盖已记录的 ERROR。
+            if platform and platform.status == PlatformStatus.PENDING:
                 platform.status = PlatformStatus.RUNNING
 
             try:
@@ -317,6 +319,21 @@ class PlatformManager:
                 # 记录错误到平台实例
                 if platform:
                     platform.record_error(error_msg, tb_str)
+            else:
+                # Adapter run() returned on its own. Mark it stopped unless
+                # it already recorded a terminal error (status ERROR, e.g.
+                # Telegram invalid token) or it keeps serving unified
+                # webhook callbacks after run() returns (e.g. Lark).
+                if (
+                    platform
+                    and platform.status == PlatformStatus.RUNNING
+                    and not platform.unified_webhook()
+                ):
+                    platform.status = PlatformStatus.STOPPED
+                    logger.warning(
+                        f"Platform adapter task {task.get_name()} finished "
+                        "without error; marking platform as stopped."
+                    )
 
     async def reload(self, platform_config: dict) -> None:
         if self._shutting_down:
