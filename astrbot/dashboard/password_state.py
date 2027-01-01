@@ -4,7 +4,9 @@ from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
     hash_md5_dashboard_password,
     is_md5_dashboard_password,
+    validate_dashboard_password,
 )
+from astrbot.core.utils.totp import is_totp_enabled, revoke_user_trusted_devices
 
 PASSWORD_STORAGE_UPGRADED_KEY = "password_storage_upgraded"
 PASSWORD_CHANGE_REQUIRED_KEY = "password_change_required"
@@ -89,6 +91,30 @@ def get_dashboard_password_hash(config: AstrBotConfig, *, upgraded: bool) -> str
     return md5_password
 
 
-def set_dashboard_password_hashes(config: AstrBotConfig, raw_password: str) -> None:
-    config["dashboard"]["pbkdf2_password"] = hash_dashboard_password(raw_password)
-    config["dashboard"]["password"] = hash_md5_dashboard_password(raw_password)
+def set_dashboard_password_hashes(config: dict, raw_password: str) -> None:
+    config["dashboard"].update(
+        pbkdf2_password=hash_dashboard_password(raw_password),
+        password=hash_md5_dashboard_password(raw_password),
+    )
+
+
+async def change_dashboard_password(
+    config: dict, raw_password: str, db: BaseDatabase
+) -> None:
+    """Apply a password change after the caller has authorized the operation.
+
+    Args:
+        config: Instance configuration to update. The caller persists it once
+            together with any username change.
+        raw_password: Confirmed new password.
+        db: Trusted-device store belonging to this same instance.
+
+    Raises:
+        ValueError: The new password does not meet the dashboard policy.
+    """
+    validate_dashboard_password(raw_password)
+    if is_totp_enabled(config):
+        await revoke_user_trusted_devices(db)
+    set_dashboard_password_hashes(config, raw_password)
+    config["dashboard"][PASSWORD_STORAGE_UPGRADED_KEY] = True
+    config["dashboard"][PASSWORD_CHANGE_REQUIRED_KEY] = False

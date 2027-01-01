@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import click
-from filelock import FileLock, Timeout
+from filelock import Timeout
+
+from astrbot.utils.instance_lock import instance_lock
 
 from ..utils import check_astrbot_root, check_dashboard, get_astrbot_root
 
@@ -64,9 +66,7 @@ def run(reload: bool, port: str | None, reset_password: bool) -> None:
             click.echo("Plugin auto-reload enabled")
             os.environ["ASTRBOT_RELOAD"] = "1"
 
-        lock_file = astrbot_root / "astrbot.lock"
-        lock = FileLock(lock_file, timeout=5)
-        with lock.acquire():
+        with instance_lock(astrbot_root, timeout=5):
             # Import the core only after selecting the instance root.
             from astrbot.core.config import AstrBotConfig
 

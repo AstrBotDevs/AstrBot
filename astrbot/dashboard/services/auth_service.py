@@ -43,6 +43,7 @@ from astrbot.core.utils.totp import (
     verify_configured_2fa_code,
 )
 from astrbot.dashboard.password_state import (
+    change_dashboard_password,
     get_dashboard_password_hash,
     is_password_change_required,
     is_password_storage_upgraded,
@@ -435,14 +436,9 @@ class AuthService:
             if not isinstance(confirm_pwd, str) or confirm_pwd != new_pwd:
                 return self.error("两次输入的新密码不一致")
             try:
-                validate_dashboard_password(new_pwd)
+                await change_dashboard_password(self.config, new_pwd, self.db)
             except ValueError as exc:
                 return self.error(str(exc))
-            set_dashboard_password_hashes(self.config, new_pwd)
-            await set_password_storage_upgraded(self.db, self.config, True)
-            await set_password_change_required(self.db, self.config, False)
-            if is_totp_enabled(self.config):
-                await revoke_user_trusted_devices(self.db)
         if username_to_save:
             self.config["dashboard"]["username"] = username_to_save
 

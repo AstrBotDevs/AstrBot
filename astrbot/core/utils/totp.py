@@ -222,9 +222,9 @@ async def _cleanup_expired_totp_trusted_devices(db) -> None:
 
 
 async def revoke_user_trusted_devices(db) -> None:
-    async with db.get_db() as session:
-        async with session.begin():
-            await session.execute(delete(DashboardTrustedDevice))
+    """Revoke trusted devices without starting schema migrations offline."""
+    async with db.AsyncSessionLocal.begin() as session:
+        await session.execute(delete(DashboardTrustedDevice))
 
 
 def generate_recovery_code() -> tuple[str, str]:
