@@ -1,7 +1,9 @@
 import asyncio
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 import astrbot.api.message_components as Comp
@@ -120,7 +122,6 @@ async def test_mattermost_convert_message_strips_leading_self_mention():
 @pytest.mark.asyncio
 async def test_mattermost_parse_post_attachments_maps_media_types(tmp_path):
     client = MattermostClient("https://chat.example.com", "test_token")
-    wav_path = str(tmp_path / "mattermost_voice.wav")
 
     file_infos = {
         "img": {"name": "image.png", "mime_type": "image/png"},
@@ -132,24 +133,9 @@ async def test_mattermost_parse_post_attachments_maps_media_types(tmp_path):
     client.get_file_info = AsyncMock(side_effect=lambda file_id: file_infos[file_id])
     client.download_file = AsyncMock(return_value=b"payload")
 
-    class FakeMediaResolver:
-        def __init__(self, media_ref: str, **kwargs) -> None:
-            assert media_ref.endswith("mattermost_audio.ogg")
-            assert kwargs["media_type"] == "audio"
-
-        async def to_path(self, **kwargs) -> str:
-            assert kwargs["target_format"] == "wav"
-            return wav_path
-
-    with (
-        patch(
-            "astrbot.core.platform.sources.mattermost.client.get_astrbot_temp_path",
-            MagicMock(return_value=str(tmp_path)),
-        ),
-        patch(
-            "astrbot.core.platform.sources.mattermost.client.MediaResolver",
-            FakeMediaResolver,
-        ),
+    with patch(
+        "astrbot.core.platform.sources.mattermost.client.get_astrbot_temp_path",
+        MagicMock(return_value=str(tmp_path)),
     ):
         components, temp_paths = await client.parse_post_attachments(
             ["img", "audio", "video", "doc"]
@@ -158,8 +144,8 @@ async def test_mattermost_parse_post_attachments_maps_media_types(tmp_path):
     assert len(components) == 4
     assert isinstance(components[0], Comp.Image)
     assert isinstance(components[1], Comp.Record)
-    assert components[1].file == wav_path
-    assert components[1].url == wav_path
+    assert components[1].file == temp_paths[1]
+    assert components[1].url == temp_paths[1]
     assert isinstance(components[2], Comp.Video)
     assert isinstance(components[3], Comp.File)
     assert len(temp_paths) == 4
@@ -169,6 +155,67 @@ async def test_mattermost_parse_post_attachments_maps_media_types(tmp_path):
         path = Path(temp_path)
         assert path.exists()
         assert path.name.endswith(Path(expected_name).suffix)
+
+
+@pytest.mark.asyncio
+async def test_mattermost_repeated_attachment_downloads_use_separate_files(tmp_path):
+    client = MattermostClient("https://chat.example.com", "test_token")
+    client.get_file_info = AsyncMock(
+        return_value={"name": "voice.wav", "mime_type": "audio/wav"}
+    )
+    client.download_file = AsyncMock(return_value=b"payload")
+
+    with patch(
+        "astrbot.core.platform.sources.mattermost.client.get_astrbot_temp_path",
+        return_value=str(tmp_path),
+    ):
+        _, first_paths = await client.parse_post_attachments(["file-id"])
+        _, second_paths = await client.parse_post_attachments(["file-id"])
+
+    Path(first_paths[0]).unlink()
+    assert Path(second_paths[0]).read_bytes() == b"payload"
+
+
+@pytest.mark.asyncio
+async def test_mattermost_listener_survives_unconvertible_audio(tmp_path):
+    adapter = _build_adapter()
+    adapter.client.get_file_info = AsyncMock(
+        return_value={"name": "voice.ogg", "mime_type": "audio/ogg"}
+    )
+    adapter.client.download_file = AsyncMock(return_value=b"not audio")
+
+    def posted(post_id: str, file_ids: list[str]) -> MagicMock:
+        post = {
+            "id": post_id,
+            "user_id": "user-id",
+            "channel_id": "channel-id",
+            "message": post_id,
+            "file_ids": file_ids,
+        }
+        data = {"channel_type": "D", "post": json.dumps(post)}
+        return MagicMock(
+            type=aiohttp.WSMsgType.TEXT,
+            data=json.dumps({"event": "posted", "data": data}),
+        )
+
+    ws = AsyncMock()
+    ws.__aiter__.return_value = [
+        posted("bad-audio", ["file-id"]),
+        posted("next", []),
+    ]
+    adapter.client.ws_connect = AsyncMock(return_value=ws)
+
+    with patch(
+        "astrbot.core.platform.sources.mattermost.client.get_astrbot_temp_path",
+        return_value=str(tmp_path),
+    ):
+        await adapter._ws_connect_and_listen()
+
+    first = adapter._event_queue.get_nowait()
+    second = adapter._event_queue.get_nowait()
+    assert first.message_str == "bad-audio"
+    assert isinstance(first.message_obj.message[-1], Comp.Record)
+    assert second.message_str == "next"
 
 
 @pytest.mark.asyncio
