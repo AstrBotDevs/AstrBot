@@ -381,16 +381,20 @@ class EmbeddingStorage:
             os.replace(sibling_tmp, target_path)
 
             if hasattr(os, "O_DIRECTORY"):
-                dir_fd: int | None = None
+                # The new index is already visible. Finish the SQLite mutation
+                # even if the directory entry cannot be made crash-durable.
                 try:
                     dir_fd = os.open(target_path.parent, os.O_RDONLY | os.O_DIRECTORY)
-                except OSError:
-                    dir_fd = None
-                if dir_fd is not None:
                     try:
                         os.fsync(dir_fd)
                     finally:
                         os.close(dir_fd)
+                except OSError as exc:
+                    logger.warning(
+                        "FAISS index replaced but directory sync failed for %s: %s",
+                        target_path.parent,
+                        exc,
+                    )
         finally:
             for tmp_path in (bridge_tmp, sibling_tmp):
                 if tmp_path is not None:

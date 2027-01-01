@@ -1,4 +1,5 @@
 import asyncio
+import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -228,6 +229,33 @@ async def test_upload_waits_for_batch_content_cleanup(stores):
         await asyncio.wait_for(asyncio.gather(deleting, uploading), 2)
     assert await vec.count_documents() == 2
     assert faiss.read_index(vec.index_store_path).ntotal == 2
+
+
+@pytest.mark.asyncio
+async def test_directory_sync_failure_after_replace_finishes_batch(stores):
+    db, vec, helper = stores
+    # Simulate a directory descriptor even on Windows, leaving file I/O real.
+    with patch("astrbot.core.db.vec_db.faiss_impl.embedding_storage.os", wraps=os) as fs:
+        fs.O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+        fs.O_RDONLY = os.O_RDONLY
+        fs.open.return_value = -1
+        fs.close.side_effect = lambda fd: None if fd == -1 else os.close(fd)
+
+        def sync(fd):
+            if fd == -1:
+                raise OSError("directory sync failed")
+            os.fsync(fd)
+
+        fs.fsync.side_effect = sync
+        assert await helper.delete_documents(["a", "b"]) == (2, True)
+        fs.fsync.assert_called_with(-1)
+        fs.close.assert_called_with(-1)
+
+    assert await db.count_documents_by_kb("kb") == 0
+    assert await db.list_media_by_doc("a") == []
+    assert await vec.count_documents() == 1
+    assert vec.embedding_storage.index.ntotal == 1
+    assert faiss.read_index(vec.index_store_path).ntotal == 1
 
 
 def test_partial_index_file_write_never_replaces_existing_file(tmp_path):
