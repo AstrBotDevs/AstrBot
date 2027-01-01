@@ -8,6 +8,7 @@ import { useModuleI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
 
 import { workbenchChatKey } from "@/utils/chatViews";
+import { openExternalPluginUrl } from "@/utils/pluginExternalUrl";
 
 const workbenchChat = inject(workbenchChatKey, undefined);
 const BRIDGE_CHANNEL = "astrbot-plugin-page";
@@ -393,6 +394,19 @@ const handleBridgeRequest = async (message) => {
   try {
     if (!requestId) {
       throw new Error("Missing plugin bridge request id.");
+    }
+
+    if (action === "external:open") {
+      try {
+        const result = openExternalPluginUrl(message.url);
+        sendBridgeResponse(requestId, true, result);
+      } catch (error) {
+        sendBridgeResponse(requestId, false, {
+          code: error?.code || "INVALID_EXTERNAL_URL",
+          message: getBridgeErrorMessage(error, "Failed to open external URL."),
+        });
+      }
+      return;
     }
 
     if (action === "chat:fill" || action === "chat:send") {

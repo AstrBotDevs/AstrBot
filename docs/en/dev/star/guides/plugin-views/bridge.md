@@ -11,6 +11,7 @@ All views use `window.AstrBotPluginView`. The host injects the SDK automatically
 | `view.subscribe`, `view.action` | — | Supported | — |
 | `apiGet`, `apiPost`, file transfers, SSE | Supported | — | Supported |
 | `chat.fill`, `chat.send` | — | — | Supported |
+| `openExternal` (and `<a target="_blank">` external links) | Supported | Supported | Supported |
 
 Unsupported operations return `UNSUPPORTED_CAPABILITY`. `AstrBotPluginPage` remains a compatibility alias; use `AstrBotPluginView` in new code.
 
@@ -326,6 +327,22 @@ The `data` argument of `view.action()` defaults to `null`. Success resolves to `
 
 `chat.fill()` appends to the draft and focuses the composer. `chat.send()` sends to the current session while preserving the draft and attachments. Both resolve to `{ sessionId: string | null }`. Sending requires an open session with no running reply, and resolves when the request is accepted rather than when the answer finishes. Text must not be blank or exceed 100,000 UTF-16 code units. See [Workbench page](./workbench.md) for host requirements and examples.
 
+### `openExternal(url)`
+
+```ts
+openExternal(url: string): Promise<OpenExternalResult>
+```
+
+Opens a cross-origin `http:` or `https:` URL in a new browser tab through the Dashboard host with `noopener,noreferrer`, without relaxing the iframe sandbox:
+
+```js
+button.addEventListener("click", async () => {
+  await bridge.openExternal("https://docs.astrbot.app/");
+});
+```
+
+Trusted user clicks on `<a href="https://..." target="_blank">` links to cross-origin `http(s)` URLs are also intercepted automatically by the bridge SDK and forwarded to `openExternal()`. Relative URLs, same-origin Dashboard URLs, URLs with embedded credentials, non-`http(s)` schemes (such as `javascript:` or `data:`), and calls without active user activation are rejected (`INVALID_EXTERNAL_URL` or `USER_ACTIVATION_REQUIRED`).
+
 ## Result and error types {#result-types}
 
 <<< ../../../../../public/types/astrbot-plugin-view.d.ts#results{ts}
@@ -478,7 +495,7 @@ Plugin Views run inside a restricted iframe:
 allow-scripts allow-forms allow-downloads
 ```
 
-The View cannot directly access Dashboard cookies, LocalStorage, or the parent DOM, and it cannot bypass the bridge to reuse Dashboard auth. All operations that need Dashboard identity should go through the bridge.
+The View cannot directly access Dashboard cookies, LocalStorage, or the parent DOM, and it cannot bypass the bridge to reuse Dashboard auth or open unsandboxed popups. All operations that need Dashboard identity or opening external links should go through the bridge (`openExternal` validates cross-origin `http(s)` URLs, requires user activation, and opens tabs with `noopener,noreferrer`).
 
 Asset responses include security headers such as:
 

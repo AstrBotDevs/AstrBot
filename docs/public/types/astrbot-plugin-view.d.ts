@@ -109,6 +109,10 @@ export interface UnsubscribeSSEResult {
   subscriptionId: string;
 }
 
+export interface OpenExternalResult {
+  url: string;
+}
+
 export interface BridgeError extends Error {
   code?: string;
 }
@@ -158,6 +162,7 @@ export interface AstrBotPluginViewBridge<TViewData = JsonObject> {
     params?: SSEParams,
   ): Promise<string>;
   unsubscribeSSE(subscriptionId: string): Promise<UnsubscribeSSEResult>;
+  openExternal(url: string): Promise<OpenExternalResult>;
 }
 // #endregion bridge
 
