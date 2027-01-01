@@ -315,7 +315,7 @@ class LarkPlatformAdapter(Platform):
                         components.append(at_map[user_key])
                     elif user_key in ("@_all", "all"):
                         components.append(Comp.AtAll())
-                elif tag == "text":
+                elif tag in ("text", "md", "code_block"):
                     text = str(comp.get("text", ""))
                     if text:
                         components.append(Comp.Plain(text))
