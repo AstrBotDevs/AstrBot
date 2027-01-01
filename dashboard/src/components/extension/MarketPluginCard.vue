@@ -10,6 +10,7 @@ const { pluginShortDesc } = usePluginI18n();
 const props = defineProps({
   plugin: { type: Object, required: true },
   showPluginFullName: Boolean,
+  sourceNames: { type: Array, required: true },
 });
 
 const emit = defineEmits(["install", "open"]);
@@ -61,6 +62,20 @@ const counts = new Intl.NumberFormat("en", {
     </template>
 
     <template #metadata>
+      <v-chip
+        size="x-small"
+        label
+        :title="sourceNames.join(', ')"
+        style="max-width: 150px"
+      >
+        <span class="text-truncate">
+          {{
+            sourceNames.length === 1
+              ? sourceNames[0]
+              : tm("market.sourceCount", { count: sourceNames.length })
+          }}
+        </span>
+      </v-chip>
       <span
         v-if="plugin.download_count != null"
         class="stat"
