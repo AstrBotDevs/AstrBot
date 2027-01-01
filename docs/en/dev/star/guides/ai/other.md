@@ -1,4 +1,33 @@
-# Other APIs
+# Personas
+
+<!--@include: ../../../_shared/ai/other.md#intro-->
+
+Replace `main.py` in the [glossary plugin](../ai.md), reload it, and send `/mypersona`.
+
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class GlossaryPlugin(Star):
+    @filter.command("mypersona")
+    async def my_persona(self, event: AstrMessageEvent):
+        personas = self.context.persona_manager
+        _, selected, webchat_default = await personas.resolve_selected_persona(
+            umo=event.unified_msg_origin,
+            platform_name=event.get_platform_name(),
+        )
+        if selected is not None:
+            yield event.plain_result(selected["name"])
+        elif webchat_default:
+            yield event.plain_result("Using the default WebChat prompt.")
+        else:
+            yield event.plain_result("No persona selected for this chat.")
+```
+
+<!--@include: ../../../_shared/ai/other.md#read-->
+
+Call these methods on `self.context.persona_manager`.
 
 ## Persona Manager
 
@@ -18,7 +47,7 @@ persona_mgr = self.context.persona_manager
 - **Arguments**
   - `persona_id: str` – Persona ID
 - **Returns**
-  `Persona` – Persona data, returns None if it doesn't exist
+  `Persona` – Persona data for the given ID
 - **Raises**
   `ValueError` – Raised when it doesn't exist
 
@@ -76,7 +105,7 @@ persona_mgr = self.context.persona_manager
 - **Returns**  
   `Personality` – Default persona object in v3 format
 
-::: details Persona / Personality Type Definition
+::: details Selected Persona / Personality fields
 
 ```py
 class Persona(SQLModel, table=True):
@@ -92,6 +121,7 @@ class Persona(SQLModel, table=True):
     system_prompt: str = Field(sa_type=Text, nullable=False)
     begin_dialogs: Optional[list] = Field(default=None, sa_type=JSON)
     """a list of strings, each representing a dialog to start with"""
+    skills: Optional[list] = Field(default=None, sa_type=JSON)
     tools: Optional[list] = Field(default=None, sa_type=JSON)
     """None means use ALL tools for default, empty list means no tools, otherwise a list of tool names."""
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -119,7 +149,8 @@ class Personality(TypedDict):
     begin_dialogs: list[str]
     mood_imitation_dialogs: list[str]
     """Mood imitation dialog preset. Deprecated since v4.0.0 and later."""
-    tools: list[str] | None
+    skills: list[str | dict] | None
+    tools: list[str | dict] | None
     """Tool list. None means use all tools, empty list means don't use any tools"""
 ```
 

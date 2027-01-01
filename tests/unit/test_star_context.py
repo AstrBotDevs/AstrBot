@@ -44,6 +44,7 @@ async def test_tool_loop_agent_keeps_system_prompt_free_of_network_policy(monkey
     agent_config = SimpleNamespace(
         get_config=MagicMock(return_value={
             "provider_settings": {
+                "image_compress_options": {"max_size": 640},
                 "computer_use_runtime": "local",
                 "computer_use_local_permissions": {
                     "member": {
@@ -68,6 +69,8 @@ async def test_tool_loop_agent_keeps_system_prompt_free_of_network_policy(monkey
         ),
     )
 
+    agent_config.get_config.assert_called_once_with(umo="agent-test")
+    assert runner.reset.await_args.kwargs["tool_image_max_size"] == 640
     request = runner.reset.await_args.kwargs["request"]
     assert request.system_prompt == "Agent instructions."
     assert LOCAL_NETWORK_POLICY_NOTICE not in request.system_prompt

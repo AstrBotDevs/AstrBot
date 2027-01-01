@@ -1,45 +1,41 @@
 # Backend Web APIs
 
-Standalone plugin pages and resident workbench pages call these endpoints through the Bridge. Message components and message-created workbench pages use `@filter.ui_action`; see [Interactive message component](./chat-message.md).
+[Standalone plugin pages](./plugin-page.md) and [workbench pages](./workbench.md) opened from **+** can call the plugin's Python backend. Components created from messages interact through [`@filter.ui_action`](./chat-message.md).
 
-Requests use the signed-in user's identity. Validate business permissions in the plugin. For session data, check ownership against `request.username`; a client-supplied `session_id` is not authorization.
+<!--@include: ../../../_shared/plugin-views/web-api.md#routes-->
 
-## Route registration
-
-Register plugin APIs with `context.register_web_api(route, view_handler, methods, desc)`.
+Register each endpoint with `context.register_web_api(route, view_handler, methods, desc)`. Set `PLUGIN_NAME` to the `name` from `metadata.yaml`.
 
 ```python
-context.register_web_api(
-    f"/{PLUGIN_NAME}/items/<item_id>",
-    self.get_item,
-    ["GET"],
-    "Get item",
-)
+from astrbot.api.star import Context, Star
+from astrbot.api.web import error_response, json_response, request
+
+PLUGIN_NAME = "astrbot_plugin_hello"
+
+
+class HelloPlugin(Star):
+    def __init__(self, context: Context):
+        super().__init__(context)
+        prefix = f"/{PLUGIN_NAME}"
+        context.register_web_api(
+            f"{prefix}/items/<item_id>", self.get_item, ["GET"], "Get item"
+        )
+        context.register_web_api(
+            f"{prefix}/preview", self.preview, ["POST"], "Preview text"
+        )
+
+    async def get_item(self, item_id: str):
+        page = request.query.get("page", 1, type=int)
+        return json_response({"id": item_id, "page": page})
+
+    async def preview(self):
+        body = await request.json()
+        if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+            return error_response("Expected a text field", status_code=400)
+        return json_response({"characters": len(body["text"])})
 ```
 
-The registered route must include the plugin name prefix. The bridge endpoint used by the View does not include the plugin name:
-
-```js
-await bridge.apiGet("items/123");
-```
-
-The Dashboard forwards it to:
-
-```text
-/api/v1/plugins/extensions/<plugin_name>/items/123
-```
-
-The registered route `/<plugin_name>/items/<item_id>` matches the request, and `item_id` is passed to the handler as a keyword argument:
-
-```python
-async def get_item(self, item_id: str):
-    return json_response({"item_id": item_id})
-```
-
-Supported dynamic segments:
-
-- `<name>`: matches one path segment.
-- `<path:name>`: matches the remaining multi-segment path.
+<!--@include: ../../../_shared/plugin-views/web-api.md#frontend-->
 
 ## Request object
 
@@ -86,6 +82,7 @@ Upload example:
 
 ```python
 from pathlib import Path
+from uuid import uuid4
 
 # Before AstrBot v4.30.0:
 # from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
@@ -106,7 +103,7 @@ async def import_file(self):
         / "imports"
     )
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / Path(upload.filename).name
+    target = target_dir / uuid4().hex
     await upload.save(target)
     return json_response(
         {
@@ -132,43 +129,7 @@ from astrbot.api.web import (
 )
 ```
 
-JSON response:
-
-```python
-return json_response({"saved": True})
-```
-
-Error response:
-
-```python
-return error_response("invalid threshold", status_code=400)
-```
-
-File download response:
-
-```python
-return file_response(
-    export_path,
-    filename="export.json",
-    content_type="application/json",
-)
-```
-
-SSE response:
-
-```python
-import json
-
-from astrbot.api.web import stream_response
-
-
-async def stream_events(self):
-    async def events():
-        yield f"data: {json.dumps({'state': 'started'})}\n\n"
-        yield f"data: {json.dumps({'state': 'done'})}\n\n"
-
-    return stream_response(events())
-```
+<!--@include: ../../../_shared/plugin-views/web-api.md#responses-->
 
 Returning a `dict`, `list`, `(body, status_code)`, or a lower-level Response object still works. New plugins should prefer `astrbot.api.web` helpers so plugin code remains decoupled from the Dashboard's internal web framework.
 

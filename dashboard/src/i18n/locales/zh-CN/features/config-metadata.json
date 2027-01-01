@@ -382,6 +382,20 @@
       "local_permissions": {
         "role": "用户身份",
         "execution": "允许执行代码",
+        "shellCommands": "Shell 命令限制",
+        "shellEdit": "编辑",
+        "shellTitle": "{role} · Shell 命令{mode}",
+        "shellFallback": "{role}的 Shell 命令限制配置无效，当前使用默认黑名单。",
+        "invalidInactiveList": "{role}未启用的 Shell {mode}格式无效，请编辑后再保存。",
+        "shellModes": {
+          "blocklist": "黑名单",
+          "allowlist": "白名单",
+          "none": "不限制"
+        },
+        "shellHints": {
+          "blocklist": "拦截包含所列内容的命令，不区分大小写。留空时不拦截。",
+          "allowlist": "仅允许完整匹配的命令，区分大小写。留空时禁止所有 Shell 命令。"
+        },
         "network": "允许执行环境联网",
         "filesystem": "文件访问范围",
         "scopes": {
@@ -411,6 +425,8 @@
         "isolationUnavailableNetworkHint": "本地隔离不可用时，执行代码无法单独禁网。启用本地隔离后可在“工作区”中控制联网。",
         "runtimeUnknown": "运行环境信息不可用。",
         "memberWarning": "普通成员已获得联网或整个环境访问权限。",
+        "mcpPluginScopeNotice": "“文件访问范围”只限制 AstrBot 内置的本地文件工具和代码执行工具。插件在 AstrBot 中运行，本地 MCP 服务器（stdio）以子进程运行，远端 MCP 工具（Streamable HTTP 或 SSE）在服务器上执行。“使用电脑能力”的第三方沙箱不会自动隔离插件或 MCP 服务器。",
+        "mcpPluginScopeNoticeAction": "请在“插件 → 管理行为 → 函数工具”中禁用不需要的插件和 MCP 工具，并逐一限制其余工具的调用权限。",
         "executionInactive": "未生效",
         "executionInactiveHelp": "查看未生效原因",
         "executionBlocked": "{role}已开启代码执行，但当前无法满足所配置的隔离限制。原因：{reason}",
@@ -1788,7 +1804,7 @@
       },
       "gm_resp_image_modal": {
         "description": "启用图片模态",
-        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
+        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。开启后该供应商将自动使用非流式请求。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。"
       },
       "gm_native_search": {
         "description": "启用原生搜索功能",
@@ -1925,6 +1941,10 @@
         "description": "voice",
         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
       },
+      "openai-realtime-tts-voice": {
+        "description": "音色",
+        "hint": "OpenAI Realtime TTS 音色。内置支持：'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'。"
+      },
       "openrouter-tts-voice": {
         "description": "音色",
         "hint": "OpenRouter TTS 音色 ID，因模型而异；仅当提供商支持默认音色时可留空。"
@@ -2050,6 +2070,10 @@
       "proxy": {
         "description": "代理地址",
         "hint": "HTTP/HTTPS 代理地址，格式如 http://127.0.0.1:7890。仅对该提供商的 API 请求生效，不影响 Docker 内网通信。"
+      },
+      "streaming_request": {
+        "description": "流式请求",
+        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。"
       },
       "model": {
         "description": "模型 ID",

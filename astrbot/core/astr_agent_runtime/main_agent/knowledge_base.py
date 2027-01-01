@@ -7,6 +7,7 @@ from astrbot.core.astr_agent_runtime.tools.knowledge_base_tools import (
     KnowledgeBaseQueryTool,
     retrieve_knowledge_base,
 )
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
@@ -33,6 +34,8 @@ async def apply_knowledge_base(
             req.func_tool = ToolSet()
         req.func_tool.add_tool(KnowledgeBaseQueryTool())
     else:
+        if isinstance(event, AgentWakeupEvent) and event.source == "cron":
+            return
         if req.prompt is None or not req.prompt.strip():
             return
         try:

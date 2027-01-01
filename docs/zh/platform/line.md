@@ -50,6 +50,7 @@
 - `启用(enable)`：勾选
 - `LINE Channel Access Token`：填入 `channel_access_token`
 - `LINE Channel Secret`：填入 `channel_secret`
+- `LINE Bot User ID`：可选，留空时会自动从回调消息中识别
 
 点击保存。
 

@@ -4,9 +4,10 @@ import hashlib
 import json
 import uuid
 from collections import Counter, defaultdict, deque
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import SQLColumnExpression, insert, literal
@@ -14,6 +15,12 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import col, delete, func, select, text, update
 
+from astrbot.core.agent.prompt import PromptSection
+from astrbot.core.agent.prompt_history import (
+    PROMPT_TYPES,
+    PromptHistory,
+    decode_sections,
+)
 from astrbot.core.db.po import (
     ConversationEvent,
     ConversationRead,
@@ -27,12 +34,16 @@ from astrbot.core.sentinels import NOT_GIVEN
 from astrbot.core.utils.event_id import new_event_id
 
 CONTEXT_TYPES = {"message.appended", "context.rebased"}
-EVENT_TYPES = CONTEXT_TYPES | {
-    "conversation.created",
-    "conversation.updated",
-    "turn.started",
-    "turn.finished",
-}
+EVENT_TYPES = (
+    CONTEXT_TYPES
+    | PROMPT_TYPES
+    | {
+        "conversation.created",
+        "conversation.updated",
+        "turn.started",
+        "turn.finished",
+    }
+)
 REBASE_REASONS = {"compaction", "reset", "legacy_replace", "migration", "snapshot"}
 EVENT_INSERT_BATCH_ROWS = 100
 EVENT_INSERT_BATCH_BYTES = 4 * 1024 * 1024
@@ -47,12 +58,12 @@ class ConversationConflictError(RuntimeError):
 
 
 def main_conversation_filter():
-    """Exclude conversations registered to a native subagent.
+    """Exclude independent plugin agents and native subagents.
 
     Returns:
         A correlated SQL predicate for main conversation queries.
     """
-    return ~(
+    return col(ConversationV3.plugin_id).is_(None) & ~(
         select(1)
         .where(
             Preference.scope == "subagent_session",
@@ -66,7 +77,7 @@ def main_conversation_filter():
     )
 
 
-def same_conversation_owner(source: str, target: str) -> bool:
+def same_conversation_owner(source: str | None, target: str | None) -> bool:
     """Check session ownership for cross-conversation ancestry.
 
     Args:
@@ -76,6 +87,8 @@ def same_conversation_owner(source: str, target: str) -> bool:
     Returns:
         Whether the UMOs match or identify WebChat sessions of the same creator.
     """
+    if source is None or target is None:
+        return False
     if source == target:
         return True
     left, right = source.split(":", 2), target.split(":", 2)
@@ -287,6 +300,18 @@ class ConversationSnapshot:
     entries: list[dict] = field(default_factory=list)
     replay_count: int = 0
     context_seq: int = 0
+    prompt: PromptHistory = field(default_factory=PromptHistory, repr=False)
+
+    def branch_payload(self) -> dict:
+        """Copy a historical branch without carrying references to its former parent.
+
+        Returns:
+            Independent messages and any named instructions at the selected leaf.
+        """
+        payload = {"messages": self.entries}
+        if self.prompt.sections:
+            payload["prompt_sections"] = [asdict(s) for s in self.prompt.sections]
+        return payload
 
     @property
     def messages(self) -> list[dict]:
@@ -344,8 +369,9 @@ class ConversationStore:
     async def create(
         self,
         *,
-        umo: str,
-        platform_id: str,
+        umo: str | None = None,
+        platform_id: str | None = None,
+        plugin_id: str | None = None,
         content=None,
         title=None,
         persona_id=None,
@@ -357,8 +383,9 @@ class ConversationStore:
         """Create a conversation with an independent optional context snapshot.
 
         Args:
-            umo: Owner session identity.
-            platform_id: Platform instance.
+            umo: Owner session identity for a chat.
+            platform_id: Platform instance for a chat.
+            plugin_id: Host-resolved owner of an independent plugin Agent.
             content: Optional initial legacy messages.
             title: Optional title.
             persona_id: Optional persona.
@@ -369,9 +396,21 @@ class ConversationStore:
 
         Returns:
             Newly committed metadata.
+
+        Raises:
+            ValueError: Missing or conflicting ownership, or an inaccessible fork.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        if plugin_id is None:
+            if umo is None or platform_id is None:
+                raise ValueError("A chat requires a UMO and platform")
+        elif (
+            not plugin_id
+            or umo is not None
+            or platform_id is not None
+            or source_event_id
+        ):
+            raise ValueError("A plugin Agent cannot inherit a chat origin or history")
+        async with self.db.write_transaction() as session:
             inherited = None
             if source_event_id:
                 source = (
@@ -406,6 +445,7 @@ class ConversationStore:
                 conversation_id=cid or str(uuid.uuid4()),
                 umo=umo,
                 platform_id=platform_id,
+                plugin_id=plugin_id,
                 title=title,
                 persona_id=persona_id,
                 created_at=created_at or datetime.now(UTC),
@@ -413,12 +453,16 @@ class ConversationStore:
             )
             session.add(conv)
             await session.flush()
-            payload = {
-                "umo": umo,
-                "platform_id": platform_id,
-                "title": title,
-                "persona_id": persona_id,
-            }
+            payload = (
+                {"plugin_id": plugin_id}
+                if plugin_id is not None
+                else {
+                    "umo": umo,
+                    "platform_id": platform_id,
+                    "title": title,
+                    "persona_id": persona_id,
+                }
+            )
             if source_event_id:
                 payload["forked_from_event_id"] = source_event_id
             session.add(
@@ -439,23 +483,24 @@ class ConversationStore:
                     payload={
                         "reason": "snapshot" if inherited is not None else "migration",
                         "origin": "user" if inherited is not None else "system",
-                        "messages": inherited.entries
-                        if inherited is not None
-                        else [
-                            {"id": new_event_id(), "message": m}
-                            for m in deepcopy(content or [])
-                        ],
                         **(
-                            {"source_event_id": source_event_id}
-                            if source_event_id
-                            else {}
+                            {
+                                **inherited.branch_payload(),
+                                "source_event_id": source_event_id,
+                            }
+                            if inherited is not None
+                            else {
+                                "messages": [
+                                    {"id": new_event_id(), "message": m}
+                                    for m in deepcopy(content or [])
+                                ]
+                            }
                         ),
                     },
                 )
                 session.add(baseline)
             conv.updated_at = updated_at or created_at or conv.updated_at
             flag_modified(conv, "updated_at")
-            await session.commit()
             return conv
 
     async def project(
@@ -478,7 +523,12 @@ class ConversationStore:
         """
         conv = ConversationV3(**conv.model_dump())
         if revision is not None and (
-            leaf is None or (leaf is NOT_GIVEN and revision.leaf_event_id is None)
+            leaf is None
+            or (
+                leaf is NOT_GIVEN
+                and revision.leaf_event_id is None
+                and revision.head_seq <= 1
+            )
         ):
             return ConversationSnapshot(
                 conv, ConversationRevision(revision.head_seq, None)
@@ -532,12 +582,15 @@ class ConversationStore:
         snapshot = ConversationSnapshot(
             conv, ConversationRevision(position.head_seq, position.event_id)
         )
-        if position.event_id is None and (leaf is NOT_GIVEN or leaf is None):
+        if leaf is None:
             return snapshot
-        if position.conversation_ref != conv.id or position.type not in CONTEXT_TYPES:
+        if position.event_id is None and leaf is NOT_GIVEN:
+            if position.head_seq <= 1:
+                return snapshot
+        elif position.conversation_ref != conv.id or position.type not in CONTEXT_TYPES:
             raise ValueError("Missing or inaccessible context leaf")
         target, baseline = position, position[-1]
-        snapshot.context_seq = target.seq
+        snapshot.context_seq = target.seq or 0
         baseline_seq = 0
         if baseline is not None:
             if baseline.payload is None:
@@ -545,20 +598,47 @@ class ConversationStore:
             if baseline.version != 1:
                 raise ValueError("Unsupported context event version")
             snapshot.entries = persistent_entries(baseline.payload["messages"])
+            if "prompt_sections" in baseline.payload:
+                snapshot.prompt = snapshot.prompt.apply(
+                    "system_prompt.snapshot",
+                    {"sections": baseline.payload["prompt_sections"]},
+                )
             baseline_seq = baseline.seq
             snapshot.replay_count = 1
+        # Prompt events follow input admission, before the model replies. An
+        # explicit fork stops at the requested leaf, never at the current head.
+        through = position.head_seq if leaf is NOT_GIVEN else target.seq
+        latest_prompt = (
+            select(func.max(ConversationEvent.seq))
+            .where(
+                ConversationEvent.conversation_ref == conv.id,
+                ConversationEvent.type == "system_prompt.snapshot",
+                ConversationEvent.seq <= through,
+            )
+            .correlate(None)
+            .scalar_subquery()
+        )
         query = (
             select(ConversationEvent)
             .where(
                 ConversationEvent.conversation_ref == conv.id,
                 ConversationEvent.seq > baseline_seq,
-                ConversationEvent.seq <= target.seq,
-                col(ConversationEvent.type).in_(CONTEXT_TYPES),
+                ConversationEvent.seq <= through,
+                (ConversationEvent.type == "message.appended")
+                | (
+                    col(ConversationEvent.type).in_(PROMPT_TYPES)
+                    & (ConversationEvent.seq >= func.coalesce(latest_prompt, 0))
+                ),
             )
             .order_by(col(ConversationEvent.seq))
         )
         stream = await session.stream_scalars(query)
         async for event in stream:
+            if event.type in PROMPT_TYPES:
+                if event.version != 1 or event.payload is None:
+                    raise ValueError("Invalid system prompt event")
+                snapshot.prompt = snapshot.prompt.apply(event.type, event.payload)
+                continue
             if (
                 event.type != "message.appended"
                 or event.version != 1
@@ -592,7 +672,10 @@ class ConversationStore:
         async with self.db.get_db(consistent_read=True) as session:
             conv = (
                 await session.execute(
-                    select(ConversationV3).where(ConversationV3.conversation_id == cid)
+                    select(ConversationV3).where(
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
+                    )
                 )
             ).scalar_one_or_none()
             if conv is None:
@@ -670,19 +753,28 @@ class ConversationStore:
         async with self.db.get_db(consistent_read=True) as session:
             return await self.project(session, conversation, leaf)
 
-    async def get_metadata(self, cid: str) -> ConversationV3 | None:
+    async def get_metadata(
+        self, cid: str, *, main_only: bool = False, plugin_id: str | None = None
+    ) -> ConversationV3 | None:
         """Read identity and ownership without loading message bodies.
 
         Args:
             cid: Public conversation identity.
+            main_only: Exclude private worker conversations even before startup
+                has restored the in-memory delegation registry.
+            plugin_id: Required owner for plugin history. Omit for chat history.
 
         Returns:
-            Detached metadata, or None when the conversation is absent.
+            Detached metadata, or None when the conversation is absent or excluded.
         """
+        query = select(ConversationV3).where(
+            ConversationV3.conversation_id == cid,
+            ConversationV3.plugin_id == plugin_id,
+        )
+        if main_only:
+            query = query.where(main_conversation_filter())
         async with self.db.get_db() as session:
-            return await session.scalar(
-                select(ConversationV3).where(ConversationV3.conversation_id == cid)
-            )
+            return await session.scalar(query)
 
     async def read_for_execution(
         self, cid: str
@@ -722,7 +814,10 @@ class ConversationStore:
                             ).scalar_subquery(),
                             0,
                         ),
-                    ).where(ConversationV3.conversation_id == cid)
+                    ).where(
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
+                    )
                 )
             ).one_or_none()
             if loaded is None:
@@ -746,13 +841,14 @@ class ConversationStore:
             return record, snapshot
 
     async def read(
-        self, cid: str, *, include_history: bool = True
+        self, cid: str, *, include_history: bool = True, plugin_id: str | None = None
     ) -> ConversationSnapshot | None:
         """Read a conversation and its derived revision from one database view.
 
         Args:
             cid: Public conversation identity.
             include_history: Whether to load message bodies.
+            plugin_id: Required owner for plugin history. Omit for chat history.
 
         Returns:
             Detached metadata and revision, with context when requested, or None.
@@ -761,7 +857,8 @@ class ConversationStore:
             row = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
-                        ConversationV3.conversation_id == cid
+                        ConversationV3.conversation_id == cid,
+                        ConversationV3.plugin_id == plugin_id,
                     )
                 )
             ).one_or_none()
@@ -891,7 +988,15 @@ class ConversationStore:
             raise ValueError(
                 "Use a complete rebase to continue from historical context"
             )
-        if kind == "message.appended":
+        if kind in PROMPT_TYPES:
+            sections = decode_sections(payload)
+            if kind == "system_prompt.updated":
+                offset = payload.get("offset")
+                if not sections or type(offset) is not int or offset <= 0:
+                    raise ValueError(
+                        "A prompt update requires an input boundary and sections"
+                    )
+        elif kind == "message.appended":
             message = payload.get("message")
             if not isinstance(message, dict) or not isinstance(
                 message.get("role"), str
@@ -917,6 +1022,10 @@ class ConversationStore:
                 if usage.get("cached_input_tokens", 0) > usage.get("input_tokens", 0):
                     raise ValueError("Cached input tokens are a subset of input tokens")
         elif kind == "context.rebased":
+            if "prompt_sections" in payload:
+                raise ValueError(
+                    "Only a branch snapshot can inherit system instructions"
+                )
             if payload.get("origin", "unknown") not in {
                 "user",
                 "plugin",
@@ -1053,9 +1162,11 @@ class ConversationStore:
         cid: str,
         drafts: list[dict],
         *,
+        plugin_id: str | None = None,
         expected_head=NOT_GIVEN,
         expected_leaf=NOT_GIVEN,
         history=None,
+        system_sections: tuple[PromptSection, ...] | None = None,
         reason="legacy_replace",
         origin="unknown",
         link_display: bool = True,
@@ -1065,9 +1176,12 @@ class ConversationStore:
         Args:
             cid: Public conversation identity.
             drafts: Events with type, payload, and optional stable event ID.
+            plugin_id: Required owner for plugin history. Omit for chat history.
             expected_head: Optional optimistic concurrency revision.
             expected_leaf: Optional expected linear context position.
             history: Optional complete legacy working history to reconcile.
+            system_sections: Named instructions for a native session that commits
+                its complete history at the end of a turn.
             reason: Reason for a non-append history change.
             origin: Host-attributed source of a legacy context replacement.
             link_display: Maintain display links in the transaction. Hosts without
@@ -1084,8 +1198,7 @@ class ConversationStore:
         draft_sizes = [len(serialized) for serialized in serialized_drafts]
         drafts = [json.loads(serialized) for serialized in serialized_drafts]
         del serialized_drafts
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             event_ids = {draft["event_id"] for draft in drafts if draft.get("event_id")}
             # Bind one JSON array so large batches stay within SQLite's parameter limit.
             ids = func.json_each(json.dumps(list(event_ids))).table_valued("value")
@@ -1142,6 +1255,8 @@ class ConversationStore:
                     )
                     existing_by_id = {event.event_id: event for event in stored_events}
 
+            if conv.plugin_id != plugin_id:
+                raise ValueError("Conversation not found")
             existing = []
             for draft in drafts:
                 found = existing_by_id.get(draft.get("event_id"))
@@ -1198,6 +1313,19 @@ class ConversationStore:
                 _, history_drafts = reconcile_history(
                     snapshot.entries, history, reason=reason, origin=origin
                 )
+                if system_sections is not None:
+                    # Delegated turns commit once and send a full prompt. A rebase
+                    # supersedes prior instructions, so snapshot after that event.
+                    prompt = snapshot.prompt
+                    if (
+                        history_drafts
+                        and history_drafts[0]["type"] == "context.rebased"
+                    ):
+                        drafts.append(history_drafts.pop(0))
+                        prompt = PromptHistory()
+                    if change := prompt.change(system_sections, offset=0):
+                        kind, payload = change
+                        drafts.append({"type": kind, "payload": payload})
                 drafts.extend(history_drafts)
             committed = []
             # Validate against earlier batch events without flushing each row.
@@ -1265,13 +1393,13 @@ class ConversationStore:
                 for event in committed
             ):
                 await self._prune_plugin_context(session, conv)
-            await session.commit()
             return ConversationAppendResult(committed)
 
     async def events(
         self,
         cid: str,
         *,
+        plugin_id: str | None = None,
         after_seq=0,
         before_seq=None,
         event_type=None,
@@ -1283,6 +1411,7 @@ class ConversationStore:
 
         Args:
             cid: Public conversation identity.
+            plugin_id: Required owner for plugin history. Omit for chat history.
             after_seq: Exclusive lower cursor.
             before_seq: Optional exclusive upper cursor.
             event_type: Optional exact event type.
@@ -1295,6 +1424,52 @@ class ConversationStore:
         """
         if not 1 <= limit <= 1000 or max_bytes <= 0:
             raise ValueError("Invalid event page budget")
+        result, size = [], 0
+        rows = self.iter_events(
+            cid,
+            plugin_id=plugin_id,
+            after_seq=after_seq,
+            before_seq=before_seq,
+            event_type=event_type,
+            descending=descending,
+            limit=limit,
+        )
+        async with aclosing(rows):
+            async for event in rows:
+                weight = len(json.dumps(event.payload, ensure_ascii=False).encode())
+                if result and size + weight > max_bytes:
+                    break
+                result.append(ConversationEvent(**deepcopy(event.model_dump())))
+                size += weight
+        return result
+
+    async def iter_events(
+        self,
+        cid: str,
+        *,
+        plugin_id: str | None = None,
+        main_umo: str | None = None,
+        after_seq: int = 0,
+        before_seq: int | None = None,
+        event_type: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
+    ) -> AsyncGenerator[ConversationEvent, None]:
+        """Stream an indexed range so callers can count only visible events.
+
+        Args:
+            cid: Public conversation ID.
+            plugin_id: Owner of an independent plugin agent, if applicable.
+            main_umo: Restrict the read to this session's main conversations.
+            after_seq: Exclusive lower bound.
+            before_seq: Exclusive upper bound.
+            event_type: Exact stored event type, or all types.
+            descending: Read backwards from the upper bound.
+            limit: Optional maximum number of raw rows.
+
+        Yields:
+            Raw rows for internal use. Close the iterator on early exit.
+        """
         async with self.db.get_db() as session:
             query = (
                 select(ConversationEvent)
@@ -1304,9 +1479,14 @@ class ConversationStore:
                 )
                 .where(
                     ConversationV3.conversation_id == cid,
+                    ConversationV3.plugin_id == plugin_id,
                     ConversationEvent.seq > after_seq,
                 )
             )
+            if main_umo is not None:
+                query = query.where(
+                    ConversationV3.umo == main_umo, main_conversation_filter()
+                )
             if before_seq is not None:
                 query = query.where(ConversationEvent.seq < before_seq)
             if event_type is not None:
@@ -1316,18 +1496,12 @@ class ConversationStore:
                 if descending
                 else col(ConversationEvent.seq).asc()
             ).limit(limit)
-            result, size = [], 0
             stream = await session.stream_scalars(query.execution_options(yield_per=1))
             try:
                 async for event in stream:
-                    weight = len(json.dumps(event.payload, ensure_ascii=False).encode())
-                    if result and size + weight > max_bytes:
-                        break
-                    result.append(ConversationEvent(**deepcopy(event.model_dump())))
-                    size += weight
+                    yield event
             finally:
                 await stream.close()
-            return result
 
     async def read_request_context(self, cid: str, request_id: str) -> dict | None:
         """Restore the provider-facing context captured for a request attempt.
@@ -1354,6 +1528,7 @@ class ConversationStore:
                     )
                     .where(
                         ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
                         ConversationEvent.event_id == request_id,
                         ConversationEvent.type == "request.started",
                     )
@@ -1397,12 +1572,12 @@ class ConversationStore:
             expected_head: Revision read by the caller.
             expected_leaf: Previously selected tip.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
-                        ConversationV3.conversation_id == cid
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
                     )
                 )
             ).one()
@@ -1429,7 +1604,7 @@ class ConversationStore:
                         "reason": "snapshot",
                         "origin": "user",
                         "source_event_id": source,
-                        "messages": saved.entries,
+                        **saved.branch_payload(),
                     },
                 )
                 session.add(baseline)
@@ -1441,7 +1616,6 @@ class ConversationStore:
                     )
             conv.updated_at = datetime.now(UTC)
             session.add(conv)
-            await session.commit()
 
     async def rewind_webchat(
         self, cid: str, message_id: int, *, expected_head, expected_leaf, content=None
@@ -1458,12 +1632,12 @@ class ConversationStore:
         Returns:
             New user display record for the replacement turn.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        async with self.db.write_transaction() as session:
             conv, head_seq, leaf_event_id = (
                 await session.execute(
                     select(ConversationV3, *conversation_revision_columns()).where(
-                        ConversationV3.conversation_id == cid
+                        ConversationV3.conversation_id == cid,
+                        col(ConversationV3.plugin_id).is_(None),
                     )
                 )
             ).one()
@@ -1520,7 +1694,7 @@ class ConversationStore:
                         "reason": "snapshot",
                         "origin": "user",
                         "source_event_id": source_id,
-                        "messages": saved.entries,
+                        **saved.branch_payload(),
                     },
                 )
                 session.add(baseline)
@@ -1550,7 +1724,6 @@ class ConversationStore:
                 turn_id=new_event_id(),
             )
             session.add_all([conv, replacement])
-            await session.commit()
             return replacement
 
     async def has_records(self, *, umo: str, cid: str | None = None) -> bool:
@@ -1563,6 +1736,8 @@ class ConversationStore:
         Returns:
             Whether at least one matching row remains.
         """
+        if umo is None:
+            raise ValueError("A UMO is required")
         query = select(ConversationV3.id).where(ConversationV3.umo == umo).limit(1)
         if cid is not None:
             query = query.where(ConversationV3.conversation_id == cid)
@@ -1579,13 +1754,15 @@ class ConversationStore:
         Raises:
             ValueError: The conversation selection is invalid.
         """
-        async with self.db.get_db() as session:
-            await session.execute(text("BEGIN IMMEDIATE"))
+        if not cid and umo is None:
+            raise ValueError("A conversation ID or UMO is required")
+        async with self.db.write_transaction() as session:
             query = (
                 select(ConversationV3.id).where(ConversationV3.conversation_id == cid)
                 if cid
                 else select(ConversationV3.id).where(ConversationV3.umo == umo)
             )
+            query = query.where(col(ConversationV3.plugin_id).is_(None))
             if cid and umo is not None:
                 query = query.where(ConversationV3.umo == umo)
             ids = list((await session.execute(query)).scalars())
@@ -1598,4 +1775,3 @@ class ConversationStore:
                 await session.execute(
                     delete(ConversationV3).where(col(ConversationV3.id).in_(ids))
                 )
-            await session.commit()

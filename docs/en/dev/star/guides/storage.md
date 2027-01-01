@@ -1,52 +1,53 @@
-# Plugin Storage
+# Plugin storage
 
-## Simple KV Storage
+<span id="simple-kv-storage"></span>
 
-In-process plugins can persist key-value pairs through `self.context.storage`. Each plugin has its own store shared across all its sessions. For per-session state, include `event.unified_msg_origin` in the key.
+<!--@include: ../../_shared/storage.md#intro-->
 
-```py
+```python
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Star
 
 
-class Main(Star):
-    @filter.command("hello")
-    async def hello(self, event: AstrMessageEvent):
-        storage = self.context.storage
-        key = f"greeted:{event.unified_msg_origin}"
-        greeted = await storage.get(key, False)
-        await storage.set(key, True)
-        yield event.plain_result("Welcome back!" if greeted else "Hello!")
+class HelloPlugin(Star):
+    @filter.command("remember")
+    async def remember(self, event: AstrMessageEvent, word: str):
+        await self.context.storage.set(f"word:{event.unified_msg_origin}", word)
+        yield event.plain_result("Saved.")
+
+    @filter.command("recall")
+    async def recall(self, event: AstrMessageEvent):
+        word = await self.context.storage.get(f"word:{event.unified_msg_origin}", "No word yet.")
+        yield event.plain_result(str(word))
+
+    @filter.command("forget")
+    async def forget(self, event: AstrMessageEvent):
+        await self.context.storage.delete(f"word:{event.unified_msg_origin}")
+        yield event.plain_result("Cleared.")
 ```
 
-| Method | Behavior |
-| --- | --- |
-| `await storage.get(key, default=None)` | Returns the stored value, or `default` only if the key is missing. |
-| `await storage.set(key, value)` | Stores a JSON value under a string key, replacing any previous value. |
-| `await storage.delete(key)` | Removes one key-value pair. |
-| `await storage.has(key)` | Returns `True` if the key exists, even when the stored value is `None`. |
-| `await storage.clear()` | Removes all key-value pairs for this plugin across all its sessions. |
-| `await storage.keys()` | Returns a list of strings sorted by key in ascending order. |
-| `await storage.items()` | Returns a list of `(key, value)` tuples sorted by key in ascending order. |
-| `await storage.count()` | Returns the number of key-value pairs. |
+`event.unified_msg_origin` identifies the current chat. Members who share that chat can read the same word. For a separate word per sender, use `f"word:{event.unified_msg_origin}:{event.get_sender_id()}"` in all three methods.
+
+<!--@include: ../../_shared/storage.md#methods-->
 
 Plugins share a `Context`. Access `self.context.storage` within your plugin's scope, such as in `initialize()` or a message handler. To use the store in another callback, save `self.storage = self.context.storage` in `initialize()`. The saved handle stays bound to your plugin.
 
 The existing `self.get_kv_data(key, default)`, `self.put_kv_data(key, value)`, and `self.delete_kv_data(key)` methods, available since AstrBot v4.9.2, share the same data with `self.context.storage`. No migration is needed.
 
-## Large File Storage Convention
+<span id="large-file-storage-convention"></span>
 
-To keep large file handling consistent, store large files under `data/plugin_data/{plugin_name}/`.
+<!--@include: ../../_shared/storage.md#files-->
 
-You can fetch the plugin data directory with:
-
-```py
+```python
+import asyncio
 from pathlib import Path
-# Before AstrBot v4.30.0:
-# from astrbot.core.utils.astrbot_path import get_astrbot_data_path
-from astrbot.api.util import get_astrbot_data_path
 
-plugin_data_path = (
-    Path(get_astrbot_data_path()) / "plugin_data" / self.name
-)  # self.name is the plugin name; available in v4.9.2 and above. For lower versions, specify the plugin name yourself.
+from astrbot.api.util import get_astrbot_plugin_data_path
+
+directory = Path(get_astrbot_plugin_data_path()) / self.name
+await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+path = directory / "report.txt"
+await asyncio.to_thread(path.write_text, "Ready", encoding="utf-8")
 ```
+
+The directory is `data/plugin_data/<plugin_name>/`. Before v4.30.0, import `get_astrbot_data_path` from `astrbot.core.utils.astrbot_path` and append the `plugin_data` and plugin name directories. Before v4.9.2, supply the plugin name explicitly.
