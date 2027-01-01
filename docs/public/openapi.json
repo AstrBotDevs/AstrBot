@@ -4176,6 +4176,159 @@
         }
       }
     },
+    "/api/v1/plugins/install/remote": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Start a remote SDK plugin handshake",
+        "description": "In forward mode Core connects to the supplied Runner URL with an optional bearer token.\nIn reverse mode omit the URL and token. The Runner connects to Core with the returned token.\nKeep the ticket private. Use it to poll for the permission review and submit a decision\nwithin five minutes.\n\n**Required scope:** `plugin`",
+        "operationId": "beginRemotePlugin",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePluginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pending handshake details or a connection error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/SuccessEnvelope"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "$ref": "#/components/schemas/RemotePluginRegistration"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/install/remote/status": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Check a remote handshake for a permission review",
+        "operationId": "getRemotePluginStatus",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePluginTicket"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Empty data while waiting, the discovered plugin and permissions, or a handshake error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/SuccessEnvelope"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "$ref": "#/components/schemas/RemotePluginStatus"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
+    "/api/v1/plugins/install/remote/decision": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Approve a reviewed remote plugin or cancel its handshake",
+        "operationId": "decideRemotePlugin",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePluginDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Installation result or cancellation acknowledgement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
     "/api/v1/plugins/install/github": {
       "post": {
         "tags": [
@@ -7482,6 +7635,16 @@
           }
         }
       },
+      "Error": {
+        "description": "Standard AstrBot error response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
       "Text": {
         "description": "Text response",
         "content": {
@@ -7870,6 +8033,95 @@
                 }
               }
             }
+          }
+        }
+      },
+      "RemotePluginMode": {
+        "type": "string",
+        "enum": [
+          "forward",
+          "reverse"
+        ]
+      },
+      "RemotePluginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/RemotePluginMode"
+          },
+          "url": {
+            "type": "string",
+            "description": "WebSocket URL of the Runner in forward mode."
+          },
+          "token": {
+            "type": "string",
+            "format": "password",
+            "writeOnly": true,
+            "description": "Runner bearer token for forward mode."
+          }
+        }
+      },
+      "RemotePluginRegistration": {
+        "type": "object",
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "Private ticket for checking and deciding this installation."
+          },
+          "listen": {
+            "type": "string",
+            "description": "Shared WebSocket listener address in reverse mode."
+          },
+          "token": {
+            "type": "string",
+            "description": "Runner bearer token returned only when starting a reverse handshake."
+          }
+        }
+      },
+      "RemotePluginTicket": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "RemotePluginStatus": {
+        "type": "object",
+        "properties": {
+          "permission_review": {
+            "$ref": "#/components/schemas/PluginPermissionReview"
+          }
+        }
+      },
+      "RemotePluginDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ticket",
+          "approve"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "approve": {
+            "type": "boolean"
           }
         }
       },

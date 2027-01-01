@@ -256,6 +256,9 @@ outline: deep
 | `POST` | `/api/v1/plugins/install` | — |
 | `POST` | `/api/v1/plugins/install/git` | — |
 | `POST` | `/api/v1/plugins/install/github` | — |
+| `POST` | `/api/v1/plugins/install/remote` | — |
+| `POST` | `/api/v1/plugins/install/remote/decision` | — |
+| `POST` | `/api/v1/plugins/install/remote/status` | — |
 | `POST` | `/api/v1/plugins/install/upload` | — |
 | `POST` | `/api/v1/plugins/install/url` | — |
 | `GET` | `/api/v1/plugins/market` | — |

@@ -6,7 +6,8 @@ from typing import Any
 from urllib.parse import quote
 
 import jwt
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from astrbot.api.web import PluginRequest, bind_request_context
@@ -37,6 +38,9 @@ from astrbot.dashboard.schemas import (
     PluginUpdateRequest,
     PluginValidateRepoRequest,
     PluginVersionSupportRequest,
+    RemotePluginDecision,
+    RemotePluginRequest,
+    RemotePluginTicket,
 )
 from astrbot.dashboard.services.config_service import (
     ConfigDisplayService,
@@ -553,6 +557,58 @@ async def install_plugin(
 ):
     return await _run_service(
         service.decide_plugin_install(payload.token, payload.approve)
+    )
+
+
+async def _remote_plugin_service(
+    response: Response, service: PluginService = Depends(get_service)
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        yield service
+    except RequestValidationError:
+        # FastAPI includes the submitted input in validation errors, which
+        # could disclose a Runner token or a pending installation ticket.
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid remote plugin request.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+
+
+@router.post("/plugins/install/remote", operation_id="beginRemotePlugin")
+async def begin_remote_plugin(
+    payload: RemotePluginRequest,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(_remote_plugin_service),
+):
+    """Start a WebSocket handshake to discover an SDK plugin before approval."""
+    return await _run_service(
+        service.begin_remote_plugin(
+            payload.mode, payload.url, payload.token.get_secret_value()
+        )
+    )
+
+
+@router.post("/plugins/install/remote/status", operation_id="getRemotePluginStatus")
+async def get_remote_plugin_status(
+    payload: RemotePluginTicket,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(_remote_plugin_service),
+):
+    """Return the discovered identity and permissions once the Runner responds."""
+    return await _run_service(service.remote_plugin_status(payload.ticket))
+
+
+@router.post("/plugins/install/remote/decision", operation_id="decideRemotePlugin")
+async def decide_remote_plugin(
+    payload: RemotePluginDecision,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(_remote_plugin_service),
+):
+    """Approve the reviewed remote plugin or cancel the pending handshake."""
+    return await _run_service(
+        service.decide_remote_plugin(payload.ticket, payload.approve)
     )
 
 

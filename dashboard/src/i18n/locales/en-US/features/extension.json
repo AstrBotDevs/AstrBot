@@ -297,6 +297,24 @@
       "downloadSource": "The plugin package will be installed from:",
       "repositorySecurityWarning": "AstrBot cannot guarantee the safety of plugins downloaded from a code repository. Install only if you trust the plugin source."
     },
+    "remote": {
+      "title": "Remote Plugin",
+      "forward": "Forward",
+      "reverse": "Reverse",
+      "forwardHint": "Enter the SDK Runner URL. AstrBot will connect and show you the permissions the plugin requests.",
+      "reverseHint": "Have the SDK Runner connect to AstrBot. Generate a token, set it on the Runner and start it, then return here to review permissions.",
+      "invalidUrl": "Use a ws:// or wss:// URL and enter the token separately.",
+      "token": "Token (optional)",
+      "connect": "Connect",
+      "generate": "Generate token",
+      "connecting": "Connecting and reading plugin details…",
+      "waiting": "Waiting for the Runner. Complete approval within 5 minutes.",
+      "tokenHint": "Save this token and set the following environment variable on the Runner.",
+      "start": "Start the Runner in the plugin directory and connect it to AstrBot at {listen}.",
+      "failed": "Could not connect to the remote plugin.",
+      "notice": "These permissions give the remote Runner access to AstrBot data. Only approve a plugin and server you trust.",
+      "installed": "Remote plugin installed."
+    },
     "update": {
       "title": "Update Extension",
       "sectionTitle": "Update",

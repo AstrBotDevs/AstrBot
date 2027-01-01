@@ -743,6 +743,48 @@ export type PypiIndexTestRequest = {
     index_url: string;
 };
 
+export type RemotePluginDecision = {
+    ticket: string;
+    approve: boolean;
+};
+
+export type RemotePluginMode = 'forward' | 'reverse';
+
+export type RemotePluginRegistration = {
+    /**
+     * Private ticket for checking and deciding this installation.
+     */
+    ticket: string;
+    /**
+     * Shared WebSocket listener address in reverse mode.
+     */
+    listen?: string;
+    /**
+     * Runner bearer token returned only when starting a reverse handshake.
+     */
+    token?: string;
+};
+
+export type RemotePluginRequest = {
+    mode: RemotePluginMode;
+    /**
+     * WebSocket URL of the Runner in forward mode.
+     */
+    url?: string;
+    /**
+     * Runner bearer token for forward mode.
+     */
+    token?: string;
+};
+
+export type RemotePluginStatus = {
+    permission_review?: PluginPermissionReview;
+};
+
+export type RemotePluginTicket = {
+    ticket: string;
+};
+
 export type RenameRequest = {
     name: string;
 };
@@ -2491,6 +2533,34 @@ export type InstallPluginData = {
 export type InstallPluginResponse = ((SuccessEnvelope | ErrorEnvelope));
 
 export type InstallPluginError = unknown;
+
+export type BeginRemotePluginData = {
+    body: RemotePluginRequest;
+};
+
+export type BeginRemotePluginResponse = (((SuccessEnvelope & {
+    data?: RemotePluginRegistration;
+}) | ErrorEnvelope));
+
+export type BeginRemotePluginError = (ErrorEnvelope);
+
+export type GetRemotePluginStatusData = {
+    body: RemotePluginTicket;
+};
+
+export type GetRemotePluginStatusResponse = (((SuccessEnvelope & {
+    data?: RemotePluginStatus;
+}) | ErrorEnvelope));
+
+export type GetRemotePluginStatusError = (ErrorEnvelope);
+
+export type DecideRemotePluginData = {
+    body: RemotePluginDecision;
+};
+
+export type DecideRemotePluginResponse = ((SuccessEnvelope | ErrorEnvelope));
+
+export type DecideRemotePluginError = (ErrorEnvelope);
 
 export type InstallPluginFromGithubData = {
     body: PluginRepositoryInstallRequest;

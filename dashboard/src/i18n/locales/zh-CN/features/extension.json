@@ -297,6 +297,24 @@
       "downloadSource": "将从以下位置安装插件包体：",
       "repositorySecurityWarning": "AstrBot 不能保证从代码仓库下载的插件的安全性。请确认你信任该插件来源后再安装。"
     },
+    "remote": {
+      "title": "远程插件",
+      "forward": "正向连接",
+      "reverse": "反向连接",
+      "forwardHint": "输入 SDK Runner 的地址。AstrBot 会连接插件并读取它申请的权限，供你确认。",
+      "reverseHint": "让 SDK Runner 主动连接 AstrBot。生成令牌后，在 Runner 上设置令牌并启动插件，再回来确认权限。",
+      "invalidUrl": "请输入 ws:// 或 wss:// 地址，令牌请单独填写。",
+      "token": "令牌（可选）",
+      "connect": "连接",
+      "generate": "生成令牌",
+      "connecting": "正在连接并读取插件信息…",
+      "waiting": "等待 Runner 连接，请在 5 分钟内完成授权。",
+      "tokenHint": "请复制并保存令牌，在 Runner 上将它设为以下环境变量。",
+      "start": "在插件目录启动 Runner，连接 AstrBot 的监听地址 {listen}。",
+      "failed": "无法连接远程插件。",
+      "notice": "授权后，远程 Runner 可通过这些接口访问 AstrBot 数据。请确认你信任该插件和运行它的服务器。",
+      "installed": "远程插件已安装。"
+    },
     "update": {
       "title": "更新插件",
       "sectionTitle": "更新",

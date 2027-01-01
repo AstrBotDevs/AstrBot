@@ -6,6 +6,7 @@ import json
 import keyword
 import logging
 import os
+import secrets
 import shutil
 import stat
 import tempfile
@@ -97,6 +98,7 @@ from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
 if TYPE_CHECKING:
+    from .sdk_bridge.pairing import PendingRemotePlugin
     from .sdk_bridge.pool import RunnerPlan, RunnerPool
 
 try:
@@ -276,6 +278,7 @@ class PluginManager:
         # Module paths identify installations, even when plugin IDs collide.
         self._runtimes: dict[str, PluginRuntime] = {}
         self._runner_pool: RunnerPool | None = None
+        self._remote_plugins: dict[str, PendingRemotePlugin] = {}
         self._pending_starts: dict[str, asyncio.Task[bool]] = {}
         # Set before Core snapshots the OnAstrBotLoaded handlers.
         self.core_started = False
@@ -338,31 +341,34 @@ class PluginManager:
                     reloaded_plugins.add(plugin_name)
                     break
 
-    def _remove_external_slot(self, name: str, plugin_id: str | None) -> None:
-        """Unregister only the remote installation selected for removal.
-
-        Args:
-            name: Installation name in the external Runner configuration.
-            plugin_id: Expected identity from discovery.
-
-        Raises:
-            ValueError: The configuration is invalid or the slot has changed.
-        """
+    def _read_external_config(self) -> dict:
         path = Path(self.plugin_config_path) / "sdk_bridge_external.json"
-        if not path.exists():
-            return
-        config = json.loads(path.read_text(encoding="utf-8"))
-        slots = config.get("plugins", [])
-        matches = [slot for slot in slots if slot["name"] == name]
-        if not matches:
-            return
-        if (
-            len(matches) != 1
-            or not plugin_id
-            or matches[0]["plugin_id"].lower() != plugin_id
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (ValueError, OSError) as exc:
+            raise PluginInstallError("Cannot read sdk_bridge_external.json.") from exc
+        if not isinstance(config, dict) or not isinstance(
+            config.get("plugins", []), list
         ):
-            raise ValueError(f"External plugin slot changed: {name}")
-        slots.remove(matches[0])
+            raise PluginInstallError("Invalid sdk_bridge_external.json.")
+        return config
+
+    @staticmethod
+    def _external_listen(config: dict) -> str:
+        listen = config.get("listen") or "127.0.0.1:6195"
+        if isinstance(listen, str):
+            # Match ExternalRunner's defaults when either component is omitted.
+            host, _, port = listen.rpartition(":")
+            port = port or "6195"
+            if port.isdecimal() and len(port) <= 5 and int(port) <= 65535:
+                return f"{host or '127.0.0.1'}:{port}"
+        raise PluginInstallError("Invalid listener in sdk_bridge_external.json.")
+
+    def _write_external_config(self, config: dict) -> None:
+        path = Path(self.plugin_config_path) / "sdk_bridge_external.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
         # The file also holds tokens for unrelated slots. Replace it atomically.
         stream = tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", dir=path.parent, delete=False
@@ -375,6 +381,204 @@ class PluginManager:
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
+
+    def _remove_external_slot(self, name: str, plugin_id: str | None) -> None:
+        """Unregister only the remote installation selected for removal.
+
+        Args:
+            name: Installation name in the external Runner configuration.
+            plugin_id: Expected identity from discovery.
+
+        Raises:
+            ValueError: The configuration is invalid or the slot has changed.
+        """
+        config = self._read_external_config()
+        slots = config.get("plugins", [])
+        matches = [slot for slot in slots if slot["name"] == name]
+        if not matches:
+            return
+        if (
+            len(matches) != 1
+            or not plugin_id
+            or matches[0]["plugin_id"].lower() != plugin_id
+        ):
+            raise ValueError(f"External plugin slot changed: {name}")
+        slots.remove(matches[0])
+        self._write_external_config(config)
+
+    async def begin_remote_plugin(
+        self, mode: str, url: str = "", token: str = ""
+    ) -> dict:
+        """Connect to a Runner or reserve a reverse listener without initializing it.
+
+        Args:
+            mode: Forward to dial the Runner, reverse to accept its connection.
+            url: Runner WebSocket endpoint in forward mode.
+            token: Optional bearer token for the forward connection.
+
+        Returns:
+            A private ticket and, in reverse mode only, the address and new token.
+
+        Raises:
+            PluginInstallError: The endpoint or listener configuration is invalid.
+        """
+        from astrbot_plugin.errors import HostUnavailable, InvalidRequest
+
+        from .sdk_bridge.pairing import PendingRemotePlugin
+        from .sdk_bridge.pool import RunnerPool
+        from .sdk_bridge.runners import ExternalRunner
+
+        if mode == "reverse":
+            if url or token:
+                raise PluginInstallError("Reverse mode generates its own credentials.")
+            token = secrets.token_urlsafe(32)
+        elif mode != "forward" or not url:
+            raise PluginInstallError("Enter a ws:// or wss:// Runner URL.")
+        listen = self._external_listen(self._read_external_config())
+        if self._runner_pool is None:
+            self._runner_pool = RunnerPool()
+        result = {}
+        try:
+            runner = ExternalRunner(
+                self._runner_pool.listeners, listen, token, url=url or None
+            )
+            if mode == "reverse":
+                result.update(listen=await runner.listen(), token=token)
+        except (InvalidRequest, HostUnavailable) as exc:
+            raise PluginInstallError(str(exc)) from None
+
+        # Match the dashboard's limit on staged package installations.
+        if len(self._remote_plugins) >= 32:
+            await runner.close(final=True)
+            raise PluginInstallError("Too many pending remote installations.")
+        pending = PendingRemotePlugin(runner, token, url)
+        self._remote_plugins[pending.ticket] = pending
+
+        def expire() -> None:
+            if self._remote_plugins.pop(pending.ticket, None) is pending:
+                asyncio.create_task(pending.close())
+
+        pending.expiry = asyncio.get_running_loop().call_later(300, expire)
+        return {"ticket": pending.ticket, **result}
+
+    async def remote_plugin_status(self, ticket: str) -> dict:
+        """Read the permission review, or return an empty result while connecting.
+
+        Args:
+            ticket: Private ticket from begin_remote_plugin.
+
+        Raises:
+            PluginInstallError: The ticket expired or discovery failed.
+        """
+        pending = self._remote_plugins.get(ticket)
+        if pending is None:
+            raise PluginInstallError("Remote installation expired. Connect again.")
+        if not pending.task.done():
+            return {}
+        try:
+            review = pending.review()
+            valid, error = self._validate_astrbot_version_specifier(
+                pending.slot.get("astrbot_version")
+            )
+            if not valid:
+                raise PluginInstallError(error or "Unsupported AstrBot version.")
+            pending.reviewed = True
+            return {"permission_review": review}
+        except PluginInstallError:
+            self._remote_plugins.pop(ticket)
+            await pending.close()
+            raise
+
+    async def decide_remote_plugin(self, ticket: str, approve: bool) -> None:
+        """Consume a single review and either release or adopt its live socket.
+
+        Args:
+            ticket: Private ticket from begin_remote_plugin.
+            approve: Authorize exactly the reviewed grants.
+
+        Raises:
+            PluginInstallError: The ticket, required grants or installation are invalid.
+        """
+        pending = self._remote_plugins.pop(ticket, None)
+        if pending is None:
+            raise PluginInstallError("Remote installation expired. Connect again.")
+        pending.expiry.cancel()
+        if not approve:
+            await pending.close()
+            return
+        try:
+            async with self._pm_lock:
+                if not pending.reviewed:
+                    raise PluginInstallError(
+                        "Review the remote plugin before approval."
+                    )
+                review = pending.review()
+                if any(
+                    cap["required"] and not cap["granted"]
+                    for cap in review["capabilities"]
+                ):
+                    raise PluginInstallError(
+                        "A required remote permission is unavailable."
+                    )
+                await self._install_remote_plugin(pending)
+        except BaseException:
+            await pending.close()
+            raise
+
+    async def _install_remote_plugin(self, pending: "PendingRemotePlugin") -> None:
+        """Register the reviewed identity while holding the installation lock."""
+        slot = pending.slot
+        name = slot["name"]
+        config = self._read_external_config()
+        slots = config.get("plugins", [])
+        occupied = set()
+        for existing in slots:
+            if not isinstance(existing, dict) or not all(
+                isinstance(existing.get(key), str) and existing[key]
+                for key in ("name", "plugin_id")
+            ):
+                raise PluginInstallError("Invalid plugin in sdk_bridge_external.json.")
+            occupied.update((existing["name"], existing["plugin_id"].partition("/")[2]))
+        for plugin in star_registry:
+            occupied.update((plugin.root_dir_name, plugin.name))
+        for directory, record in self.failed_plugin_dict.items():
+            occupied.add(directory)
+            if isinstance(record, dict):
+                occupied.add(record.get("name"))
+        if any(value and value.lower() == name for value in occupied) or any(
+            (Path(root) / name).exists()
+            for root in (self.plugin_store_path, self.reserved_plugin_path)
+        ):
+            raise PluginInstallError("This plugin name is already installed.")
+        # Never send a previous installation's secrets to a new Runner.
+        if (Path(self.plugin_config_path) / f"{name}_config.json").exists():
+            raise PluginInstallError("This plugin name has an existing configuration.")
+
+        assert self._runner_pool is not None
+        path = f"{_BRIDGE_MODULE_PREFIX}.{name}"
+        self._write_external_config({**config, "plugins": [*slots, slot]})
+        self._runner_pool.prepared[name] = pending.runner
+        try:
+            success, _ = await self.load(specified_module_path=path)
+            current = star_map.get(path)
+            if not success or not current or not current._external:
+                raise PluginInstallError("Failed to register the remote plugin.")
+            start = self._pending_starts.get(path)
+            if start is not None and not await start:
+                raise PluginInstallError("The remote plugin failed to initialize.")
+            if name in self._runner_pool.prepared:
+                # A previously disabled plugin stays registered but offline.
+                await pending.close()
+        except BaseException:
+            self._write_external_config(config)
+            if current := star_map.get(path):
+                await self._terminate_plugin(current)
+                await self._unbind_plugin(name, path)
+            self.failed_plugin_dict.pop(name, None)
+            self._rebuild_failed_plugin_info()
+            raise
+        finally:
+            self._runner_pool.prepared.pop(name, None)
 
     def _get_plugin_modules(
         self,
@@ -520,10 +724,7 @@ class PluginManager:
         Raises:
             ValueError: A slot has an invalid or conflicting name.
         """
-        path = Path(self.plugin_config_path) / "sdk_bridge_external.json"
-        if not path.is_file():
-            return []
-        config = json.loads(path.read_text(encoding="utf-8"))
+        config = self._read_external_config()
         modules = []
         # A targeted remote reload has no local discovery snapshot. Check only
         # directories matching configured slots, including reserved plugins.
@@ -557,7 +758,7 @@ class PluginManager:
                     False,
                     runtime_kind=PluginRuntimeKind.SDK,
                     external=spec,
-                    listen=config.get("listen") or "127.0.0.1:6195",
+                    listen=self._external_listen(config),
                 )
             )
         return modules
@@ -2168,6 +2369,10 @@ class PluginManager:
 
     async def cancel_pending_starts(self) -> None:
         """Drain startup work before replacing the registry or stopping Core."""
+        pairings = list(self._remote_plugins.values())
+        self._remote_plugins.clear()
+        if pairings:
+            await asyncio.gather(*(pairing.close() for pairing in pairings))
         pending = list(self._pending_starts.values())
         for task in pending:
             task.cancel()

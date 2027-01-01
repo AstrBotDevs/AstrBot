@@ -538,6 +538,8 @@ class PluginService:
         Returns:
             The persisted source record, an implicit display-only source record, or None.
         """
+        if plugin._external:
+            return None
         record = self.resolve_plugin_install_source(plugin, records)
         if isinstance(record, dict):
             return record
@@ -1590,6 +1592,8 @@ class PluginService:
         plugin, failed_dir_name = self.resolve_installed_plugin(plugin_name)
         if not plugin:
             raise PluginServiceError("插件不存在")
+        if plugin._external:
+            raise PluginServiceError("请在运行远程插件的主机上更新插件。")
         if failed_dir_name is not None and plugin.reserved:
             raise PluginServiceError("该插件是 AstrBot 保留插件，无法更新。")
         records = await self.get_plugin_install_sources()
@@ -1670,6 +1674,8 @@ class PluginService:
                 public_message="插件不存在",
             )
 
+        if plugin._external:
+            raise PluginServiceError("远程插件不支持绑定插件源。")
         if failed_dir_name is not None and plugin.reserved:
             raise PluginServiceError("该插件是 AstrBot 保留插件，无法更换插件源。")
         plugin_repo = str(plugin.repo or "").strip()
@@ -1918,6 +1924,56 @@ class PluginService:
             await self.persist_plugin_install_source(info, **pending.source)
         await self.sync_skills_after_plugin_change()
         return info or {}, "更新成功。" if pending.update else "安装成功。"
+
+    async def begin_remote_plugin(
+        self, mode: str, url: str = "", token: str = ""
+    ) -> dict:
+        """Start discovery without granting an external Runner access to Core.
+
+        Args:
+            mode: Forward to dial the Runner or reverse to accept its connection.
+            url: WebSocket endpoint for a forward connection.
+            token: Runner credential for a forward connection.
+
+        Returns:
+            A pending ticket and, in reverse mode, the listener and bearer token.
+
+        Raises:
+            PluginServiceError: The server is in demo mode.
+            PluginInstallError: The handshake could not be started.
+        """
+        self._ensure_not_demo()
+        return await self.plugin_manager.begin_remote_plugin(mode, url, token)
+
+    async def remote_plugin_status(self, ticket: str) -> dict:
+        """Read the proposed installation without disclosing connection credentials.
+
+        Args:
+            ticket: Pending handshake returned by begin_remote_plugin.
+
+        Returns:
+            The permission review or an empty mapping while waiting.
+
+        Raises:
+            PluginServiceError: The server is in demo mode.
+            PluginInstallError: The handshake failed or the ticket is invalid.
+        """
+        self._ensure_not_demo()
+        return await self.plugin_manager.remote_plugin_status(ticket)
+
+    async def decide_remote_plugin(self, ticket: str, approve: bool) -> None:
+        """Approve or discard a pending remote installation.
+
+        Args:
+            ticket: Pending handshake returned by begin_remote_plugin.
+            approve: Whether to install the discovered plugin with its reviewed grants.
+
+        Raises:
+            PluginServiceError: The server is in demo mode.
+            PluginInstallError: The ticket is invalid or installation failed.
+        """
+        self._ensure_not_demo()
+        await self.plugin_manager.decide_remote_plugin(ticket, approve)
 
     async def install_plugin(
         self, data: object, *, preview: bool = False

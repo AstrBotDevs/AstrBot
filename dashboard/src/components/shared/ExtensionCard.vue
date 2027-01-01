@@ -99,9 +99,9 @@ const changePluginSource = () => {
     :name="pluginName(extension)"
     :description="pluginDesc(extension)"
   >
-    <template v-if="extension.reserved" #badge>
+    <template v-if="extension.reserved || extension.external" #badge>
       <v-chip color="primary" size="x-small" label>{{
-        tm("status.system")
+        tm(extension.external ? "dialogs.remote.title" : "status.system")
       }}</v-chip>
     </template>
 
@@ -227,6 +227,7 @@ const changePluginSource = () => {
         </v-list-item>
 
         <v-tooltip
+          v-if="!extension.external"
           location="left"
           :disabled="canUpdateExtension"
           :text="updateDisabledReason"
@@ -250,6 +251,7 @@ const changePluginSource = () => {
         </v-tooltip>
 
         <v-tooltip
+          v-if="!extension.external"
           location="left"
           :disabled="canChangePluginSource"
           :text="tm('messages.changeSourceDisabled')"

@@ -2,7 +2,14 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 from astrbot.core.resource_settings import (
     SourceSelectionGroup,
@@ -614,6 +621,24 @@ class PluginInstallDecision(BaseModel):
 
     token: str = Field(min_length=1, max_length=128)
     approve: bool = Field(strict=True)
+
+
+class RemotePluginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: Literal["forward", "reverse"]
+    url: str = ""
+    token: SecretStr = SecretStr("")
+
+
+class RemotePluginTicket(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ticket: str = Field(min_length=1, max_length=128)
+
+
+class RemotePluginDecision(RemotePluginTicket):
+    approve: bool
 
 
 class PluginInstallRequest(OpenModel):

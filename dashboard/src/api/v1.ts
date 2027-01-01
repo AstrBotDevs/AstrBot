@@ -51,6 +51,9 @@ import {
   type PluginSourceRequest,
   type ProviderConfigRequest,
   type PypiIndexTestRequest,
+  type RemotePluginRegistration,
+  type RemotePluginRequest,
+  type RemotePluginStatus,
   type RuntimeInfo,
   type SetupAuthRequest,
   type SessionGroupRequest,
@@ -1316,6 +1319,21 @@ export const pluginApi = {
   install(token: string, approve: boolean) {
     return typed<OpenConfig>(
       openApiV1.installPlugin({ body: { token, approve } }),
+    );
+  },
+  beginRemote(body: RemotePluginRequest) {
+    return typed<RemotePluginRegistration>(
+      openApiV1.beginRemotePlugin({ body }),
+    );
+  },
+  remoteStatus(ticket: string) {
+    return typed<RemotePluginStatus>(
+      openApiV1.getRemotePluginStatus({ body: { ticket } }),
+    );
+  },
+  decideRemote(ticket: string, approve: boolean) {
+    return typed<OpenConfig>(
+      openApiV1.decideRemotePlugin({ body: { ticket, approve } }),
     );
   },
   update(pluginId: string, body?: OpenConfig) {
