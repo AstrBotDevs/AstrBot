@@ -13,7 +13,7 @@ def decode_delimited(path: Path, *, delimiter: str | None = None) -> str:
 
     Args:
         path: Source CSV or TSV file.
-        delimiter: Explicit separator for inferring UTF-16 byte order, if given.
+        delimiter: Optional separator to check against UTF-16 row structure.
 
     Returns:
         Decoded text with the original line endings.
@@ -38,10 +38,10 @@ def _decode_delimited(content: bytes, *, expected: str, delimiter: str | None) -
         return content.decode("utf-8-sig")
 
     if b"\x00" in content:
-        # U+2C00 and U+7C00 look like separators in the opposite byte order.
-        # A file extension alone should not override actual row structure.
+        # The same bytes can represent ",簀," or "Ⰰ|Ⰰ". Empty fields are
+        # valid, and even an explicit separator may be absent in one column.
         separators = ",\t;|"
-        lines, explicit, delimited = [], [], []
+        lines, delimited = [], []
         for encoding in ("utf-16-le", "utf-16-be"):
             try:
                 text = content.decode(encoding)
@@ -49,65 +49,41 @@ def _decode_delimited(content: bytes, *, expected: str, delimiter: str | None) -
                 continue
             if "\r" in text or "\n" in text:
                 lines.append(text)
-            if delimiter and delimiter in text:
-                explicit.append(text)
             if any(sep in text for sep in separators):
                 delimited.append(text)
 
-        # A unique explicit separator can be the only ASCII character.
-        # A byte-swapped U+0D00 or U+0A00 must not override it.
-        if len(explicit) == 1:
-            return explicit[0]
+        if len(lines) == 1 and len(delimited) == 2:
+            # When both orders contain separators, require the same separator
+            # between populated fields in multiple rows. A swapped U+0D00
+            # alone can mimic a carriage return.
+            rows = [row for row in lines[0].splitlines() if row.strip()]
+            if len(rows) >= 2 and any(
+                all(sep in row.strip(sep) for row in rows)
+                for sep in (delimiter or separators)
+            ):
+                return lines[0]
+        elif len(lines) == 1 and (not delimited or lines == delimited):
+            # Count aligned ASCII characters, not NULs from either order.
+            if sum(c.isascii() for c in lines[0]) >= 2:
+                return lines[0]
+        elif not lines and len(delimited) == 1:
+            # Only use field evidence for an uncontested single row.
+            text = delimited[0]
+            if expected in text and sum(c.isascii() for c in text) >= 2:
+                return text
+            fields = {
+                c
+                for c in text
+                if c.isascii() and c.isprintable() and c not in separators
+            }
+            if len(fields) >= 2 or (fields and text.isascii()):
+                if any(sep in text.strip(sep) for sep in separators):
+                    return text
 
-        candidates = []
-        if len(lines) == 1:
-            if not delimited or delimited == lines:
-                candidates = lines
-            elif len(delimited) == 2:
-                # A swapped character can also mimic a newline. Look for a
-                # separator shared by multiple rows before trusting it.
-                rows = [row for row in lines[0].splitlines() if row]
-                if len(rows) > 1 and any(
-                    all(sep in row for row in rows) for sep in separators
-                ):
-                    candidates = lines
-        elif not lines:
-            plausible = []
-            for text in delimited:
-                fields = {
-                    c
-                    for c in text
-                    if c.isascii() and c.isprintable() and c not in separators
-                }
-                if fields or (text[0] not in separators and text[-1] not in separators):
-                    plausible.append(text)
-                # A single U+4E00 can look like 'N'. Allow repeated field
-                # characters in an entirely ASCII row such as "1;1".
-                if len(fields) >= 2 or (fields and text.isascii()):
-                    candidates.append(text)
-
-            if len(delimited) == 2:
-                # "一刀" swaps to "NR", so ASCII alone cannot break a tie.
-                # Preserve empty outer columns only with supporting structure:
-                # the same separator surrounds the data and occurs in both orders.
-                if len(plausible) <= 1:
-                    candidates = plausible
-                else:
-                    shared = set(separators).intersection(*delimited)
-                    candidates = [
-                        text
-                        for text in candidates
-                        if text[0] == text[-1] and text[0] in shared
-                    ]
-            elif not candidates:
-                candidates = [text for text in delimited if expected in text]
-
-        if len(candidates) != 1 or content.count(b"\x00") < 2:
-            raise UnicodeError(
-                "Cannot determine the byte order of the delimited file. "
-                "Save it as UTF-16 with a BOM or as UTF-8."
-            )
-        return candidates[0]
+        raise UnicodeError(
+            "Cannot determine the byte order of the delimited file. "
+            "Save it as UTF-16 with a BOM or as UTF-8."
+        )
 
     try:
         return content.decode("utf-8")
