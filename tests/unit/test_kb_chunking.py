@@ -16,6 +16,66 @@ async def test_fixed_size_chunker_stops_after_covering_the_input() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("constructor_kwargs", "call_kwargs", "text", "message"),
+    [
+        (
+            {"chunk_size": 0, "chunk_overlap": 0},
+            {},
+            "",
+            "chunk_size must be greater than 0",
+        ),
+        (
+            {"chunk_size": -1, "chunk_overlap": 0},
+            {},
+            "",
+            "chunk_size must be greater than 0",
+        ),
+        (
+            {"chunk_size": 5, "chunk_overlap": -1},
+            {},
+            "abc",
+            "chunk_overlap must be non-negative",
+        ),
+        (
+            {"chunk_size": 5, "chunk_overlap": 5},
+            {},
+            "abc",
+            "chunk_overlap must be less than chunk_size",
+        ),
+        (
+            {},
+            {"chunk_size": 0, "chunk_overlap": 0},
+            "",
+            "chunk_size must be greater than 0",
+        ),
+        (
+            {},
+            {"chunk_size": 5, "chunk_overlap": -1},
+            "abc",
+            "chunk_overlap must be non-negative",
+        ),
+        (
+            {},
+            {"chunk_size": 5, "chunk_overlap": 5},
+            "abc",
+            "chunk_overlap must be less than chunk_size",
+        ),
+    ],
+)
+async def test_fixed_size_chunker_rejects_invalid_parameters(
+    constructor_kwargs: dict[str, int],
+    call_kwargs: dict[str, int],
+    text: str,
+    message: str,
+) -> None:
+    chunker = FixedSizeChunker(**constructor_kwargs)
+
+    with pytest.raises(ValueError, match=message):
+        await chunker.chunk(text, **call_kwargs)
+
+
+@pytest.mark.asyncio
 async def test_markdown_chunker_heading_merge_depth_and_overlap():
     # Nested heading-only sections do not duplicate ancestors (#11798)
     assert await MarkdownChunker(chunk_size=1024).chunk(
