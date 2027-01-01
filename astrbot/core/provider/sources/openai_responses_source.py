@@ -457,6 +457,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        extra_body = self._drop_custom_stream(extra_body, streaming=stream)
 
         # Per-call values override configured keys. None opts out without sending null.
         cache_field = "prompt_cache_key"

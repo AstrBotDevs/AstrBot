@@ -626,6 +626,33 @@ class ProviderOpenAIOfficial(Provider):
                 provider_id,
             )
 
+    @staticmethod
+    def _drop_custom_stream(
+        extra_body: dict[str, Any],
+        *,
+        streaming: bool,
+    ) -> dict[str, Any]:
+        """Keep the adapter's call mode in control of the wire format.
+
+        Args:
+            extra_body: Merged custom and promoted request parameters.
+            streaming: Whether this call expects an SSE response.
+
+        Returns:
+            The parameters without a user-supplied ``stream`` override.
+        """
+        if "stream" not in extra_body:
+            return extra_body
+        requested = extra_body.get("stream")
+        if bool(requested) != streaming:
+            logger.warning(
+                "OpenAI-compatible custom_extra_body.stream=%r conflicts with "
+                "%s call; ignoring it because the adapter controls streaming.",
+                requested,
+                "streaming" if streaming else "non-streaming",
+            )
+        return {key: value for key, value in extra_body.items() if key != "stream"}
+
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
@@ -893,6 +920,7 @@ class ProviderOpenAIOfficial(Provider):
             extra_body,
             model=payloads.get("model"),
         )
+        extra_body = self._drop_custom_stream(extra_body, streaming=False)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -966,6 +994,7 @@ class ProviderOpenAIOfficial(Provider):
             extra_body,
             model=payloads.get("model"),
         )
+        extra_body = self._drop_custom_stream(extra_body, streaming=True)
 
         self._sanitize_assistant_messages(payloads)
 
