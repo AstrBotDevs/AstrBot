@@ -12,8 +12,9 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from astrbot.api.web import PluginRequest, bind_request_context
 from astrbot.core import logger
 from astrbot.core.log import LogManager
+from astrbot.core.star.plugin_installation import PluginInstallError
 from astrbot.core.star.star_manager import PluginDependencyError
-from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_id_for_callback
 from astrbot.dashboard.asgi_runtime import (
     DashboardRequestState,
     call_request_view,
@@ -27,6 +28,7 @@ from astrbot.dashboard.schemas import (
     PluginConfigPayload,
     PluginConfigUpdateRequest,
     PluginEnabledRequest,
+    PluginInstallDecision,
     PluginInstallRequest,
     PluginLogLevelPayload,
     PluginSourceBindRequest,
@@ -49,6 +51,7 @@ from astrbot.dashboard.services.plugin_page_service import (
 from astrbot.dashboard.services.plugin_service import (
     PLUGIN_DEFAULT_REGISTRY_URL,
     PLUGIN_OPERATION_FAILED_MESSAGE,
+    PluginPermissionRequired,
     PluginService,
     PluginServiceError,
 )
@@ -158,9 +161,11 @@ async def _run_service(operation, *, log_label: str | None = None):
     try:
         result = await run_maybe_async(operation)
         return _service_ok(result)
+    except PluginPermissionRequired as exc:
+        return error(exc.public_message, {"permission_review": exc.review})
     except PluginServiceError as exc:
         return {"status": "error", "message": exc.public_message, "data": {}}
-    except PluginDependencyError as exc:
+    except (PluginDependencyError, PluginInstallError) as exc:
         return {"status": "error", "message": str(exc), "data": {}}
     except Exception:
         if log_label:
@@ -253,9 +258,13 @@ async def _call_plugin_extension(
         username=username,
     )
     app_adapter = getattr(request.app.state, "dashboard_app_adapter", None)
+    call = PluginInvocation(
+        plugin_id_for_callback(view_handler), "web." + request.method
+    )
     with (
         bind_request_context(plugin_request),
-        plugin_scope(plugin_id_for_callback(view_handler)),
+        call,
+        call.scope(),
     ):
         if app_adapter is None:
             return await run_maybe_async(lambda: view_handler(**path_values))
@@ -381,13 +390,16 @@ async def _install_plugin_upload(
     service: PluginService,
     *,
     log_label: str,
+    preview: bool = False,
 ):
     async def operation():
         _, files = await multipart_parts(request)
         upload_file = files.get("file")
         if upload_file is None:
             raise PluginServiceError("缺少插件文件")
-        return await service.install_plugin_upload(upload_file=upload_file)
+        return await service.install_plugin_upload(
+            upload_file=upload_file, preview=preview
+        )
 
     return await _run_service(operation, log_label=log_label)
 
@@ -509,9 +521,38 @@ async def validate_plugin_repo(
     _auth: AuthContext = Depends(require_plugin_scope),
     service: PluginService = Depends(get_service),
 ):
+    body = payload.model_dump(exclude_none=True, exclude={"stage"})
+    if payload.stage:
+        repository = body.pop("repository", "")
+        body["url"] = body.get("url") or repository
+        operation = service.install_plugin(body, preview=True)
+    else:
+        operation = service.validate_plugin_repo(body)
+    return await _run_service(operation, log_label="/api/v1/plugins/validate/repo")
+
+
+@router.post("/plugins/validate/upload")
+async def validate_plugin_upload(
+    request: Request,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _install_plugin_upload(
+        request,
+        service,
+        log_label="/api/v1/plugins/validate/upload",
+        preview=True,
+    )
+
+
+@router.post("/plugins/install")
+async def install_plugin(
+    payload: PluginInstallDecision,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
     return await _run_service(
-        service.validate_plugin_repo(_model_dict(payload)),
-        log_label="/api/plugin/validate-repo",
+        service.decide_plugin_install(payload.token, payload.approve)
     )
 
 
@@ -969,6 +1010,15 @@ async def reload_failed_plugin(
     )
 
 
+@router.get("/plugins/{plugin_id}/runtime")
+async def get_plugin_runtime(
+    plugin_id: str,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(lambda: (service.get_plugin_runtime(plugin_id), ""))
+
+
 @router.get("/plugins/{plugin_id}/config")
 async def get_plugin_config(
     plugin_id: str,
@@ -1192,19 +1242,20 @@ async def get_plugin_page(
 @router.get(
     "/plugins/{plugin_id}/views/{view_name}/icon/{token}", include_in_schema=False
 )
-def _get_plugin_view_icon(
+async def _get_plugin_view_icon(
     plugin_id: str,
     view_name: str,
     token: str,
     page_service: PluginPageService = Depends(get_page_service),
 ):
     try:
-        path, media_type = page_service.get_plugin_page_icon(
+        path, media_type = await page_service.get_plugin_page_icon(
             plugin_id, view_name, token
         )
     except PluginPageServiceError as exc:
         return _plugin_page_error_response(exc.status_code, exc.public_message)
-    return FileResponse(
+    response = Response if isinstance(path, bytes) else FileResponse
+    return response(
         path,
         media_type=media_type,
         headers={

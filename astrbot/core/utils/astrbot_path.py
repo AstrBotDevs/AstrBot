@@ -41,6 +41,11 @@ def get_astrbot_data_path() -> str:
     return os.path.realpath(os.path.join(get_astrbot_root(), "data"))
 
 
+def get_astrbot_db_path() -> str:
+    """Return the main SQLite database path for the selected instance."""
+    return str(Path(get_astrbot_data_path()) / "data_v4.db")
+
+
 def get_astrbot_config_path() -> str:
     """Return the AstrBot config directory path."""
     return os.path.realpath(os.path.join(get_astrbot_data_path(), "config"))

@@ -257,3 +257,31 @@ async def test_lifecycle_batch_validates_unflushed_references_atomically(
         ]
         retry = await store.append(conv.conversation_id, drafts)
         assert retry.replayed
+
+
+@pytest.mark.asyncio
+async def test_prompt_ack_retry_before_first_message(database, monkeypatch):
+    """Recover a committed prompt without duplicating it or needing a message leaf."""
+    from astrbot.core.agent.prompt import PromptSection
+
+    store = database.conversation_store
+    cid = (await store.create(umo="owner", platform_id="p")).conversation_id
+    writer = ConversationEventWriter(store, await store.read(cid))
+    sections = (PromptSection("persona", "assistant"),)
+    original_append = store.append
+
+    async def lose_ack(*args, **kwargs):
+        await original_append(*args, **kwargs)
+        raise SQLAlchemyError("ACK lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "append", lose_ack)
+        with pytest.raises(ConversationPersistenceError):
+            await writer.record_prompt(sections, "request")
+    assert not writer.prompt.sections
+    await writer.record_prompt(sections, "retry")
+    assert writer.prompt.sections == sections
+    assert (await store.read(cid)).prompt == writer.prompt
+    assert [event.type for event in await store.events(cid)] == [
+        "conversation.created", "system_prompt.snapshot"
+    ]

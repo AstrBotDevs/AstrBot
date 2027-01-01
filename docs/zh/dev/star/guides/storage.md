@@ -1,52 +1,53 @@
 # 插件存储
 
-## 简单 KV 存储
+<span id="简单-kv-存储"></span>
 
-进程内插件通过 `self.context.storage` 持久化键值对。每个插件有独立的存储空间，同一插件的所有会话共享这份数据。如果要按会话保存状态，可以把 `event.unified_msg_origin` 放进键名。
+<!--@include: ../../_shared/storage.md#intro-->
 
-```py
+```python
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Star
 
 
-class Main(Star):
-    @filter.command("hello")
-    async def hello(self, event: AstrMessageEvent):
-        storage = self.context.storage
-        key = f"greeted:{event.unified_msg_origin}"
-        greeted = await storage.get(key, False)
-        await storage.set(key, True)
-        yield event.plain_result("欢迎回来！" if greeted else "你好！")
+class HelloPlugin(Star):
+    @filter.command("remember")
+    async def remember(self, event: AstrMessageEvent, word: str):
+        await self.context.storage.set(f"word:{event.unified_msg_origin}", word)
+        yield event.plain_result("Saved.")
+
+    @filter.command("recall")
+    async def recall(self, event: AstrMessageEvent):
+        word = await self.context.storage.get(f"word:{event.unified_msg_origin}", "No word yet.")
+        yield event.plain_result(str(word))
+
+    @filter.command("forget")
+    async def forget(self, event: AstrMessageEvent):
+        await self.context.storage.delete(f"word:{event.unified_msg_origin}")
+        yield event.plain_result("Cleared.")
 ```
 
-| 方法 | 行为 |
-| --- | --- |
-| `await storage.get(key, default=None)` | 读取值。只有键不存在时才返回 `default`。 |
-| `await storage.set(key, value)` | 用字符串作为键，写入或覆盖一个 JSON 值。 |
-| `await storage.delete(key)` | 删除指定的键值对。 |
-| `await storage.has(key)` | 判断键是否存在。已存入 `None` 的键仍返回 `True`。 |
-| `await storage.clear()` | 清空当前插件的全部 KV 数据，涵盖所有会话。 |
-| `await storage.keys()` | 返回按键名升序排列的字符串列表。 |
-| `await storage.items()` | 返回按键名升序排列的 `(key, value)` 元组列表。 |
-| `await storage.count()` | 返回键值对总数。 |
+`event.unified_msg_origin` 标识当前消息会话。共用同一个会话的成员可以读取同一个单词。如果希望每人单独保存一个单词，在三个方法中都改用 `f"word:{event.unified_msg_origin}:{event.get_sender_id()}"`。
+
+<!--@include: ../../_shared/storage.md#methods-->
 
 多个插件共享 `Context`。请在插件作用域内获取 `self.context.storage`，例如在 `initialize()` 或消息处理器中。需要在其他回调中访问时，可以在 `initialize()` 中保存 `self.storage = self.context.storage`，回调中直接使用这个已绑定到当前插件的对象。
 
 从 AstrBot v4.9.2 开始提供的 `self.get_kv_data(key, default)`、`self.put_kv_data(key, value)` 和 `self.delete_kv_data(key)` 与 `self.context.storage` 共用同一份数据，无需迁移。
 
-## 存储大文件规范
+<span id="存储大文件规范"></span>
 
-为了规范插件存储大文件的行为，请将大文件存储于 `data/plugin_data/{plugin_name}/` 目录下。
+<!--@include: ../../_shared/storage.md#files-->
 
-你可以通过以下代码获取插件数据目录：
-
-```py
+```python
+import asyncio
 from pathlib import Path
-# AstrBot v4.30.0 之前的导入方式：
-# from astrbot.core.utils.astrbot_path import get_astrbot_data_path
-from astrbot.api.util import get_astrbot_data_path
 
-plugin_data_path = (
-    Path(get_astrbot_data_path()) / "plugin_data" / self.name
-)  # self.name 为插件名称，在 v4.9.2 及以上版本可用，低于此版本请自行指定插件名称
+from astrbot.api.util import get_astrbot_plugin_data_path
+
+directory = Path(get_astrbot_plugin_data_path()) / self.name
+await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+path = directory / "report.txt"
+await asyncio.to_thread(path.write_text, "Ready", encoding="utf-8")
 ```
+
+这里的目录为 `data/plugin_data/<插件名>/`。在 v4.30.0 之前可从 `astrbot.core.utils.astrbot_path` 导入 `get_astrbot_data_path`，再拼接 `plugin_data` 和插件名这两级目录。v4.9.2 之前请手动指定插件名。

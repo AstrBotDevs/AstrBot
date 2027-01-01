@@ -16,11 +16,12 @@ from astrbot.core.platform.astr_message_event import (
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.platform.streaming import collect_stream
 
 if TYPE_CHECKING:
     from mcp.types import CallToolResult
 
-    from astrbot.core.agent.runtime import AgentSessionRef
+    from astrbot.core.agent.runtime import AgentSessionRef, Principal
     from astrbot.core.star.context import Context
 
 WakeupSource = Literal["cron", "background_task", "plugin"]
@@ -42,6 +43,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         source: WakeupSource,
         source_id: str | None = None,
         role: str = "member",
+        principal: Principal | None = None,
         agent_session: AgentSessionRef | None = None,
         tool_result: tuple[str, CallToolResult] | None = None,
         source_event: AstrMessageEvent | None = None,
@@ -57,6 +59,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             source: Mechanism that triggered the turn, independent of its platform.
             source_id: Cron job ID, background task ID, or invoking plugin ID.
             role: Caller permission role already resolved by the framework.
+            principal: Host-resolved owner of resources used during this wakeup.
             agent_session: Explicit runtime conversation, independent of UMO selection.
             tool_result: Tool name and typed output to prepare in the receiving runner.
             source_event: Original caller identity and restrictions for background work.
@@ -71,6 +74,9 @@ class AgentWakeupEvent(AstrMessageEvent):
             raise ValueError("Wakeup platform metadata must match the target session.")
         self.source = source
         self.source_id = source_id
+        self.agent_principal = principal
+        if principal is None and source_event is not None:
+            self.agent_principal = getattr(source_event, "agent_principal", None)
         self.agent_session = agent_session
         self.tool_result = tool_result
         self.targetless = targetless
@@ -152,14 +158,6 @@ class AgentWakeupEvent(AstrMessageEvent):
             generator: Stream of message chains to deliver.
             use_fallback: Compatibility argument; wakeups always buffer the stream.
         """
-        buffer: MessageChain | None = None
-        async for chain in generator:
-            if not chain.chain:
-                continue
-            if buffer is None:
-                buffer = chain
-            else:
-                buffer.chain.extend(chain.chain)
-        if buffer is not None:
-            buffer.squash_plain()
-            await self.send(buffer)
+        message = await collect_stream(generator)
+        if message is not None:
+            await self.send(message)

@@ -1,61 +1,82 @@
-# 杂项
+# 平台和插件信息
 
-> [!WARNING]
-> 本页介绍的接口未来可能随时被移除，不推荐在新插件中使用。
+进程内插件可以访问 Core 进程中的对象。平台原生接口可能随版本变化，通用回复请优先使用[消息 API](./send-message.md)。
 
-## 获取消息平台实例
-
-> v3.4.34 后
+<!--@include: ../../_shared/other.md#source-->
 
 ```python
-from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
 
 
-@filter.command("test")
-async def test_(self, event: AstrMessageEvent):
-    from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_platform_adapter import (
-        AiocqhttpAdapter,
-    )  # 其他平台同理
-
-    # >= v4.0.0 使用：
-    platform_id = event.get_platform_id()
-    platform = self.context.get_platform_inst(platform_id)
-    # < v4.0.0 使用（已废弃）：
-    # platform = self.context.get_platform(filter.PlatformAdapterType.AIOCQHTTP)
-    assert isinstance(platform, AiocqhttpAdapter)
-    # platform.get_client().api.call_action()
+class HelloPlugin(Star):
+    @filter.command("platform")
+    async def platform(self, event: AstrMessageEvent):
+        yield event.plain_result(event.get_platform_name())
 ```
 
-## 调用 OneBot v11 协议端 API
+`event.get_platform_id()` 是平台实例 ID。[主动发送](./send-message.md#proactive)时，使用包含该 ID 的 `event.unified_msg_origin`。
 
-```py
-@filter.command("helloworld")
-async def helloworld(self, event: AstrMessageEvent):
-    if event.get_platform_name() == "aiocqhttp":
-        # qq
-        from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
-            AiocqhttpMessageEvent,
-        )
+<span id="获取载入的所有插件"></span>
 
-        assert isinstance(event, AiocqhttpMessageEvent)
-        client = event.bot  # 得到 client
-        payloads = {
-            "message_id": event.message_obj.message_id,
-        }
-        ret = await client.api.call_action("delete_msg", **payloads)  # 调用 协议端  API
-        logger.info(f"delete_msg: {ret}")
+<!--@include: ../../_shared/other.md#plugins-->
+
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class HelloPlugin(Star):
+    @filter.command("plugin_count")
+    async def count_plugins(self, event: AstrMessageEvent):
+        plugins = self.context.get_all_stars()
+        yield event.plain_result(str(sum(plugin.activated for plugin in plugins)))
 ```
 
-## 获取载入的所有插件
+`self.context.get_all_stars()` 返回已加载的 `StarMetadata` 列表。查询单个插件时，用 `self.context.get_registered_star("astrbot_plugin_hello")`，参数是元数据中的 `name`，找不到时返回 `None`。
 
-```py
-plugins = self.context.get_all_stars()  # 返回 StarMetadata 包含了插件类实例、配置等等
+## 获取当前 AstrBot 版本 {#version}
+
+通过 `get_astrbot_version()` 获取当前运行的 Core 版本，用于日志、状态指令或诊断信息。
+
+```python
+from astrbot.api.util import get_astrbot_version
+
+version = get_astrbot_version()  # 例如 "4.30.4"
 ```
 
-## 获取加载的所有平台
+该函数返回 AstrBot Core 的版本字符串，格式为 PEP 440，不带 `v` 前缀；预发布版本会包含对应的标签，例如 `4.30.0-beta.1`。它不包含 WebUI 版本。
 
-```py
-from astrbot.api.platform import Platform
+<span id="获取消息平台实例"></span>
 
-platforms = self.context.platform_manager.get_insts()  # List[Platform]
+## 获取消息平台实例 {#client}
+
+在处理器中通过平台实例 ID 获取当前适配器。v4.0 之前的 `get_platform()` 已弃用。
+
+```python
+platform = self.context.get_platform_inst(event.get_platform_id())
+```
+
+### 获取加载的所有平台
+
+```python
+platforms = self.context.platform_manager.get_insts()
+```
+
+### 调用 OneBot v11 协议端 API
+
+部分适配器通过 `event.bot` 提供原生客户端。先检查适配器类型。例如，下面的方法放在插件类中，可以查询 OneBot v11 登录账号的昵称。
+
+```python
+@filter.command("bot_name")
+async def bot_name(self, event: AstrMessageEvent):
+    if event.get_platform_name() != "aiocqhttp":
+        return
+    from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
+        AiocqhttpMessageEvent,
+    )
+
+    if isinstance(event, AiocqhttpMessageEvent):
+        info = await event.bot.call_action("get_login_info")
+        yield event.plain_result(info["nickname"])
 ```

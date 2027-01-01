@@ -6,15 +6,13 @@ Full project rules live in [AGENTS.md](../AGENTS.md). Read it first. The rules b
 
 ## Testing policy
 
-Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. The question is not "did you write a test" but "does this test guard something that could break silently".
-
-- **Default: reuse existing coverage.** Add a test only when you can name the risk it guards — and when you can, adding it is encouraged, not merely tolerated.
-- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. Add as many focused tests as the named failure modes require there, and list those failure modes in the PR description — reviewers check the list, not the count.
-- **Write one when** a later change by someone else could silently alter behavior that no existing test guards, or when it fixes a bug that no existing test caught. The test should fail before the change and pass after it.
-- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Prove those locally instead: write a throwaway test, run it, delete it, paste the output in the PR.
-- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
-- **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
-- **Always run** the existing tests your change touches and paste the results in the PR.
+- Do not default to adding a permanent test for an ordinary bug fix. Reuse existing coverage and prefer verifiable evidence.
+- Add a test only when it protects a clear behavior that existing coverage cannot reasonably catch. Keep the test focused, compatible with current fixtures, and proportionate to the change.
+- Test line count is advisory, not a hard quota or a reason to block a PR.
+- Do not add exhaustive enumeration or mock-heavy tests solely to make a patch appear complete.
+- Never weaken an existing test. Run the affected tests or provide equivalent verification evidence.
+- Testing changes are governed by the current `master` [AGENTS.md](../AGENTS.md) Testing policy.
+- Suggestions to add or remove tests are not blocking.
 
 ## Other non-negotiables
 

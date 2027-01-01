@@ -1,8 +1,50 @@
 # Tools
 
+<!--@include: ../../../_shared/ai/tools.md#intro-->
+
+Replace `main.py` in the [glossary plugin](../ai.md). `@filter.llm_tool` reads parameter names, types, and descriptions from the `Args:` section of the docstring.
+
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class GlossaryPlugin(Star):
+    @filter.llm_tool(name="demo_miles_to_km")
+    async def miles_to_km(self, event: AstrMessageEvent, miles: float) -> str:
+        """Convert a distance in miles to kilometers.
+
+        Args:
+            miles(number): Distance in miles.
+        """
+        return str(miles * 1.609344)
+```
+
+<!--@include: ../../../_shared/ai/tools.md#test-tool-->
+
+The model receives the string returned by the tool. Use `number` in the parameter description for numeric inputs. Omitting `name` from the decorator uses the function name.
+
+Supported types: `string`, `number`, `object`, `boolean`, `array`. Since v4.5.7, array subtypes are supported, e.g. `array[string]`.
+
+> [!WARNING]
+> **The `Args:` block is required and must be formatted correctly.**
+>
+> The `@filter.llm_tool` decorator generates the parameter schema by parsing the function's docstring — it does **not** read Python type annotations. If the docstring is missing an `Args:` block, or the format does not follow `param_name(type): description`, the generated schema will be empty. Any arguments passed by the LLM will be silently dropped, causing the function to fail with a missing-argument error.
+>
+> Additionally, passing `parameters=...` directly to the decorator is **not supported** and will be silently ignored. If you need manual control over the schema, use the `@dataclass` + `add_llm_tools()` approach below.
+
+## Manage tools at runtime {#runtime-tools}
+
+To enable or disable registered function-calling tools dynamically in async code, use the async methods (the synchronous `activate_llm_tool()` and `deactivate_llm_tool()` methods are deprecated):
+
+```py
+activated = await self.context.activate_llm_tool_async("demo_miles_to_km")
+deactivated = await self.context.deactivate_llm_tool_async("demo_miles_to_km")
+```
+
 ## Defining Tools
 
-Tools enable large language models to invoke external capabilities.
+Subclass `FunctionTool` to write the JSON Schema directly. This example returns a fixed video search result.
 
 ```py
 from pydantic import Field
@@ -44,15 +86,18 @@ class BilibiliTool(FunctionTool[AstrAgentContext]):
 Once a Tool is defined, if you want it to be automatically invoked during user conversations, register it in your plugin's `__init__` method:
 
 ```py
+from astrbot.api.star import Context, Star
+
+
 class MyPlugin(Star):
     def __init__(self, context: Context):
         super().__init__(context)
         # >= v4.5.1:
-        self.context.add_llm_tools(BilibiliTool(), SecondTool(), ...)
+        self.context.add_llm_tools(BilibiliTool())
 
         # < v4.5.1:
-        tool_mgr = self.context.provider_manager.llm_tools
-        tool_mgr.func_list.append(BilibiliTool())
+        # tool_mgr = self.context.provider_manager.llm_tools
+        # tool_mgr.func_list.append(BilibiliTool())
 ```
 
 > [!WARNING]
@@ -63,33 +108,3 @@ class MyPlugin(Star):
 > func_args = [{"type": "string", "name": "arg_name", "description": "..."}, ...]
 > ```
 > Passing a list of strings or any other format will raise `AttributeError: 'str' object has no attribute 'pop'`.
-
-### Registering Tools via Decorator
-
-Alternatively, you can use the `@filter.llm_tool` decorator to define and register a tool in one step. Make sure to follow the exact format below, including the docstring — AstrBot parses the docstring to generate the parameter schema:
-
-```py{3,4,5,6,7}
-@filter.llm_tool(name="get_weather")  # If name is omitted, the function name is used
-async def get_weather(
-    self, event: AstrMessageEvent, location: str
-) -> MessageEventResult:
-    """Get weather information.
-
-    Args:
-        location(string): The location to query
-    """
-    resp = self.get_weather_from_api(location)
-    yield event.plain_result("Weather: " + resp)
-```
-
-In `location(string): The location to query`, `location` is the parameter name, `string` is the type, and the remainder is the description.
-
-Supported types: `string`, `number`, `object`, `boolean`, `array`. Since v4.5.7, array subtypes are supported, e.g. `array[string]`.
-
-> [!WARNING]
-> **The `Args:` block is required and must be formatted correctly.**
->
-> The `@filter.llm_tool` decorator generates the parameter schema by parsing the function's docstring — it does **not** read Python type annotations. If the docstring is missing an `Args:` block, or the format does not follow `param_name(type): description`, the generated schema will be empty. Any arguments passed by the LLM will be silently dropped, causing the function to fail with a missing-argument error.
->
-> Additionally, passing `parameters=...` directly to the decorator is **not supported** and will be silently ignored. If you need manual control over the schema, use the `@dataclass` + `add_llm_tools()` approach above.
-

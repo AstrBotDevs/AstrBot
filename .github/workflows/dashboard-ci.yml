@@ -101,12 +101,19 @@ jobs:
           pnpm test
           pnpm run build
 
-      - name: Inject Commit SHA
+      - name: Inject Dashboard Version
         id: get_sha
         run: |
-          echo "COMMIT_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
+          CORE_VERSION="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
+          COMMIT_SHA="$(git rev-parse HEAD)"
+          test -n "$CORE_VERSION"
+          test -n "$COMMIT_SHA"
           mkdir -p dashboard/dist/assets
-          echo $COMMIT_SHA > dashboard/dist/assets/version
+          case "$CORE_VERSION" in
+            *+*) DASHBOARD_VERSION="v${CORE_VERSION}.${COMMIT_SHA}" ;;
+            *) DASHBOARD_VERSION="v${CORE_VERSION}+${COMMIT_SHA}" ;;
+          esac
+          echo "$DASHBOARD_VERSION" > dashboard/dist/assets/version
           cd dashboard
           zip -r dist.zip dist
 

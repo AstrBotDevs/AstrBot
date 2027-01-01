@@ -141,6 +141,8 @@ AstrBot 将工具注册为 `mcp__<server>__<tool>`，例如 `mcp__github__list_i
 
 ![函数工具列表中的 MCP 工具和未注册记录](./images/mcp-saved-settings-zh.png)
 
+如果 MCP 工具返回的是结构化数据而不是纯文本，AstrBot 也会自动整理后交给模型使用。
+
 **已连接只代表服务可达，不代表模型一定会调用工具。** 是否调用取决于模型的工具调用能力、当前人格、用户任务和工具说明。MCP 查询等外部工具不要求你开启「使用电脑能力」；只有需要 AstrBot 自己执行代码或操作文件时，才需要配置[运行环境和权限](./astrbot-agent-sandbox.md)。
 
 ## 管理和同步服务器

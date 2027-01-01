@@ -268,10 +268,11 @@ async def apply_computer_use(
             agent_context.event, plugin_context, config.computer_use_runtime
         )
     if runtime_prompt:
-        req.system_prompt += (
+        req._set_core_section(
+            "computer_use",
             f'\n<execution_environment runtime="{config.computer_use_runtime}">\n'
             f"{runtime_prompt.strip()}\n"
-            "</execution_environment>\n"
+            "</execution_environment>\n",
         )
 
 
