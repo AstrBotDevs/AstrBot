@@ -48,6 +48,18 @@ async def test_markdown_chunker_keeps_fence_with_info_string_inside_code() -> No
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_respects_fence_indentation_limits() -> None:
+    example = (
+        "# Example\nIntro\n   ~~~python\n# code comment\n    ~~~\n# still code\n ~~~~"
+    )
+    following = "# Next section\nMore text"
+
+    chunks = await MarkdownChunker().chunk(f"{example}\n\n{following}")
+
+    assert chunks == [example, following]
+
+
+@pytest.mark.asyncio
 async def test_recursive_chunker_overlap_stays_within_chunk_size():
     text = "\n\n".join(f"p{i}-" + "a" * 35 for i in range(6))
     chunks = await RecursiveCharacterChunker(chunk_size=50, chunk_overlap=20).chunk(
