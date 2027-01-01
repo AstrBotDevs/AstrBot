@@ -32,7 +32,7 @@ sudo docker run -itd -p 6180-6200:6180-6200 -p 11451:11451 -v $PWD/data:/AstrBot
 **如果你的 Docker 指令需要 sudo 权限来执行**，那么你需要在启动 AstrBot 时，使用 `sudo` 来启动，否则代码执行器会因为权限不足而无法调用 Docker。
 
 ```bash
-sudo —E python3 main.py
+sudo -E python3 main.py
 ```
 
 ## 使用

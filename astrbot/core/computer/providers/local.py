@@ -23,6 +23,7 @@ if sys.version_info < (3, 14):
     from python_ripgrep import search
 
 from astrbot.core import logger
+from astrbot.core.agent_permissions import Principal
 from astrbot.core.computer.file_read_utils import (
     detect_text_encoding,
     read_local_text_range_sync,
@@ -34,6 +35,7 @@ from astrbot.core.computer.process_sandbox import (
     create_process_sandbox,
 )
 from astrbot.core.computer.windows_job import WindowsProcessJob
+from astrbot.core.config.default import DEFAULT_SHELL_BLOCKLIST
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_root,
     get_astrbot_system_tmp_path,
@@ -44,21 +46,7 @@ from ..base import ComputerBooter
 from ..components import FileSystemComponent, PythonComponent, ShellComponent
 from .shipyard_search_file_util import _truncate_long_lines
 
-_BLOCKED_COMMAND_PATTERNS = [
-    " rm -rf ",
-    " rm -fr ",
-    " rm -r ",
-    " mkfs",
-    " dd if=",
-    " shutdown",
-    " reboot",
-    " poweroff",
-    " halt",
-    " sudo ",
-    ":(){:|:&};:",
-    " kill -9 ",
-    " killall ",
-]
+_DEFAULT_COMMANDS = tuple(DEFAULT_SHELL_BLOCKLIST)
 _LOCAL_SANDBOX_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 _SANDBOXED_PYTHON_RIPGREP = """
 import sys
@@ -80,9 +68,21 @@ sys.stdout.write("".join(results))
 """
 
 
-def _is_safe_command(command: str) -> bool:
+def _is_safe_command(
+    command: str, mode: str = "blocklist", commands: tuple[str, ...] = _DEFAULT_COMMANDS
+) -> bool:
+    if mode == "none":
+        return True
+    if mode == "allowlist":
+        return command in commands
+    if mode != "blocklist":
+        return False
     cmd = f" {command.strip().lower()} "
-    return not any(pat in cmd for pat in _BLOCKED_COMMAND_PATTERNS)
+    for item in commands:
+        pattern = item.lower()
+        if DEFAULT_SHELL_BLOCKLIST.get(pattern, pattern) in cmd:
+            return False
+    return True
 
 
 def _decode_bytes_with_fallback(
@@ -136,7 +136,7 @@ class _LocalShellSession:
 
     session_id: str
     owner_id: str
-    creator_id: str
+    creator_id: str | Principal
     creator_is_admin: bool
     sandboxed: bool
     process: SandboxProcess | asyncio.subprocess.Process
@@ -176,8 +176,11 @@ class LocalShellComponent(ShellComponent):
         timeout: int | None = 300,
         shell: bool = True,
         background: bool = False,
+        *,
+        command_mode: str = "blocklist",
+        commands: tuple[str, ...] = _DEFAULT_COMMANDS,
     ) -> dict[str, Any]:
-        if not _is_safe_command(command):
+        if not _is_safe_command(command, command_mode, commands):
             raise PermissionError("Blocked unsafe shell command.")
 
         def _run() -> dict[str, Any]:
@@ -205,7 +208,6 @@ class LocalShellComponent(ShellComponent):
             if background:
                 # Shell commands use PowerShell 7 if available, else Windows
                 # PowerShell 5.1, on Windows and the platform shell elsewhere.
-                # Safety relies on `_is_safe_command()`.
                 proc = subprocess.Popen(  # noqa: S602  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                     popen_command,
                     shell=popen_shell,
@@ -217,7 +219,6 @@ class LocalShellComponent(ShellComponent):
                 return {"pid": proc.pid, "stdout": "", "stderr": "", "exit_code": None}
             # Shell commands use PowerShell 7 if available, else Windows
             # PowerShell 5.1, on Windows and the platform shell elsewhere.
-            # Safety relies on `_is_safe_command()`.
             proc = subprocess.Popen(  # noqa: S602  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
                 popen_command,
                 shell=popen_shell,
@@ -264,10 +265,12 @@ class LocalShellComponent(ShellComponent):
         command: str,
         *,
         owner_id: str,
-        creator_id: str,
+        creator_id: str | Principal,
         creator_is_admin: bool,
         sandboxed: bool,
         permission_check: Callable[[], bool],
+        command_mode: str = "blocklist",
+        commands: tuple[str, ...] = _DEFAULT_COMMANDS,
         allow_network: bool = False,
         filesystem_scope: str = "workspace",
         readable_roots: tuple[Path, ...] = (),
@@ -283,10 +286,12 @@ class LocalShellComponent(ShellComponent):
         Args:
             command: Shell command to execute.
             owner_id: Unified message origin containing the process.
-            creator_id: Sender ID that created the session.
+            creator_id: User ID or non-user principal that created the session.
             creator_is_admin: Whether the creator was an administrator.
             sandboxed: Whether the process is isolated from the host.
             permission_check: Check that the creation permissions still apply.
+            command_mode: Shell command filter for the requesting role.
+            commands: Entries for the active filter.
             allow_network: Whether an isolated process may access the network.
             filesystem_scope: Filesystem scope applied to an isolated process.
             readable_roots: Additional directories readable by an isolated process.
@@ -305,7 +310,7 @@ class LocalShellComponent(ShellComponent):
             RuntimeError: If the requested platform sandbox is unavailable.
             ValueError: If a timing or output limit is invalid.
         """
-        if not _is_safe_command(command):
+        if not _is_safe_command(command, command_mode, commands):
             raise PermissionError("Blocked unsafe shell command.")
         if yield_time_ms < 0 or yield_time_ms > 30_000:
             raise ValueError("`yield_time_ms` must be between 0 and 30000.")
@@ -513,14 +518,14 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
     ) -> dict[str, Any]:
         """List managed shell sessions visible to one requester.
 
         Args:
             owner_id: Unified message origin containing the sessions.
-            requester_id: Sender ID requesting the session list.
+            requester_id: User ID or non-user principal requesting the session list.
             requester_is_admin: Whether the requester is an administrator.
 
         Returns:
@@ -581,7 +586,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         cursor: int | None = None,
@@ -592,7 +597,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID requesting the output.
+            requester_id: User ID or non-user principal requesting the output.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             cursor: Byte offset to read from. Defaults to the last returned offset.
@@ -710,7 +715,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         chars: str,
@@ -719,7 +724,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID writing to the process.
+            requester_id: User ID or non-user principal writing to the process.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             chars: Text to write verbatim.
@@ -755,7 +760,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         yield_time_ms: int = 1_000,
@@ -765,7 +770,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID requesting the interrupt.
+            requester_id: User ID or non-user principal requesting the interrupt.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             yield_time_ms: Maximum wait for output or exit after the signal.
@@ -805,7 +810,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         max_output_chars: int = 10_000,
@@ -814,7 +819,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID requesting termination.
+            requester_id: User ID or non-user principal requesting termination.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             max_output_chars: Maximum remaining output bytes to return.
@@ -876,7 +881,7 @@ class LocalShellComponent(ShellComponent):
     async def _get_owned_session(
         self,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
     ) -> _LocalShellSession:
@@ -884,7 +889,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin that must contain the session.
-            requester_id: Sender ID requesting access.
+            requester_id: User ID or non-user principal requesting access.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
 

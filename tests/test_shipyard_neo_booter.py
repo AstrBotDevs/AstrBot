@@ -59,21 +59,11 @@ class TestWaitUntilReady:
         sandbox.delete.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_failed_deletes_and_raises(self):
-        """Sandbox reaches FAILED → delete called → RuntimeError raised."""
+    @pytest.mark.parametrize("terminal_status", ["failed", "expired"])
+    async def test_terminal_status_deletes_and_raises(self, terminal_status):
+        """FAILED/EXPIRED → delete called → RuntimeError raised."""
         booter = self._make_booter()
-        sandbox = _make_sandbox_mock(["starting", "failed"])
-
-        with pytest.raises(RuntimeError, match="terminal state"):
-            await booter._wait_until_ready(sandbox)
-
-        sandbox.delete.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_expired_deletes_and_raises(self):
-        """Sandbox reaches EXPIRED → delete called → RuntimeError raised."""
-        booter = self._make_booter()
-        sandbox = _make_sandbox_mock(["starting", "expired"])
+        sandbox = _make_sandbox_mock(["starting", terminal_status])
 
         with pytest.raises(RuntimeError, match="terminal state"):
             await booter._wait_until_ready(sandbox)
@@ -143,8 +133,18 @@ class TestShutdown:
         )
 
     @pytest.mark.asyncio
-    async def test_delete_sandbox_true_calls_delete(self):
-        """delete_sandbox=True → sandbox.delete() called, then client closed."""
+    @pytest.mark.parametrize(
+        ("shutdown_kwargs", "delete_expected"),
+        [
+            ({"delete_sandbox": True}, True),
+            ({}, False),
+        ],
+        ids=["delete-sandbox", "default-keep-sandbox"],
+    )
+    async def test_delete_sandbox_option_controls_delete(
+        self, shutdown_kwargs, delete_expected
+    ):
+        """delete_sandbox=True deletes the sandbox; the default keeps it."""
         booter = self._make_booter()
         sandbox = SimpleNamespace(
             id="sandbox-test-1",
@@ -156,30 +156,12 @@ class TestShutdown:
         booter._sandbox = sandbox  # type: ignore[assignment]
         booter._client = client  # type: ignore[assignment]
 
-        await booter.shutdown(delete_sandbox=True)
+        await booter.shutdown(**shutdown_kwargs)
 
-        sandbox.delete.assert_awaited_once()
-        client.__aexit__.assert_awaited_once()
-        assert booter._client is None
-        assert booter._sandbox is None
-
-    @pytest.mark.asyncio
-    async def test_delete_sandbox_false_does_not_call_delete(self):
-        """delete_sandbox=False (default) → sandbox.delete() NOT called."""
-        booter = self._make_booter()
-        sandbox = SimpleNamespace(
-            id="sandbox-test-1",
-            delete=AsyncMock(),
-        )
-        client = SimpleNamespace(
-            __aexit__=AsyncMock(),
-        )
-        booter._sandbox = sandbox  # type: ignore[assignment]
-        booter._client = client  # type: ignore[assignment]
-
-        await booter.shutdown()  # default delete_sandbox=False
-
-        sandbox.delete.assert_not_called()
+        if delete_expected:
+            sandbox.delete.assert_awaited_once()
+        else:
+            sandbox.delete.assert_not_called()
         client.__aexit__.assert_awaited_once()
         assert booter._client is None
         assert booter._sandbox is None

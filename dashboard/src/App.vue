@@ -2,6 +2,20 @@
   <RouterView></RouterView>
   <WaitingForRestart ref="globalWaitingRef" />
   <UpgradeRecoveryDialog />
+  <v-dialog
+    v-if="activePluginReview"
+    :key="activePluginReview.review.token"
+    :model-value="true"
+    max-width="540"
+    scrollable
+    aria-labelledby="install-title"
+    @update:model-value="activePluginReview.decide(false)"
+  >
+    <PluginInstallReview
+      :review="activePluginReview.review"
+      @decide="activePluginReview.decide"
+    />
+  </v-dialog>
 
   <!-- 全局唯一 snackbar -->
   <!-- Keyed by toast: a snackbar that stays open for the next queued toast never restarts its timer. -->
@@ -28,6 +42,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useToastStore } from '@/stores/toast'
 import WaitingForRestart from '@/components/shared/WaitingForRestart.vue'
 import UpgradeRecoveryDialog from '@/components/shared/UpgradeRecoveryDialog.vue'
+import PluginInstallReview from '@/components/extension/PluginInstallReview.vue'
+import { activePluginReview } from '@/components/extension/pluginPermissions'
 
 const toastStore = useToastStore()
 const globalWaitingRef = ref(null)

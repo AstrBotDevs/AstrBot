@@ -26,6 +26,7 @@ from astrbot.core.computer.file_read_utils import (
 )
 from astrbot.core.computer.local_file_security import open_file_in_allowed_roots
 from astrbot.core.computer.process_sandbox import get_process_sandbox_status
+from astrbot.core.skills.skill_manager import SkillInfo, iter_plugin_skill_roots
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_builtin_plugin_path,
     get_astrbot_plugin_path,
@@ -114,22 +115,34 @@ class WorkspaceStorage(Protocol):
         ...
 
 
-def read_allowed_roots(root: Path) -> tuple[Path, ...]:
-    """Return local directories readable under the agent's workspace policy."""
-    plugin_skills = []
-    for plugins_root in (
-        Path(get_astrbot_plugin_path()),
-        Path(get_astrbot_builtin_plugin_path()),
-    ):
-        if plugins_root.is_dir():
-            plugin_skills.extend(
-                (plugin / "skills").resolve(strict=False)
-                for plugin in plugins_root.iterdir()
-                if plugin.is_dir() and (plugin / "skills").is_dir()
-            )
+def read_allowed_roots(
+    root: Path, plugin_skills: list[SkillInfo] | None = None
+) -> tuple[Path, ...]:
+    """Resolve readable directories without granting access to SDK cache parents.
+
+    Args:
+        root: Local session or project directory.
+        plugin_skills: Session-authorized contributions, or None for legacy callers.
+
+    Returns:
+        Readable roots for file tools and sandboxed local execution.
+    """
+    skill_roots = [
+        directory.resolve(strict=False)
+        for _, _, directory in iter_plugin_skill_roots(
+            Path(get_astrbot_plugin_path()), plugin_skills
+        )
+    ]
+    builtin = Path(get_astrbot_builtin_plugin_path())
+    if builtin.is_dir():
+        skill_roots.extend(
+            (plugin / "skills").resolve(strict=False)
+            for plugin in builtin.iterdir()
+            if plugin.is_dir() and (plugin / "skills").is_dir()
+        )
     return (
         Path(get_astrbot_skills_path()).resolve(strict=False),
-        *plugin_skills,
+        *skill_roots,
         *write_allowed_roots(root),
     )
 
@@ -254,6 +267,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
         root: Trusted workspace directory.
         restricted: Enforce allowed roots and descriptor-based access.
         include_agent_roots: Grant the agent's Skills and temporary directories.
+        plugin_skills: Session-authorized plugin Skill contributions.
         include_installed_skills: Allow updates to installed Skills in agent mode.
         component: Local filesystem component, independent of execution sessions.
     """
@@ -264,6 +278,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
         *,
         restricted: bool = True,
         include_agent_roots: bool = False,
+        plugin_skills: list[SkillInfo] | None = None,
         include_installed_skills: bool = False,
         component: FileSystemComponent | None = None,
     ) -> None:
@@ -275,6 +290,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
         self.root = root.resolve(strict=False)
         self.restricted = restricted
         self._include_agent_roots = include_agent_roots
+        self._plugin_skills = plugin_skills
         self._include_installed_skills = include_installed_skills
 
     def _roots(self, *, write: bool) -> tuple[Path, ...]:
@@ -284,7 +300,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
             return write_allowed_roots(
                 self.root, include_installed_skills=self._include_installed_skills
             )
-        return read_allowed_roots(self.root)
+        return read_allowed_roots(self.root, self._plugin_skills)
 
     def _checked_path(self, path: str, roots: tuple[Path, ...], *, write: bool) -> Path:
         candidate = Path(super().resolve(path)).expanduser()

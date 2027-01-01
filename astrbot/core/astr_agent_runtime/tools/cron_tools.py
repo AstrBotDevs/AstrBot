@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -7,10 +8,10 @@ from pydantic.dataclasses import dataclass
 
 from astrbot import logger
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.agent.runtime import get_agent_permissions
+from astrbot.core.agent.runtime import PrincipalType, get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.cron.manager import CronJobSchedulingError
+from astrbot.core.cron.manager import CronJobSchedulingError, job_principal
 from astrbot.core.platform.message_type import MessageType
 
 
@@ -30,15 +31,6 @@ def _extract_job_sender(job: Any) -> str | None:
     return str(sender_id) if sender_id is not None else None
 
 
-def _job_belongs_to_current_sender(
-    job: Any, current_umo: str, current_sender_id: str
-) -> bool:
-    return (
-        _extract_job_session(job) == current_umo
-        and _extract_job_sender(job) == current_sender_id
-    )
-
-
 def _parse_run_at(run_at: Any) -> datetime | None:
     if run_at in (None, ""):
         return None
@@ -54,7 +46,8 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
         "Use action='edit' to update an existing task. "
         "Use action='list' to inspect existing tasks. "
         "Use action='delete' to remove a task by job_id. "
-        "Group members can list all tasks in the current group, including their creators. "
+        "SDK plugins can list and manage only their own tasks in the current chat. "
+        "Group members can list the group's shared tasks, including their creators. "
         "Regular members can edit or delete their own tasks. "
         "AstrBot admins can edit or delete any task in the current group."
     )
@@ -104,6 +97,8 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             return "error: cron manager is not available."
 
         action = str(kwargs.get("action") or "").strip().lower()
+        permissions = get_agent_permissions(context)
+        principal = permissions.principal
         if action == "create":
             cron_expression = kwargs.get("cron_expression")
             run_at = kwargs.get("run_at")
@@ -132,8 +127,10 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 "sender_id": context.context.event.get_sender_id(),
                 "note": note,
                 "origin": "tool",
-                "allow_admin_role": get_agent_permissions(context).is_admin,
+                "allow_admin_role": permissions.is_admin,
             }
+            if principal is not None:
+                payload["principal"] = asdict(principal)
 
             tz_name = str(
                 context.context.context.get_config(
@@ -194,7 +191,6 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
 
         event = context.context.event
         current_umo = event.unified_msg_origin
-        current_sender_id = str(event.get_sender_id())
         if action in ("edit", "delete"):
             job_id = kwargs.get("job_id")
             if not job_id:
@@ -209,12 +205,12 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             if not job:
                 return f"error: cron job {job_id} not found."
             same_session = _extract_job_session(job) == current_umo
-            can_manage = _job_belongs_to_current_sender(
-                job, current_umo, current_sender_id
-            ) or (
-                same_session
-                and event.get_message_type() == MessageType.GROUP_MESSAGE
-                and event.is_admin()
+            can_manage = same_session and (
+                job_principal(job) == principal
+                or (
+                    permissions.is_admin
+                    and event.get_message_type() == MessageType.GROUP_MESSAGE
+                )
             )
             if not can_manage:
                 if same_session and not _extract_job_sender(job):
@@ -289,28 +285,23 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
         if action == "list":
             all_jobs = await cron_mgr.list_jobs()
             is_group = event.get_message_type() == MessageType.GROUP_MESSAGE
-            jobs = [
-                job
-                for job in all_jobs
-                if _job_belongs_to_current_sender(job, current_umo, current_sender_id)
-                or (is_group and _extract_job_session(job) == current_umo)
-            ]
-            # Private chats retain sender isolation. Explain hidden tasks so
-            # the agent does not mistake a filtered list for a missing task.
+            jobs = []
             hidden_note = ""
-            if not is_group:
-                for job in all_jobs:
-                    if _extract_job_session(job) != current_umo:
-                        continue
-                    if _job_belongs_to_current_sender(
-                        job, current_umo, current_sender_id
-                    ):
-                        continue
+            for job in all_jobs:
+                if _extract_job_session(job) != current_umo:
+                    continue
+                owner = job_principal(job)
+                if owner == principal or (
+                    is_group
+                    and permissions.scope_principal is None
+                    and (owner.type != PrincipalType.PLUGIN or permissions.is_admin)
+                ):
+                    jobs.append(job)
+                elif not is_group and permissions.scope_principal is None:
                     hidden_note = (
                         "\n\nNote: tasks in this chat that were not created by you "
                         "are not listed here. Only their creators can edit or delete them."
                     )
-                    break
             if not jobs:
                 return "No cron jobs found." + hidden_note
             tz_name = str(
@@ -346,7 +337,13 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                     f"next={next_run}"
                 )
                 if is_group:
-                    line += f" | creator={_extract_job_sender(j) or 'unknown'}"
+                    owner = job_principal(j)
+                    creator = (
+                        f"plugin:{owner.id}"
+                        if owner.type == PrincipalType.PLUGIN
+                        else _extract_job_sender(j)
+                    )
+                    line += f" | creator={creator or 'unknown'}"
                 lines.append(line)
             return "\n".join(lines) + hidden_note
 

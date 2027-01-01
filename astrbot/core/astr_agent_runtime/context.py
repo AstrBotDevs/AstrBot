@@ -4,11 +4,11 @@ from pydantic.dataclasses import dataclass
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import (
     AgentPermissions,
-    AgentRuntime,
     AgentSessionRef,
-    AgentTurn,
 )
 from astrbot.core.agent.tool import ToolSet
+from astrbot.core.agent_chat import ActiveChat
+from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.computer import Computer
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.skills.skill_manager import SkillInfo
@@ -33,12 +33,12 @@ class AstrAgentContext:
     """Core-authorized plugin skills available for delegation."""
     agent_session: AgentSessionRef | None = None
     """The current agent's runtime address, retained when it delegates work."""
-    _runtime: AgentRuntime | None = None
-    """Internal owner used by native delegation tools."""
+    _subagents: SubAgentService | None = None
+    """Host delegation service available to authorized tools."""
     send_to_user: bool = True
     """Whether runtime-managed tools may deliver messages to platforms."""
-    _output_turn: AgentTurn | None = None
-    """Turn collecting prepared tool output, retained across native handoffs."""
+    _output_chat: ActiveChat | None = None
+    """Core delivery policy collecting prepared tool output, retained across native handoffs."""
 
     @property
     def computer(self) -> Computer:

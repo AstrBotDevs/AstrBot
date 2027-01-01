@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from astrbot.core import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.computer import Computer
@@ -100,10 +101,32 @@ def _configured_local_policy(
         allow_execution
         and role_policy.get("allow_network", defaults["allow_network"]) is True
     )
+    mode = role_policy.get("shell_command_mode", "blocklist")
+    commands = []
+    filter_error = None
+    if mode in ("blocklist", "allowlist"):
+        key = f"shell_command_{mode}"
+        commands = role_policy.get(key, defaults[key])
+        if not isinstance(commands, list) or not all(
+            isinstance(item, str) and item.strip() for item in commands
+        ):
+            filter_error = f"{key}: expected a list of non-empty strings"
+    elif mode != "none":
+        filter_error = "shell_command_mode: expected blocklist, allowlist or none"
+    if filter_error:
+        logger.warning(
+            "Invalid computer_use_local_permissions.%s.%s. Using the default shell blocklist.",
+            role,
+            filter_error,
+        )
+        mode = "blocklist"
+        commands = defaults["shell_command_blocklist"]
     return LocalPermissionPolicy(
         allow_execution=allow_execution,
         allow_network=allow_network,
         filesystem_scope=filesystem_scope,
+        shell_command_mode=mode,
+        shell_commands=tuple(item.strip() for item in commands),
     )
 
 
@@ -332,15 +355,15 @@ async def bind_computer_for_context(
     policy = local_policy or _configured_local_policy(context)
     if policy.filesystem_scope == "none":
         raise PermissionError("Local workspace access is disabled.")
-    is_admin = get_agent_permissions(context).is_admin
-    get_sender = getattr(event, "get_sender_id", None)
-    sender = get_sender() if get_sender else ""
+    permissions = get_agent_permissions(context)
+    is_admin = permissions.is_admin
+    sender = permissions.resource_owner
 
     def unchanged() -> bool:
         return (
             event.unified_msg_origin == umo
             and is_local_runtime(context)
-            and get_agent_permissions(context).is_admin == is_admin
+            and get_agent_permissions(context) == permissions
             and _configured_local_policy(context) == policy
         )
 
@@ -362,7 +385,14 @@ async def bind_computer_for_context(
             raise PermissionError(
                 "Local execution permissions changed. Retry the operation."
             )
-    access = LocalAccess(policy, umo, sender, is_admin, still_authorized)
+    access = LocalAccess(
+        policy,
+        umo,
+        sender,
+        is_admin,
+        still_authorized,
+        plugin_skills=getattr(context.context, "plugin_skills", None),
+    )
     return await bind_workspace(provider, root=root, access=access)
 
 

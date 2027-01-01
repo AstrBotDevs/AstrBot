@@ -312,10 +312,11 @@ class ShellSessionTool(FunctionTool):
                 return "Error managing shell session: local shell component is unavailable."
 
             owner_id = context.context.event.unified_msg_origin
-            requester_id = context.context.event.get_sender_id()
+            permissions = get_agent_permissions(context)
+            requester_id = permissions.resource_owner
             if not requester_id:
                 return "Error managing shell session: sender identity is unavailable."
-            requester_is_admin = get_agent_permissions(context).role == "admin"
+            requester_is_admin = permissions.is_admin
             if action == "list":
                 result = await sb.shell.list_sessions(
                     owner_id=owner_id,

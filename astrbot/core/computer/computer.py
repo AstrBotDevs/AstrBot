@@ -93,7 +93,7 @@ class Computer:
             "filesystem_scope": policy.filesystem_scope,
         }
         if policy.filesystem_scope == "workspace":
-            options["readable_roots"] = read_allowed_roots(root)
+            options["readable_roots"] = read_allowed_roots(root, access.plugin_skills)
             options["writable_roots"] = write_allowed_roots(
                 root, include_installed_skills=access.creator_is_admin
             )
@@ -156,6 +156,8 @@ class Computer:
             creator_id=access.creator_id,
             creator_is_admin=access.creator_is_admin,
             permission_check=access.permission_check,
+            command_mode=access.policy.shell_command_mode,
+            commands=access.policy.shell_commands,
             env=dict(env or {}),
             timeout=min(timeout or 300, 300)
             if access.policy.requires_sandbox

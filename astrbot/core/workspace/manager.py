@@ -59,6 +59,7 @@ async def bind_workspace(
             root,
             restricted=access.policy.filesystem_scope == "workspace",
             include_agent_roots=True,
+            plugin_skills=access.plugin_skills,
             include_installed_skills=access.creator_is_admin,
         )
         workspace = Workspace(storage)

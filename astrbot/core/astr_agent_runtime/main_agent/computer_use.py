@@ -73,8 +73,9 @@ def _build_local_mode_prompt() -> str:
         f"Current operating system: {system_name}. "
         f"{shell_hint} "
         "Local shell commands automatically return a managed session when they "
-        "outlive the initial wait. Use `astrbot_shell_session` to list, poll, "
-        "write raw text or complete lines to, interrupt, or terminate those sessions. "
+        "outlive the initial wait. Manage those sessions with `astrbot_shell_session`; "
+        "its actions are `list`, `poll`, `write`, `write_line`, `interrupt`, and "
+        "`terminate`. "
         "Use its `write_line` action for line-oriented programs so the session receives "
         "a real line feed. Do not add `&`, `nohup`, or another detachment wrapper for "
         "ordinary long-running commands."
@@ -210,10 +211,11 @@ async def apply_computer_use(
             agent_context.event, plugin_context, config.computer_use_runtime
         )
     if runtime_prompt:
-        req.system_prompt += (
+        req._set_core_section(
+            "computer_use",
             f'\n<execution_environment runtime="{config.computer_use_runtime}">\n'
             f"{runtime_prompt.strip()}\n"
-            "</execution_environment>\n"
+            "</execution_environment>\n",
         )
 
 

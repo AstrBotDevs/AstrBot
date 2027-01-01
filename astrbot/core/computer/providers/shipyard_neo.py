@@ -5,7 +5,8 @@ import shlex
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-from astrbot.core import logger, sp
+from astrbot.core import logger
+from astrbot.core.storage import sp
 
 from ..base import ComputerBooter
 from ..components import (
@@ -18,7 +19,7 @@ from .shell_background import build_detached_shell_command
 from .shipyard_search_file_util import search_files_via_shell
 
 try:
-    from shipyard_neo import BayClient, CargoFileNotFoundError
+    from shipyard_neo import BayClient
     from shipyard_neo.sandbox import Sandbox
 except ImportError:
     logger.warning(
@@ -86,8 +87,10 @@ class NeoPythonComponent(PythonComponent):
 
         output_text = payload.get("output", "") or ""
         error_text = payload.get("error", "") or ""
-        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-        rich_output = data.get("output") if isinstance(data.get("output"), dict) else {}
+        data = payload.get("data")
+        rich_output = data.get("output") if isinstance(data, dict) else None
+        if not isinstance(rich_output, dict):
+            rich_output = {}
         if not isinstance(rich_output.get("images"), list):
             rich_output["images"] = []
         if "text" not in rich_output:
@@ -281,6 +284,8 @@ class NeoFileSystemComponent(FileSystemComponent):
         return {"success": True, "path": rel_path}
 
     async def delete_file(self, path: str) -> dict[str, Any]:
+        from shipyard_neo.errors import CargoFileNotFoundError
+
         rel_path = _normalize_neo_path(path)
         try:
             await self._sandbox.filesystem.delete(rel_path)
