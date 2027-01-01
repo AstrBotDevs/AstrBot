@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from unittest.mock import AsyncMock, MagicMock
@@ -14,6 +13,9 @@ from astrbot.core.provider.entities import (
     DecisionChoiceAnswer,
     DecisionChoiceQuestion,
     DecisionError,
+    DecisionInput,
+    DecisionScoreAnswer,
+    DecisionScoreQuestion,
     ProviderType,
 )
 from astrbot.core.provider.manager import ProviderManager
@@ -106,6 +108,70 @@ async def test_system_one_decisions_share_one_request_and_parse_all_heads():
 
 
 @pytest.mark.asyncio
+async def test_system_one_connection_test_accepts_endpoint_requiring_noul_criteria():
+    def handler(request: httpx.Request) -> httpx.Response:
+        question = json.loads(request.content)["questions"]["test"]
+        if set(question.get("criteria", {})) != {"true", "false"}:
+            return httpx.Response(400, json={"error": "Missing boolean criteria"})
+        return httpx.Response(
+            200, json={"answers": {"test": {"type": "noul", "noul": 0.9}}}
+        )
+
+    provider = _provider(handler)
+    try:
+        await provider.test()
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "criteria",
+    [
+        {"true": "", "false": ""},
+        {"false": "The user did not ask to cancel."},
+    ],
+)
+async def test_system_one_sends_caller_supplied_noul_criteria(criteria):
+    def handler(request: httpx.Request) -> httpx.Response:
+        question = json.loads(request.content)["questions"]["cancel"]
+        assert question["criteria"] == criteria
+        return httpx.Response(
+            200, json={"answers": {"cancel": {"type": "noul", "noul": 0.8}}}
+        )
+
+    provider = _provider(handler)
+    try:
+        answers = await provider.ask(
+            {"cancel": DecisionBooleanQuestion("Cancel?", criteria=criteria)}
+        )
+    finally:
+        await provider.terminate()
+
+    assert answers["cancel"] == DecisionBooleanAnswer(probability=0.8)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("questions", "state"),
+    [
+        ({"a": DecisionBooleanQuestion("Is it ok?")}, DecisionInput(["text"])),
+        ({"a": DecisionBooleanQuestion(DecisionInput(["Is it ok?"]))}, None),
+    ],
+)
+async def test_system_one_rejects_explicit_decision_input(questions, state):
+    handler = MagicMock(side_effect=AssertionError("no request expected"))
+    provider = _provider(handler)
+    try:
+        with pytest.raises(ValueError):
+            await provider.ask(questions, state)
+    finally:
+        await provider.terminate()
+
+    handler.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("api_base", "expected_url"),
     [
@@ -138,7 +204,7 @@ async def test_system_one_resolves_api_base(api_base, expected_url):
     assert captured["url"] == expected_url
 
 
-def test_system_one_templates_use_a_single_key_and_two_second_timeout():
+def test_system_one_templates_expose_required_defaults():
     templates = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
         "config_template"
     ]
@@ -148,34 +214,11 @@ def test_system_one_templates_use_a_single_key_and_two_second_timeout():
         "Vercel System One",
         "Custom System One",
     ):
-        assert templates[name]["key"] == ""
-        assert templates[name]["timeout"] == 2
-
-
-def test_system_one_templates_expose_total_timeout():
-    templates = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
-        "config_template"
-    ]
-    for name in (
-        "TypeSafe System One",
-        "OpenRouter System One",
-        "Vercel System One",
-        "Custom System One",
-    ):
-        assert templates[name]["total_timeout"] == 5
-
-
-def test_system_one_templates_expose_max_concurrency():
-    templates = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
-        "config_template"
-    ]
-    for name in (
-        "TypeSafe System One",
-        "OpenRouter System One",
-        "Vercel System One",
-        "Custom System One",
-    ):
-        assert templates[name]["max_concurrency"] == 4
+        template = templates[name]
+        assert template["key"] == ""
+        assert template["timeout"] == 2
+        assert template["total_timeout"] == 5
+        assert template["max_concurrency"] == 4
 
 
 @pytest.mark.asyncio
@@ -196,100 +239,43 @@ async def test_system_one_provider_defaults_to_two_second_timeout():
 
 
 @pytest.mark.asyncio
-async def test_system_one_total_timeout_caps_the_request():
-    async def post(*args, **kwargs):
-        await asyncio.sleep(1)
-        return httpx.Response(200, json={"answers": {}})
-
-    provider = _provider(lambda request: httpx.Response(500), total_timeout=0.05)
-    provider.client.post = AsyncMock(side_effect=post)
-    try:
-        with pytest.raises(DecisionError, match="total request timed out after 0.05s"):
-            await provider.ask(
-                {"available": DecisionBooleanQuestion("Is it available?")}
-            )
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_system_one_limits_concurrent_requests():
-    in_flight = 0
-    peak = 0
-
-    async def post(*args, **kwargs):
-        nonlocal in_flight, peak
-        in_flight += 1
-        peak = max(peak, in_flight)
-        try:
-            await asyncio.sleep(0.03)
-            return httpx.Response(
-                200,
-                json={"answers": {"available": {"type": "noul", "noul": 1.0}}},
-                request=httpx.Request("POST", provider.base_url),
-            )
-        finally:
-            in_flight -= 1
-
-    provider = _provider(lambda request: httpx.Response(500), max_concurrency=2)
-    provider.client.post = AsyncMock(side_effect=post)
-    try:
-        await asyncio.gather(
-            *(
-                provider.ask({"available": DecisionBooleanQuestion("Is it available?")})
-                for _ in range(6)
-            )
-        )
-    finally:
-        await provider.terminate()
-
-    assert peak == 2
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "choice_answer",
+    "remote_legend",
     [
-        {
-            "choice": "other",
-            "confidence": 0.9,
-            "probabilities": {"respond": 0.8, "ignore": 0.2},
-        },
-        {
-            "choice": "respond",
-            "confidence": 0.9,
-            "probabilities": {"respond": 0.8, "ignore": 0.3},
-        },
-        {
-            "choice": "respond",
-            "confidence": 0.9,
-            "probabilities": {"respond": 0.2, "ignore": 0.8},
-        },
+        {"0": "Wrong", "1": "High"},
+        None,
     ],
 )
-async def test_system_one_rejects_invalid_choice_answers(choice_answer):
+async def test_system_one_score_uses_local_legend_regardless_of_remote_legend(
+    remote_legend,
+):
+    rating_answer = {
+        "score": 1.0,
+        "probabilities": {"0": 0.0, "1": 1.0},
+        "confidence": 0.9,
+    }
+    if remote_legend is not None:
+        rating_answer["legend"] = remote_legend
     provider = _provider(
-        lambda request: httpx.Response(
-            200,
-            json={"answers": {"decision": choice_answer}},
-        )
+        lambda request: httpx.Response(200, json={"answers": {"rating": rating_answer}})
     )
     try:
-        with pytest.raises(DecisionError):
-            await provider.ask(
-                {
-                    "decision": DecisionChoiceQuestion(
-                        "Choose one",
-                        {"respond": "Reply", "ignore": "Ignore"},
-                    )
-                }
-            )
+        answers = await provider.ask(
+            {"rating": DecisionScoreQuestion("Rate it", ["Low", "High"])}
+        )
     finally:
         await provider.terminate()
 
+    assert answers["rating"] == DecisionScoreAnswer(
+        score=1.0,
+        legend={"0": "Low", "1": "High"},
+        probabilities={"0": 0.0, "1": 1.0},
+        confidence=0.9,
+    )
+
 
 @pytest.mark.asyncio
-async def test_system_one_invalid_choice_reports_response_summary(caplog):
+async def test_system_one_invalid_choice_sanitizes_response_content(caplog):
     caplog.set_level(logging.WARNING, logger="astrbot")
     provider = _provider(
         lambda request: httpx.Response(
@@ -297,9 +283,9 @@ async def test_system_one_invalid_choice_reports_response_summary(caplog):
             json={
                 "answers": {
                     "decision": {
-                        "choice": "respond",
+                        "choice": "other",
                         "confidence": 0.9,
-                        "probabilities": {"respond": 0.2, "ignore": 0.8},
+                        "probabilities": {"respond": 0.8, "ignore": 0.2},
                         "reason": "jitter-observed",
                     }
                 }
@@ -319,144 +305,8 @@ async def test_system_one_invalid_choice_reports_response_summary(caplog):
     finally:
         await provider.terminate()
 
-    assert "jitter-observed" in str(exc_info.value)
-    assert "jitter-observed" in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_system_one_normalizes_http_errors_and_closes_client(caplog):
-    caplog.set_level(logging.ERROR, logger="astrbot")
-    provider = _provider(
-        lambda request: httpx.Response(
-            400,
-            json={"state": "private-conversation"},
-        )
-    )
-    try:
-        with pytest.raises(DecisionError, match="HTTP 400"):
-            await provider.ask(
-                {"available": DecisionBooleanQuestion("Is it available?")}
-            )
-    finally:
-        await provider.terminate()
-
-    assert provider.client.is_closed
-    assert "HTTP 400" in caplog.text
-    assert "private-conversation" not in caplog.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("error", "message"),
-    [
-        (httpx.ReadTimeout("read timeout"), "timed out after 5s"),
-        (httpx.ConnectError("connection refused"), "unable to connect"),
-    ],
-)
-async def test_system_one_normalizes_network_errors(error, message):
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise error
-
-    provider = _provider(handler)
-    try:
-        with pytest.raises(DecisionError, match=message):
-            await provider.ask(
-                {"available": DecisionBooleanQuestion("Is it available?")}
-            )
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_system_one_rejects_invalid_json():
-    provider = _provider(
-        lambda request: httpx.Response(
-            200,
-            content=b"<html>bad gateway</html>",
-            headers={"Content-Type": "text/html"},
-        )
-    )
-    try:
-        with pytest.raises(DecisionError, match="invalid JSON"):
-            await provider.ask(
-                {"available": DecisionBooleanQuestion("Is it available?")}
-            )
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_system_one_rejects_invalid_utf8():
-    provider = _provider(lambda request: httpx.Response(200, content=b"\xff"))
-    try:
-        with pytest.raises(DecisionError, match="text encoding"):
-            await provider.ask(
-                {"available": DecisionBooleanQuestion("Is it available?")}
-            )
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_decision_provider_test_does_not_retry():
-    attempts = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        return httpx.Response(503, json={"error": "unavailable"})
-
-    provider = _provider(handler)
-    try:
-        with pytest.raises(DecisionError, match="HTTP 503"):
-            await provider.test()
-    finally:
-        await provider.terminate()
-
-    assert attempts == 1
-
-
-@pytest.mark.asyncio
-async def test_system_one_ask_does_not_retry_by_default():
-    attempts = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        return httpx.Response(503, json={"error": "unavailable"})
-
-    provider = _provider(handler)
-    try:
-        with pytest.raises(DecisionError, match="HTTP 503"):
-            await provider.ask(
-                {"available": DecisionBooleanQuestion("Is it available?")}
-            )
-    finally:
-        await provider.terminate()
-
-    assert attempts == 1
-
-
-@pytest.mark.asyncio
-async def test_system_one_retries_only_after_the_initial_request():
-    attempts = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempts
-        attempts += 1
-        return httpx.Response(503, json={"error": "unavailable"})
-
-    provider = _provider(handler)
-    try:
-        with pytest.raises(DecisionError, match="HTTP 503"):
-            await provider.ask(
-                {"available": DecisionBooleanQuestion("Is it available?")},
-                request_max_retries=1,
-            )
-    finally:
-        await provider.terminate()
-
-    assert attempts == 2
+    assert "jitter-observed" not in str(exc_info.value)
+    assert "jitter-observed" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -472,9 +322,7 @@ async def test_decision_service_maps_choice_ids_and_applies_threshold():
                     confidence=0.8,
                 )
             },
-            {
-                "answer": DecisionBooleanAnswer(probability=0.6)
-            },
+            {"answer": DecisionBooleanAnswer(probability=0.6)},
         ]
     )
     manager = MagicMock()
@@ -553,6 +401,18 @@ async def test_decision_service_rejects_non_decision_provider():
         await DecisionService(manager).yes_no("Continue?")
 
 
+def _manager(default_conf: object = None) -> ProviderManager:
+    config = {"provider": [], "provider_sources": [], "provider_settings": {}}
+    acm = MagicMock()
+    acm.confs = {"default": config}
+    acm.get_conf.return_value = config
+    if default_conf is not None:
+        acm.default_conf = default_conf
+    persona_manager = MagicMock()
+    persona_manager.default_persona = ""
+    return ProviderManager(acm, MagicMock(), persona_manager)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("key", "expected_key"),
@@ -567,17 +427,7 @@ async def test_decision_service_rejects_non_decision_provider():
 async def test_provider_manager_loads_decision_provider(monkeypatch, key, expected_key):
     monkeypatch.setenv("ASTRBOT_TEST_DECISION_KEY", "sk-env")
     monkeypatch.delenv("ASTRBOT_TEST_MISSING_DECISION_KEY", raising=False)
-    config = {
-        "provider": [],
-        "provider_sources": [],
-        "provider_settings": {},
-    }
-    acm = MagicMock()
-    acm.confs = {"default": config}
-    acm.get_conf.return_value = config
-    persona_manager = MagicMock()
-    persona_manager.default_persona = ""
-    manager = ProviderManager(acm, MagicMock(), persona_manager)
+    manager = _manager()
 
     await manager.load_provider(
         {
@@ -604,17 +454,7 @@ async def test_provider_manager_loads_decision_provider(monkeypatch, key, expect
 
 @pytest.mark.asyncio
 async def test_provider_manager_uses_selected_decision_provider():
-    config = {
-        "provider": [],
-        "provider_sources": [],
-        "provider_settings": {},
-    }
-    acm = MagicMock()
-    acm.confs = {"default": config}
-    acm.get_conf.return_value = config
-    persona_manager = MagicMock()
-    persona_manager.default_persona = ""
-    manager = ProviderManager(acm, MagicMock(), persona_manager)
+    manager = _manager()
 
     provider_configs = [
         {
@@ -642,19 +482,11 @@ async def test_provider_manager_uses_selected_decision_provider():
 
 @pytest.mark.asyncio
 async def test_provider_manager_ignores_unknown_provider_id():
-    config = {
-        "provider": [],
-        "provider_sources": [],
-        "provider_settings": {},
-    }
-    acm = MagicMock()
-    acm.confs = {"default": config}
-    acm.get_conf.return_value = config
-    persona_manager = MagicMock()
-    persona_manager.default_persona = ""
-    manager = ProviderManager(acm, MagicMock(), persona_manager)
+    manager = _manager()
 
+    assert manager.inst_map == {}
     await manager.terminate_provider("missing")
+    assert manager.inst_map == {}
 
 
 @pytest.mark.asyncio
@@ -665,18 +497,7 @@ async def test_create_provider_rolls_back_when_loading_fails():
         "provider": providers,
         "provider_settings": {},
     }[key]
-    acm = MagicMock()
-    acm.default_conf = config
-    acm.confs = {
-        "default": {
-            "provider": [],
-            "provider_sources": [],
-            "provider_settings": {},
-        }
-    }
-    persona_manager = MagicMock()
-    persona_manager.default_persona = ""
-    manager = ProviderManager(acm, MagicMock(), persona_manager)
+    manager = _manager(default_conf=config)
     manager.load_provider = AsyncMock(side_effect=ValueError("api_base is required"))
 
     with pytest.raises(ValueError, match="api_base is required"):

@@ -23,29 +23,10 @@
                 </button>
             </nav>
 
-            <main class="settings-main">
-                <v-slide-y-reverse-transition>
-                    <div v-if="systemConfigRestartRequired" class="system-config-restart-bar" role="status">
-                        <div class="system-config-restart-bar__inner">
-                            <div class="system-config-restart-bar__message">
-                                <v-icon size="18">mdi-alert-circle</v-icon>
-                                <span>{{ tm('systemConfig.restartRequired') }}</span>
-                            </div>
-                            <v-btn
-                                size="small"
-                                variant="tonal"
-                                class="system-config-restart-bar__button"
-                                @click="restartAstrBot"
-                            >
-                                <v-icon class="mr-1" size="17">mdi-restart</v-icon>
-                                {{ tm('system.restart.button') }}
-                            </v-btn>
-                        </div>
-                    </div>
-                </v-slide-y-reverse-transition>
-
+            <main class="settings-main pe-3" :class="{ 'has-feedback': showSettingsBar }">
+            <v-form ref="systemConfigForm" @submit.prevent>
                 <v-progress-linear
-                    v-if="systemConfigLoading || systemConfigSaving"
+                    v-if="systemConfigLoading"
                     indeterminate
                     color="primary"
                     class="mb-4"
@@ -62,7 +43,6 @@
                                 :key="group.key"
                                 class="system-config-group config-form"
                                 :class="{ 'system-config-group--with-cleanup': group.key === 'tempStorage' }"
-                                @focusout.capture="scheduleSystemConfigAutoSave"
                             >
                                 <div class="system-config-group__heading">
                                     <div class="system-config-group__title">{{ group.title }}</div>
@@ -82,6 +62,7 @@
                                     :metadata="group.metadata"
                                     :iterable="systemConfigData"
                                     :metadata-key="group.key"
+                                    :modified-keys="modifiedKeys"
                                 />
                                 <StorageCleanupPanel
                                     v-if="group.key === 'tempStorage'"
@@ -98,6 +79,23 @@
                     </div>
                     <div class="settings-section__content">
                         <div class="settings-list-card">
+                            <div class="settings-item">
+                                <div class="settings-item__label">
+                                    <div class="settings-item__title">{{ tm('chatNavigation.title') }}</div>
+                                    <div class="settings-item__subtitle">{{ tm('chatNavigation.subtitle') }}</div>
+                                </div>
+                                <div class="settings-item__control">
+                                    <v-switch
+                                        :model-value="customizer.chatNavigationInSidebar"
+                                        @update:model-value="customizer.SET_CHAT_NAVIGATION_IN_SIDEBAR(Boolean($event))"
+                                        :aria-label="tm('chatNavigation.title')"
+                                        color="primary"
+                                        inset
+                                        hide-details
+                                        density="compact"
+                                    />
+                                </div>
+                            </div>
                             <div class="settings-item settings-item--color">
                                 <div class="settings-item__label">
                                     <div class="settings-item__title">{{ tm('theme.customize.title') }}</div>
@@ -143,13 +141,13 @@
                                 v-for="group in networkSystemConfigGroups"
                                 :key="group.key"
                                 class="system-config-group config-form"
-                                @focusout.capture="scheduleSystemConfigAutoSave"
                             >
                                 <div class="system-config-group__title">{{ group.title }}</div>
                                 <AstrBotConfigV4
                                     :metadata="group.metadata"
                                     :iterable="systemConfigData"
                                     :metadata-key="group.key"
+                                    :modified-keys="modifiedKeys"
                                 />
                             </div>
                         </template>
@@ -157,7 +155,7 @@
                         <div class="settings-list-card">
                             <div class="settings-item settings-item--stack settings-item--proxy">
                                 <div class="settings-item__label">
-                                    <div class="settings-item__title">{{ tm('network.pypiMirror.title') }}</div>
+                                    <div class="settings-item__title" :class="{ modified: modifiedKeys.has('pypi_index_url') }">{{ tm('network.pypiMirror.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('network.pypiMirror.subtitle') }}</div>
                                 </div>
                                 <div class="settings-item__control settings-item__control--proxy">
@@ -190,13 +188,13 @@
                                 v-for="group in securitySystemConfigGroups"
                                 :key="group.key"
                                 class="system-config-group config-form"
-                                @focusout.capture="scheduleSystemConfigAutoSave"
                             >
                                 <div class="system-config-group__title">{{ group.title }}</div>
                                 <AstrBotConfigV4
                                     :metadata="group.metadata"
                                     :iterable="systemConfigData"
                                     :metadata-key="group.key"
+                                    :modified-keys="modifiedKeys"
                                 />
                             </div>
                         </template>
@@ -209,6 +207,18 @@
                     </div>
                     <div class="settings-section__content">
                         <div class="settings-list-card">
+                            <div class="settings-item">
+                                <div class="settings-item__label">
+                                    <div class="settings-item__title">{{ tm('system.onboarding.title') }}</div>
+                                    <div class="settings-item__subtitle">{{ tm('system.onboarding.subtitle') }}</div>
+                                </div>
+                                <div class="settings-item__control">
+                                    <v-btn color="primary" variant="tonal" prepend-icon="mdi-restart" to="/chat/onboarding">
+                                        {{ tm('system.onboarding.button') }}
+                                    </v-btn>
+                                </div>
+                            </div>
+
                             <div class="settings-item">
                                 <div class="settings-item__label">
                                     <div class="settings-item__title">{{ tm('system.backup.title') }}</div>
@@ -238,7 +248,7 @@
                                     <div class="settings-item__subtitle">{{ tm('system.restart.subtitle') }}</div>
                                 </div>
                                 <div class="settings-item__control">
-                                    <v-btn color="error" variant="tonal" @click="restartAstrBot">
+                                    <v-btn color="error" variant="tonal" :disabled="systemConfigHasChanges || systemConfigSaving" @click="restartAstrBot">
                                         <v-icon class="mr-2">mdi-restart</v-icon>
                                         {{ tm('system.restart.button') }}
                                     </v-btn>
@@ -479,25 +489,75 @@
                         </div>
                     </div>
                 </section>
+            </v-form>
             </main>
+
+            <div class="settings-feedback">
+                <v-slide-y-reverse-transition>
+                    <div v-if="showSettingsBar" class="settings-bar" :class="{ 'settings-bar--saved': recentlySaved && !systemConfigHasChanges }">
+                        <template v-if="systemConfigHasChanges || systemConfigSaving">
+                            <div class="settings-bar__status" role="status" :class="{ 'text-error': saveError }">
+                                <v-icon v-if="saveError" size="20">mdi-alert-circle-outline</v-icon>
+                                <span v-else class="settings-bar__dot"></span>
+                                {{ saveError || (systemConfigSaving ? tm('systemConfig.saving') : tm('systemConfig.unsaved', { count: modifiedKeys.size })) }}
+                            </div>
+                            <div class="settings-bar__actions">
+                                <v-btn variant="text" :disabled="systemConfigSaving" @click="discardChanges">
+                                    {{ tm('systemConfig.discard') }}
+                                </v-btn>
+                                <v-btn color="primary" variant="flat" :loading="systemConfigSaving"
+                                    aria-keyshortcuts="Control+S Meta+S" @click="saveSystemConfig()">
+                                    {{ tm('systemConfig.save') }}
+                                    <kbd aria-hidden="true">{{ saveShortcut }}</kbd>
+                                </v-btn>
+                            </div>
+                        </template>
+                        <div v-else-if="recentlySaved" class="settings-bar__status" role="status">
+                            <v-icon size="20" color="success">mdi-check-circle</v-icon>
+                            {{ tm('systemConfig.messages.saveSuccess') }}
+                        </div>
+                        <template v-else>
+                            <div class="settings-bar__status" role="status">
+                                <v-icon size="20">mdi-restart</v-icon>
+                                {{ tm('systemConfig.restartRequired') }}
+                            </div>
+                            <v-btn variant="tonal" @click="restartAstrBot">{{ tm('system.restart.button') }}</v-btn>
+                        </template>
+                    </div>
+                </v-slide-y-reverse-transition>
+            </div>
         </div>
     </div>
 
+    <v-dialog :model-value="leaveDialogOpen" max-width="470" @update:model-value="finishLeave(false)">
+        <v-card class="pa-2">
+            <v-card-title class="text-wrap px-6 font-weight-bold">{{ tm('systemConfig.leaveTitle') }}</v-card-title>
+            <v-card-text>{{ tm('systemConfig.leaveMessage') }}</v-card-text>
+            <v-card-actions class="flex-wrap ga-1 px-4">
+                <v-btn @click="finishLeave(false)">{{ tm('systemConfig.keepEditing') }}</v-btn>
+                <v-spacer />
+                <v-btn color="error" @click="finishLeave(true)">{{ tm('systemConfig.leaveDiscard') }}</v-btn>
+                <v-btn color="primary" variant="flat" @click="saveSystemConfig()">{{ tm('systemConfig.save') }}</v-btn>
+            </v-card-actions>
+        </v-card>
+    </v-dialog>
     <WaitingForRestart ref="wfr" />
     <BackupDialog ref="backupDialog" />
     <ChangelogDialog v-model="changelogDialog" />
     <DashboardTwoFactorDialog
-        v-model="configSave2faDialogVisible"
+        :model-value="configSave2faDialogVisible"
+        @update:model-value="handleConfigSave2faCancel"
         :error-message="configSave2faError"
         :saving="configSave2faSaving"
         :rotation-hint="configSave2faRotationHint"
         @confirm="handleConfigSave2faConfirm"
-        @cancel="handleConfigSave2faCancel"
     />
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
+import { useSettingsDraft } from '@/composables/useSettingsDraft.mjs';
 import { apiKeyApi, systemConfigApi } from '@/api/v1';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
 import WaitingForRestart from '@/components/shared/WaitingForRestart.vue';
@@ -513,6 +573,7 @@ import { copyToClipboard } from '@/utils/clipboard';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
 import { PurpleTheme } from '@/theme/LightTheme';
+import { useCustomizerStore } from '@/stores/customizer';
 import { useToastStore } from '@/stores/toast';
 import { askForConfirmation, useConfirmDialog } from '@/utils/confirmDialog';
 
@@ -520,6 +581,7 @@ const { tm } = useModuleI18n('features/settings');
 const { tm: tmMeta } = useModuleI18n('features/config-metadata');
 const { t, locale } = useI18n();
 const toastStore = useToastStore();
+const customizer = useCustomizerStore();
 const confirmDialog = useConfirmDialog();
 const theme = useTheme();
 
@@ -572,18 +634,21 @@ const newApiKeyName = ref('');
 const newApiKeyExpiresInDays = ref(30);
 const newApiKeyScopes = ref(['bot', 'provider', 'im', 'chat', 'file']);
 const createdApiKeyPlaintext = ref('');
-const systemConfigData = ref({});
+const systemConfigForm = ref(null);
 const systemConfigMetadata = ref({});
 const systemConfigLoading = ref(false);
 const systemConfigSaving = ref(false);
-const systemConfigLastSavedSnapshot = ref('{}');
-const systemConfigRestartRequired = ref(false);
+const saveError = ref('');
+const recentlySaved = ref(false);
+let savedTimer;
+const leaveDialogOpen = ref(false);
+let resolveLeave;
+const saveShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ S' : 'Ctrl + S';
 const configSave2faDialogVisible = ref(false);
 const configSave2faError = ref('');
 const configSave2faSaving = ref(false);
 const configSave2faRotationHint = ref('');
-const configSavePendingData = ref(null);
-const systemConfigAutoSaveTimer = ref(null);
+const configSavePendingData = shallowRef(null);
 const serverUtcEpochMs = ref(null);
 const serverUtcOffsetMinutes = ref(null);
 const serverClockAnchorMs = ref(null);
@@ -696,10 +761,6 @@ const configIncludedScopes = ['bot', 'provider'];
 const sensitiveApiKeyScopes = ['config:edit_admin', 'chat:admin'];
 const previousApiKeyScopes = ref([...newApiKeyScopes.value]);
 
-const systemConfigHasChanges = computed(() => (
-    JSON.stringify(systemConfigData.value || {}) !== systemConfigLastSavedSnapshot.value
-));
-
 const timezoneTimePreview = computed(() => {
     if (
         serverUtcEpochMs.value === null ||
@@ -728,6 +789,17 @@ const timezoneTimePreview = computed(() => {
     };
 });
 
+const callbackAddressRules = [value => {
+    if (!value) return true;
+    try {
+        const url = new URL(value);
+        if (/^https?:\/\/[^?#\s]+$/i.test(value) && url.host) return true;
+    } catch {
+        // Malformed and unsupported callback URLs share one validation hint.
+    }
+    return tm('systemConfig.invalidCallback');
+}];
+
 const systemConfigGroups = computed(() => {
     const systemSection = systemConfigMetadata.value?.system_group?.metadata?.system || {};
     const systemItems = systemSection.items || {};
@@ -735,7 +807,9 @@ const systemConfigGroups = computed(() => {
         const items = {};
         itemKeys.forEach((itemKey) => {
             if (systemItems[itemKey]) {
-                items[itemKey] = systemItems[itemKey];
+                items[itemKey] = itemKey === 'callback_api_base'
+                    ? { ...systemItems[itemKey], validationRules: callbackAddressRules }
+                    : systemItems[itemKey];
             }
         });
         return {
@@ -778,12 +852,24 @@ const systemConfigGroups = computed(() => {
         ]),
         createGroup('tempStorage', [
             'temp_dir_max_size'
+        ]),
+        createGroup('usageData', [
+            'disable_metrics'
         ])
     ].filter((group) => Object.keys(group.metadata[group.key].items).length > 0);
 });
 
+const settingsDraft = useSettingsDraft(computed(() => [
+    ...systemConfigGroups.value.flatMap(group => Object.keys(group.metadata[group.key].items)),
+    'pypi_index_url'
+]));
+const { draft: systemConfigData, modifiedKeys, restartRequired } = settingsDraft;
+const systemConfigHasChanges = computed(() => modifiedKeys.value.size > 0);
+const showSettingsBar = computed(() => systemConfigHasChanges.value || systemConfigSaving.value
+    || recentlySaved.value || restartRequired.value);
+
 const generalSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
-    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage'
+    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage' || group.key === 'usageData'
 )));
 const networkSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
     group.key === 'network'
@@ -846,6 +932,15 @@ const formatDate = (value) => {
     return dt.toLocaleString();
 };
 
+const updateServerClock = (data) => {
+    const parsedServerTime = Date.parse(data.server_utc_time);
+    const parsedUtcOffset = Number(data.server_utc_offset_minutes);
+    serverUtcEpochMs.value = Number.isNaN(parsedServerTime) ? null : parsedServerTime;
+    serverUtcOffsetMinutes.value = Number.isFinite(parsedUtcOffset) ? parsedUtcOffset : null;
+    serverClockAnchorMs.value = serverUtcEpochMs.value === null ? null : performance.now();
+    serverClockTickMs.value = serverClockAnchorMs.value;
+};
+
 const loadSystemConfig = async () => {
     systemConfigLoading.value = true;
     try {
@@ -854,16 +949,10 @@ const loadSystemConfig = async () => {
             showToast(res.data.message || tm('systemConfig.messages.loadFailed'), 'error');
             return;
         }
-        systemConfigData.value = res.data.data?.config || {};
-        systemConfigMetadata.value = res.data.data?.metadata || {};
-        const parsedServerTime = Date.parse(res.data.data?.server_utc_time || '');
-        const parsedUtcOffset = Number(res.data.data?.server_utc_offset_minutes);
-        serverUtcEpochMs.value = Number.isNaN(parsedServerTime) ? null : parsedServerTime;
-        serverUtcOffsetMinutes.value = Number.isFinite(parsedUtcOffset) ? parsedUtcOffset : null;
-        serverClockAnchorMs.value = serverUtcEpochMs.value === null ? null : performance.now();
-        serverClockTickMs.value = serverClockAnchorMs.value;
-        systemConfigLastSavedSnapshot.value = JSON.stringify(systemConfigData.value || {});
-        systemConfigRestartRequired.value = false;
+        const data = res.data.data;
+        settingsDraft.load(data.config, data.restart_required);
+        systemConfigMetadata.value = data.metadata;
+        updateServerClock(data);
     } catch (error) {
         showToast(error?.response?.data?.message || tm('systemConfig.messages.loadFailed'), 'error');
     } finally {
@@ -872,92 +961,127 @@ const loadSystemConfig = async () => {
 };
 
 const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPrompt = true) => {
-    if (systemConfigSaving.value || systemConfigLoading.value) return { success: false };
-
+    if (systemConfigSaving.value || systemConfigLoading.value || !systemConfigHasChanges.value) return;
     systemConfigSaving.value = true;
-    const configPayload = JSON.parse(JSON.stringify(configOverride || systemConfigData.value || {}));
+    leaveDialogOpen.value = false;
+    saveError.value = '';
     try {
+        if (!configOverride && !(await systemConfigForm.value.validate()).valid) {
+            saveError.value = tm('systemConfig.invalid');
+            const invalid = systemConfigForm.value.$el.querySelector('.v-input--error');
+            const section = invalid?.closest('section')?.id;
+            if (section) {
+                activeSettingsSection.value = section === 'system-config' ? 'general' : section.replace('settings-', '');
+                await nextTick();
+                invalid.querySelector('input')?.focus();
+            }
+            return;
+        }
+        const configPayload = configOverride || settingsDraft.snapshot();
+        const totp = configPayload.dashboard?.totp;
+        if (modifiedKeys.value.has('dashboard.totp.enable') && totp?.enable
+            && (!totp.secret || !totp.recovery_code_hash)) {
+            activeSettingsSection.value = 'security';
+            saveError.value = tmMeta('system_group.system.dashboard.totp.setupRequiredHint');
+            return;
+        }
         const requestConfig = {
             headers,
-            validateStatus: (status) => (status >= 200 && status < 300) || status === 401
+            validateStatus: status => (status >= 200 && status < 300) || status === 401
         };
-        const res = await systemConfigApi.update(configPayload, requestConfig);
+        let res;
+        try {
+            res = await systemConfigApi.update(configPayload, requestConfig);
+        } catch (error) {
+            if (error?.response && error.response.status < 500) throw error;
+            // A dropped response can hide a committed write. Never replay it blindly.
+            const check = await systemConfigApi.get();
+            if (check.data.status !== 'ok') throw error;
+            if (!settingsDraft.wasApplied(configPayload, check.data.data.config)) throw error;
+            res = check;
+        }
 
         if (res.status === 401 && res.data?.data?.totp_required) {
+            if (!systemConfigHasChanges.value) return;
             if (allow2faPrompt && !headers['X-2FA-Code']) {
                 configSavePendingData.value = configPayload;
                 configSave2faError.value = '';
                 configSave2faRotationHint.value = getConfigSaveRotationHint(configPayload);
                 configSave2faDialogVisible.value = true;
-                return { success: false, requires2fa: true };
+                return;
             }
             configSave2faError.value = tmMeta('system_group.system.dashboard.totp.configSaveError');
             configSave2faDialogVisible.value = true;
-            return { success: false, requires2fa: true };
+            return;
         }
 
         if (res.data.status !== 'ok') {
-            showToast(res.data.message || tm('systemConfig.messages.saveFailed'), 'error');
-            return { success: false };
+            saveError.value = res.data.message || tm('systemConfig.messages.saveFailed');
+            return;
         }
 
         configSavePendingData.value = null;
         configSave2faDialogVisible.value = false;
         configSave2faError.value = '';
-        systemConfigData.value = configPayload;
-        systemConfigLastSavedSnapshot.value = JSON.stringify(configPayload);
-        serverUtcEpochMs.value = null;
-        serverUtcOffsetMinutes.value = null;
-        serverClockAnchorMs.value = null;
-        serverClockTickMs.value = null;
-        try {
-            const timeRes = await systemConfigApi.get();
-            if (timeRes.data.status === 'ok') {
-                const parsedServerTime = Date.parse(timeRes.data.data?.server_utc_time || '');
-                const parsedUtcOffset = Number(timeRes.data.data?.server_utc_offset_minutes);
-                serverUtcEpochMs.value = Number.isNaN(parsedServerTime) ? null : parsedServerTime;
-                serverUtcOffsetMinutes.value = Number.isFinite(parsedUtcOffset) ? parsedUtcOffset : null;
-                serverClockAnchorMs.value = serverUtcEpochMs.value === null ? null : performance.now();
-                serverClockTickMs.value = serverClockAnchorMs.value;
-            }
-        } catch {
-            // Keep the preview hidden until the backend time can be confirmed.
+        settingsDraft.markSaved(configPayload, res.data.data.restart_required);
+        updateServerClock(res.data.data);
+        const warning = res.data.message?.match(/⚠[\s\S]*/u);
+        if (warning) showToast(warning[0], 'warning');
+        if (!systemConfigHasChanges.value) {
+            clearTimeout(savedTimer);
+            recentlySaved.value = true;
+            savedTimer = setTimeout(() => { recentlySaved.value = false; }, 1500);
         }
-        systemConfigRestartRequired.value = true;
-        showToast(res.data.message || tm('systemConfig.messages.saveSuccess'), 'success');
-        return { success: true };
     } catch (error) {
-        showToast(error?.response?.data?.message || tm('systemConfig.messages.saveFailed'), 'error');
-        return { success: false };
+        saveError.value = error?.response?.data?.message || tm('systemConfig.messages.saveFailed');
     } finally {
         systemConfigSaving.value = false;
-    }
-};
-
-const scheduleSystemConfigAutoSave = (delay = 250) => {
-    if (systemConfigLoading.value) return;
-    if (systemConfigAutoSaveTimer.value) {
-        clearTimeout(systemConfigAutoSaveTimer.value);
-    }
-    systemConfigAutoSaveTimer.value = setTimeout(async () => {
-        systemConfigAutoSaveTimer.value = null;
-        if (!systemConfigHasChanges.value) return;
-        if (systemConfigSaving.value) {
-            scheduleSystemConfigAutoSave();
-            return;
+        if (configSave2faDialogVisible.value) {
+            if (saveError.value) configSave2faError.value = saveError.value;
+        } else {
+            finishLeave(!saveError.value && !systemConfigHasChanges.value);
         }
-        await saveSystemConfig();
-    }, delay);
+    }
 };
 
-watch(
-    systemConfigData,
-    () => {
-        if (!systemConfigHasChanges.value) return;
-        scheduleSystemConfigAutoSave(700);
-    },
-    { deep: true }
-);
+const discardChanges = () => {
+    settingsDraft.discard();
+    systemConfigForm.value.resetValidation();
+    saveError.value = '';
+};
+
+watch(modifiedKeys, () => {
+    if (!systemConfigSaving.value) saveError.value = '';
+    recentlySaved.value = false;
+}, { flush: 'sync' });
+
+const finishLeave = (allow) => {
+    leaveDialogOpen.value = false;
+    resolveLeave?.(allow);
+    resolveLeave = null;
+};
+
+onBeforeRouteLeave(() => {
+    if (configSave2faDialogVisible.value) return false;
+    if (!systemConfigSaving.value && !systemConfigHasChanges.value) return true;
+    // A second navigation supersedes the first while a save is in flight.
+    resolveLeave?.(false);
+    leaveDialogOpen.value = !systemConfigSaving.value;
+    return new Promise(resolve => { resolveLeave = resolve; });
+});
+
+const warnBeforeUnload = (event) => {
+    if (!systemConfigHasChanges.value && !systemConfigSaving.value) return;
+    event.preventDefault();
+    event.returnValue = true;
+};
+
+const handleSaveShortcut = (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's'
+        || event.altKey || event.shiftKey || event.isComposing || event.defaultPrevented) return;
+    event.preventDefault();
+    if (!document.querySelector('.v-dialog.v-overlay--active')) saveSystemConfig();
+};
 
 const getConfigSaveRotationHint = (configPayload) => {
     const postedSecret = configPayload?.dashboard?.totp?.secret;
@@ -976,7 +1100,7 @@ const handleConfigSave2faConfirm = async (payload) => {
     };
     try {
         await saveSystemConfig(
-            JSON.parse(JSON.stringify(configSavePendingData.value)),
+            configSavePendingData.value,
             headers,
             false
         );
@@ -986,13 +1110,8 @@ const handleConfigSave2faConfirm = async (payload) => {
 };
 
 const handleConfigSave2faCancel = () => {
-    if (systemConfigLastSavedSnapshot.value) {
-        try {
-            systemConfigData.value = JSON.parse(systemConfigLastSavedSnapshot.value);
-        } catch (_) {
-            // Ignore invalid snapshots.
-        }
-    }
+    if (configSave2faSaving.value) return;
+    finishLeave(false);
     configSavePendingData.value = null;
     configSave2faError.value = '';
     configSave2faDialogVisible.value = false;
@@ -1127,10 +1246,12 @@ const resetThemeColors = () => {
 };
 
 onMounted(async () => {
-    await Promise.all([loadApiKeys(), loadSystemConfig()]);
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    window.addEventListener('keydown', handleSaveShortcut);
     serverClockTimer.value = window.setInterval(() => {
         serverClockTickMs.value = performance.now();
     }, 1000);
+    await Promise.all([loadApiKeys(), loadSystemConfig()]);
     const hash = window.location.hash;
     if (hash.includes('settings-appearance')) {
         activeSettingsSection.value = 'appearance';
@@ -1152,10 +1273,9 @@ onUnmounted(() => {
         clearInterval(serverClockTimer.value);
         serverClockTimer.value = null;
     }
-    if (systemConfigAutoSaveTimer.value) {
-        clearTimeout(systemConfigAutoSaveTimer.value);
-        systemConfigAutoSaveTimer.value = null;
-    }
+    clearTimeout(savedTimer);
+    window.removeEventListener('beforeunload', warnBeforeUnload);
+    window.removeEventListener('keydown', handleSaveShortcut);
 });
 </script>
 
@@ -1187,8 +1307,8 @@ onUnmounted(() => {
 .settings-layout {
     display: grid;
     grid-template-columns: 126px minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: 34px;
+    grid-template-rows: minmax(0, 1fr) auto;
+    column-gap: 34px;
     align-items: stretch;
     flex: 1;
     min-height: 0;
@@ -1201,7 +1321,7 @@ onUnmounted(() => {
 }
 
 .settings-nav {
-    /* The fixed layout keeps navigation outside the scrolling settings pane. */
+    grid-row: 1 / -1;
     position: static;
     display: flex;
     flex-direction: column;
@@ -1220,7 +1340,7 @@ onUnmounted(() => {
     min-height: 34px;
     padding: 6px 9px 6px 12px;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-control);
     background: transparent;
     color: rgba(var(--v-theme-on-surface), 0.64);
     cursor: pointer;
@@ -1255,17 +1375,6 @@ onUnmounted(() => {
     background: rgba(var(--v-theme-on-surface), 0.07);
     color: rgb(var(--v-theme-on-surface));
     font-weight: 760;
-}
-
-.settings-nav__item--active::before {
-    position: absolute;
-    top: 8px;
-    bottom: 8px;
-    left: 0;
-    width: 2px;
-    border-radius: 999px;
-    background: rgba(var(--v-theme-on-surface), 0.52);
-    content: "";
 }
 
 .settings-nav__item--active .settings-nav__icon {
@@ -1307,7 +1416,7 @@ onUnmounted(() => {
 .settings-list-card {
     overflow: hidden;
     border: 1px solid var(--settings-border);
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-card);
     background: rgb(var(--v-theme-surface));
     box-shadow: none;
 }
@@ -1390,12 +1499,12 @@ onUnmounted(() => {
 
 .settings-item__control :deep(.v-btn) {
     min-height: 36px;
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-control);
     font-size: 0.86rem;
 }
 
 .settings-item__control :deep(.v-field) {
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-control);
     background-color: transparent;
 }
 
@@ -1449,7 +1558,7 @@ onUnmounted(() => {
     padding-bottom: 0 !important;
     overflow: hidden !important;
     border: 1px solid var(--settings-border) !important;
-    border-radius: 10px !important;
+    border-radius: var(--astrbot-radius-card) !important;
     background: rgb(var(--v-theme-surface)) !important;
     box-shadow: none !important;
 }
@@ -1490,7 +1599,7 @@ onUnmounted(() => {
 
 .api-key-panel :deep(.v-field),
 .api-key-panel :deep(.v-btn) {
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-control);
 }
 
 .api-key-panel :deep(.v-field) {
@@ -1519,7 +1628,7 @@ onUnmounted(() => {
 .api-key-scope-list {
     overflow: hidden;
     border: 1px solid var(--settings-border);
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-card);
 }
 
 .api-key-scope-item {
@@ -1596,7 +1705,7 @@ onUnmounted(() => {
     width: 100%;
     overflow-x: auto;
     border: 1px solid var(--settings-border);
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-card);
 }
 
 .settings-table-wrap :deep(.v-table) {
@@ -1649,57 +1758,99 @@ onUnmounted(() => {
     border-top-right-radius: 0;
 }
 
-.system-config-restart-bar {
-    position: fixed;
-    right: 24px;
-    bottom: 24px;
-    z-index: 30;
-    width: min(420px, calc(100vw - 48px));
-    border: 0;
-    border-radius: 12px;
-    background:
-        linear-gradient(rgba(var(--v-theme-on-surface), 0.055), rgba(var(--v-theme-on-surface), 0.055)),
-        rgba(var(--v-theme-surface), 0.74);
-    box-shadow: none;
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+.settings-main.has-feedback {
+    padding-bottom: 18px;
+    scroll-padding-bottom: 18px;
+    mask-image: linear-gradient(black calc(100% - 16px), transparent);
 }
 
-.system-config-restart-bar__inner {
+.settings-main :deep(.config-item--modified .property-name)::after,
+.settings-item__title.modified::after {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-inline-start: 8px;
+    border-radius: 50%;
+    background: rgb(var(--v-theme-primary));
+    vertical-align: middle;
+    content: "";
+}
+
+.settings-feedback {
+    grid-column: 2;
+    padding-inline-end: 12px;
+    display: flex;
+    justify-content: center;
+}
+
+.settings-bar {
+    margin: 8px 0 12px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
     width: 100%;
-    min-height: 48px;
-    padding: 8px 12px 8px 16px;
+    min-width: 0;
+    padding: 12px 14px 12px 22px;
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+    border-radius: var(--astrbot-radius-card);
+    color: rgb(var(--v-theme-on-surface));
+    background: rgb(var(--v-theme-surface));
+    box-shadow: 0 8px 26px rgba(22, 41, 64, 0.14), 0 2px 5px rgba(22, 41, 64, 0.06);
 }
 
-.system-config-restart-bar__message {
+.settings-bar__status,
+.settings-bar__actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+}
+
+.settings-bar__status {
     min-width: 0;
-    color: rgba(var(--v-theme-on-surface), 0.78);
-    font-size: 0.84rem;
-    font-weight: 560;
-    line-height: 1.35;
+    font-size: 0.9rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
 }
 
-.system-config-restart-bar__message .v-icon {
-    color: rgba(var(--v-theme-on-surface), 0.54);
+.settings-bar__dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-inline-end: 3px;
+    border-radius: 50%;
+    background: rgb(var(--v-theme-primary));
+    box-shadow: 0 0 0 4px rgba(var(--v-theme-primary), 0.12);
 }
 
-.system-config-restart-bar__button {
-    flex: 0 0 auto;
-    min-height: 32px;
-    border: 0;
-    border-radius: 9px;
-    color: rgba(var(--v-theme-on-surface), 0.76) !important;
-    background-color: rgba(var(--v-theme-on-surface), 0.1) !important;
-    box-shadow: none !important;
-    font-size: 0.82rem;
+.settings-bar .v-btn {
+    border-radius: var(--astrbot-radius-control);
+    font-size: 0.86rem;
     font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.settings-bar__actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.settings-bar kbd {
+    margin-inline-start: 10px;
+    padding: 2px 5px;
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 5px;
+    font-family: inherit;
+    font-size: 0.69rem;
+    font-weight: 500;
+    line-height: 1.1;
+}
+
+.settings-bar--saved {
+    width: fit-content;
+    padding: 12px 18px;
 }
 
 @media (max-width: 720px) {
@@ -1717,11 +1868,12 @@ onUnmounted(() => {
 
     .settings-layout {
         grid-template-columns: 1fr;
-        grid-template-rows: auto minmax(0, 1fr);
-        gap: 22px;
+        grid-template-rows: auto minmax(0, 1fr) auto;
     }
 
     .settings-nav {
+        grid-row: 1;
+        margin-bottom: 22px;
         position: static;
         flex-flow: row wrap;
         gap: 6px;
@@ -1730,8 +1882,20 @@ onUnmounted(() => {
     }
 
     .settings-nav__item {
+        /* Let the chips wrap by their content width instead of one full-width row each. */
+        flex: 0 0 auto;
+        width: auto;
+        white-space: nowrap;
         border: 1px solid var(--settings-border);
         background: rgb(var(--v-theme-surface));
+    }
+
+    .settings-nav__item--divider {
+        margin-top: 0;
+    }
+
+    .settings-nav__item--divider::after {
+        display: none;
     }
 
     .settings-item,
@@ -1768,14 +1932,35 @@ onUnmounted(() => {
         justify-content: flex-start;
     }
 
-    .system-config-restart-bar__inner {
-        align-items: center;
-        gap: 8px;
-        padding: 8px 10px 8px 12px;
+    .settings-feedback {
+        grid-column: 1;
+        grid-row: 3;
     }
 
-    .system-config-restart-bar__message {
-        font-size: 0.8rem;
+    .settings-bar {
+        margin-bottom: max(6px, env(safe-area-inset-bottom));
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 12px;
+    }
+
+    .settings-bar__status {
+        padding-inline-start: 4px;
+        font-size: 0.83rem;
+    }
+
+    .settings-bar__actions {
+        margin-inline-start: auto;
+        gap: 4px;
+    }
+
+    .settings-bar .v-btn {
+        padding: 0 10px;
+        font-size: 0.82rem;
+    }
+
+    .settings-bar kbd {
+        display: none;
     }
 }
 </style>

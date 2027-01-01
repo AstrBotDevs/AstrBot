@@ -12,6 +12,7 @@ from .star_handler import (
     register_on_agent_done,
     register_on_astrbot_loaded,
     register_on_decorating_result,
+    register_on_llm_chunk,
     register_on_llm_request,
     register_on_llm_response,
     register_on_llm_tool_respond,
@@ -24,12 +25,14 @@ from .star_handler import (
     register_permission_type,
     register_platform_adapter_type,
     register_regex,
+    register_ui_action,
 )
 
 __all__ = [
     "register_after_message_sent",
     "register_agent",
     "register_button_action",
+    "register_ui_action",
     "register_command",
     "register_command_group",
     "register_custom_filter",
@@ -39,6 +42,7 @@ __all__ = [
     "register_on_agent_done",
     "register_on_astrbot_loaded",
     "register_on_decorating_result",
+    "register_on_llm_chunk",
     "register_on_llm_request",
     "register_on_llm_response",
     "register_on_plugin_error",
