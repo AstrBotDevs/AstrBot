@@ -325,16 +325,23 @@ class ThirdPartyAgentSubStage(Stage):
                 if isinstance(part, At) and str(part.qq) == self_id
             ]
             if original.strip() == event.message_str and len(self_mentions) > 1:
-                between = "".join(
+                before = "".join(
+                    part.text
+                    for part in parts[: self_mentions[0]]
+                    if isinstance(part, Plain)
+                )
+                through = before + "".join(
                     part.text
                     for part in parts[self_mentions[0] + 1 : self_mentions[-1]]
                     if isinstance(part, Plain)
                 )
                 prefixes = [wake_prefix, consumed_provider_prefix]
-                # A wake token between two mentions isn't message content.
+                # Compare text with and without the mention span after removing
+                # prefixes from the full leading text, not from that span alone.
                 for prefix in prefixes:
-                    between = between.lstrip().removeprefix(prefix)
-                if between.strip() and (
+                    before = before.lstrip().removeprefix(prefix)
+                    through = through.lstrip().removeprefix(prefix)
+                if before.strip() != through.strip() and (
                     rendered := render_mention_body(event, prefixes)
                 ):
                     req.prompt = rendered[0]
