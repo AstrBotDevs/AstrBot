@@ -14,13 +14,22 @@ from .base import BaseChunker
 from .recursive import RecursiveCharacterChunker
 
 _MAX_TABLE_CELLS = 4096
-_LINE_BREAK = re.compile(r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]")
+_LINE_ENDINGS = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+_LINE_BREAK = re.compile(r"\r\n|[" + _LINE_ENDINGS + "]")
+_BLOCK_WHITESPACE = " \t" + _LINE_ENDINGS
+_INDENTED_CODE = re.compile(r" {4}| {0,3}\t")
 _QUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
 _LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )|[ \t])")
 _ATX_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+_SECTION_HEADING = re.compile(r" {0,3}(#{1,6})(?!#)[ \t]*(.+)")
 # Setext heading underlines and thematic breaks end inline parsing.
+# After three markers, a character class matches the rest without keeping
+# a backtracking frame for every marker in a long table cell.
 _PARAGRAPH_END = re.compile(
-    r" {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$"
+    r" {0,3}(?:=+|-+|"
+    r"(?:\*[ \t]*){2}\*[* \t]*|"
+    r"(?:_[ \t]*){2}_[_ \t]*|"
+    r"(?:-[ \t]*){2}-[- \t]*)$"
 )
 # Capture the full backslash prefix so only an odd run escapes an opener.
 _BACKTICK_RUN = re.compile(r"(?<!\\)(\\*)(`+)")
@@ -74,8 +83,8 @@ def _strip_block(text: str) -> str:
     """Trim outer blank lines without stripping table indentation or row padding."""
     if "|" not in text:
         return text.strip()
-    start = len(text) - len(text.lstrip())
-    end = len(text.rstrip())
+    start = len(text) - len(text.lstrip(_BLOCK_WHITESPACE))
+    end = len(text.rstrip(_BLOCK_WHITESPACE))
     while start and text[start - 1] in " \t":
         start -= 1
     while end < len(text) and text[end] in " \t":
@@ -98,6 +107,14 @@ def _strip_quotes(
         end = match.end()
         depth += 1
     return line[end:], depth
+
+
+@dataclass
+class _Heading:
+    start: int
+    end: int
+    level: int
+    title: str
 
 
 @dataclass
@@ -147,7 +164,7 @@ class MarkdownChunker(BaseChunker):
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
         self.include_heading_context = include_heading_context
-        # 限制 max_heading_depth 在 1-6 之间，防止无效值导致正则错误
+        # Markdown 的 ATX 标题最多支持六级。
         self.max_heading_depth = max(1, min(int(max_heading_depth), 6))
         self.min_chunk_size = min_chunk_size
         self.continuation_prefix = continuation_prefix
@@ -361,7 +378,12 @@ class MarkdownChunker(BaseChunker):
         """Locate tables with at least one data row outside code and raw HTML."""
         if "|" not in text:
             return
+        for block in self._iter_structures(text):
+            if not isinstance(block, _Heading):
+                yield block
 
+    def _iter_structures(self, text: str) -> Iterator[_Heading | tuple[int, int]]:
+        """Use the same code-span boundaries for headings and table ranges."""
         table_start = None
         table_container = None
         separator_offset = None
@@ -381,7 +403,9 @@ class MarkdownChunker(BaseChunker):
             # A data row needs just one delimiter. Keep its original text
             # for output without parsing the remaining cells.
             has_cells = (
-                "|" in line and next(self._iter_table_cells(line), None) is not None
+                "|" in line
+                and not _INDENTED_CODE.match(line)
+                and next(self._iter_table_cells(line), None) is not None
             )
             if table_start is not None and not new_block and has_cells:
                 has_data_row = True
@@ -391,6 +415,7 @@ class MarkdownChunker(BaseChunker):
                 and not next_block
                 and "|" in next_line
                 and "-" in next_line
+                and not _INDENTED_CODE.match(next_line)
                 and self._is_separator(next_line, line)
             )
             if table_start is not None and new_block and has_cells:
@@ -415,6 +440,24 @@ class MarkdownChunker(BaseChunker):
                 # Only screen candidates. Once a table starts, backticks in
                 # separate data cells cannot form a multiline code span.
                 inside_code = bool(code_width)
+                # Compact headings (#Title) are supported outside spans, but a
+                # bare table cell like "#123 | description" is not a heading.
+                if (
+                    not inside_code
+                    and container == (0, 0, 0)
+                    and line.lstrip(" ").startswith("#")
+                    and ("|" not in line or _ATX_HEADING.match(line))
+                    and (heading := _SECTION_HEADING.fullmatch(line))
+                ):
+                    # Match one logical line. Keep the original trailing padding
+                    # in the heading text without including any line terminator.
+                    end = _LINE_BREAK.search(text, offset + len(line))
+                    yield _Heading(
+                        offset,
+                        end.start() if end else len(text),
+                        len(heading[1]),
+                        heading[2].strip(),
+                    )
                 if "`" in line and not _ATX_HEADING.match(line):
                     while offset >= paragraph_end:
                         paragraph_end, last_runs = next(backticks)
@@ -646,29 +689,11 @@ class MarkdownChunker(BaseChunker):
         if "#" not in text:
             return []
 
-        # Match Markdown headings up to max_heading_depth (do not partially match deeper hashes).
-        heading_pattern = re.compile(
-            r"^ {0,3}(#{1," + str(self.max_heading_depth) + r"})(?!#)[ \t]*(.+)$",
-            re.MULTILINE,
-        )
-
-        # Only match headings at their original position, outside containers.
-        headings = []
-        for start, line, _, _, _ in self._iter_markdown_lines(text):
-            # A bare first cell such as "#123 | description" is not an ATX
-            # heading. Keep support for compact headings in ordinary prose.
-            if "|" in line and not _ATX_HEADING.match(line):
-                continue
-            if not line.lstrip(" ").startswith("#") or not (
-                match := heading_pattern.match(text, start)
-            ):
-                continue
-            level = len(match.group(1))
-            title = match.group(2).strip()
-            end = match.end()
-            headings.append(
-                {"level": level, "title": title, "start": start, "end": end}
-            )
+        headings = [
+            block
+            for block in self._iter_structures(text)
+            if isinstance(block, _Heading) and block.level <= self.max_heading_depth
+        ]
 
         if not headings:
             return []
@@ -676,31 +701,28 @@ class MarkdownChunker(BaseChunker):
         sections: list[_Section] = []
 
         # 处理第一个标题之前的内容（如果有）
-        preamble = _strip_block(text[: headings[0]["start"]])
+        preamble = _strip_block(text[: headings[0].start])
         if preamble:
             sections.append(_Section(heading_path=[], text=preamble, has_body=True))
 
         # 维护标题栈来追踪层级路径
-        heading_stack: list[dict] = []
+        heading_stack: list[_Heading] = []
 
         for i, heading in enumerate(headings):
             # 更新标题栈
-            while heading_stack and heading_stack[-1]["level"] >= heading["level"]:
+            while heading_stack and heading_stack[-1].level >= heading.level:
                 heading_stack.pop()
-            heading_stack.append({"level": heading["level"], "title": heading["title"]})
+            heading_stack.append(heading)
 
             # 获取当前章节的内容范围
-            content_start = heading["end"]
+            content_start = heading.end
             if i + 1 < len(headings):
-                content_end = headings[i + 1]["start"]
+                content_end = headings[i + 1].start
             else:
                 content_end = len(text)
 
             # 提取内容（标题行 + 正文）
-            # The heading regex ends before LF but after CR in CRLF input.
-            # Normalize that line ending so an empty heading section does not
-            # consume an extra character and prevent merging with its child.
-            heading_line = text[heading["start"] : heading["end"]].rstrip("\r\n")
+            heading_line = text[heading.start : heading.end]
             body = _strip_block(text[content_start:content_end])
 
             # 组合章节文本
@@ -709,14 +731,14 @@ class MarkdownChunker(BaseChunker):
                 section_text += "\n" + body
 
             # 构建标题路径
-            heading_path = [h["title"] for h in heading_stack[:-1]]
+            heading_path = [h.title for h in heading_stack[:-1]]
 
             sections.append(
                 _Section(
                     heading_path=heading_path,
                     text=section_text,
                     has_body=bool(body),
-                    title=heading["title"],
+                    title=heading.title,
                 )
             )
 
@@ -733,7 +755,8 @@ class MarkdownChunker(BaseChunker):
         interrupt a table and hide any headings or block openers inside them.
         """
         fence_pattern = re.compile(r" {0,3}(`{3,}|~{3,})")
-        offset = quote_depth = list_indent = list_quote_depth = 0
+        offset = quote_depth = list_quote_depth = 0
+        list_indents = [0]
         container = (0, 0, 0)
         open_fence = ""
         html_end = None
@@ -741,26 +764,38 @@ class MarkdownChunker(BaseChunker):
         for raw in _iter_lines(text, keepends=True):
             start = offset
             offset += len(raw)
-            line, depth = _strip_quotes(raw.rstrip(), quote_depth, list_indent)
+            line, depth = _strip_quotes(
+                raw.rstrip(_BLOCK_WHITESPACE), quote_depth, list_indents[-1]
+            )
             new_block = depth != quote_depth
             inner_depth = 0
-            if not new_block and list_indent and line:
-                if not line.startswith(" " * list_indent):
+            if not new_block and list_indents[-1] and line:
+                # A tab in the continuation indent advances to a four-column
+                # tab stop. Leave tabs inside the actual content untouched.
+                spaces = len(line) - len(line.lstrip(" \t"))
+                if "\t" in line[:spaces]:
+                    padding = line[:spaces].expandtabs(4)
+                    line = padding + line[spaces:]
+                    spaces = len(padding)
+                # Dedenting out of a child still leaves its parent active.
+                while list_indents[-1] > spaces:
+                    list_indents.pop()
                     new_block = True
-                else:
-                    line, inner_depth = _strip_quotes(line[list_indent:])
+                if list_indents[-1]:
+                    line, inner_depth = _strip_quotes(line[list_indents[-1] :])
 
             # A deeper quote marker inside literal content is just text.
             if (open_fence or html_end) and (
-                depth > quote_depth or inner_depth > list_quote_depth
+                depth > quote_depth
+                or (not new_block and inner_depth > list_quote_depth)
             ):
-                if html_end and html_end.search(raw.rstrip()):
+                if html_end and html_end.search(raw.rstrip(_BLOCK_WHITESPACE)):
                     html_end = None
                 yield start, "", True, False, container
                 continue
 
-            if new_block:
-                list_indent = 0
+            if depth != quote_depth:
+                list_indents = [0]
             quote_depth = depth
             new_block = new_block or inner_depth != list_quote_depth
             list_quote_depth = inner_depth
@@ -788,13 +823,23 @@ class MarkdownChunker(BaseChunker):
             # A short delimiter row such as "- | -" can resemble a bullet.
             if marker and not re.fullmatch(r"[ \t:|-]+", line):
                 is_list_marker = True
-                list_indent += marker.end()
-                line, list_quote_depth = _strip_quotes(line[marker.end() :])
+                # Several list items can start on the same line, e.g. "- - ```".
+                while marker:
+                    marker_end = marker.end()
+                    indent = list_indents[-1] + len(marker[0])
+                    if marker[0].endswith("\t"):
+                        indent += -indent % 4
+                    list_indents.append(indent)
+                    marker = _LIST_MARKER.match(line, marker_end)
+                line, list_quote_depth = _strip_quotes(line[marker_end:])
                 new_block = True
                 in_paragraph = False
 
-            if re.match(r" {4}| {0,3}\t", line):
-                line = ""  # Indented code relative to the current container.
+            if _INDENTED_CODE.match(line):
+                # Indented code cannot interrupt a paragraph. Its continuation
+                # lines can contain an opener or closer for an inline code span.
+                if not in_paragraph:
+                    line = ""
             elif (match := fence_pattern.match(line)) and (
                 match.group(1).startswith("~") or "`" not in line[match.end() :]
             ):
@@ -816,6 +861,8 @@ class MarkdownChunker(BaseChunker):
                         html_end = None
                     line = ""
 
-            container = (quote_depth, list_indent, list_quote_depth)
+            container = (quote_depth, list_indents[-1], list_quote_depth)
             yield start, line, new_block, is_list_marker, container
-            in_paragraph = bool(line) and not _ATX_HEADING.match(line)
+            in_paragraph = bool(line) and not (
+                _ATX_HEADING.match(line) or _PARAGRAPH_END.match(line)
+            )

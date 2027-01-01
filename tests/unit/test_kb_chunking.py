@@ -44,6 +44,17 @@ async def test_markdown_chunker_merges_crlf_empty_parent_heading_before_table() 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\r", "\u2028"])
+async def test_markdown_chunker_bounds_table_heading_to_one_line(ending: str) -> None:
+    row = "|0123456789abcdefghijklmnopqrst|"
+    doc = ending.join(["#", "## B", "|A|", "|-|", row, "|end|"])
+
+    chunks = await MarkdownChunker(chunk_size=24, chunk_overlap=4).chunk(doc)
+
+    assert chunks == ["#", f"## B\n|A|\n|-|\n{row}", "... B\n\n|A|\n|-|\n|end|"]
+
+
+@pytest.mark.asyncio
 async def test_markdown_chunker_keeps_child_context_after_long_ancestor() -> None:
     # The shorter path must still leave room for the scaled overlap (#9998).
     chunks = await MarkdownChunker(chunk_size=256, chunk_overlap=100).chunk(
@@ -305,6 +316,22 @@ async def test_markdown_chunker_keeps_pipe_heavy_rows_in_an_existing_table() -> 
     assert chunks == [prefix + row for row in rows]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("marker", ["-", "*", "_"])
+async def test_markdown_chunker_keeps_long_marker_runs_in_table_cells(
+    marker: str,
+) -> None:
+    # The first pipe comes after a long run resembling a thematic break.
+    prefix = "A|B\n-|-\n"
+    rows = ["a|1", marker * 65_536 + "|2", "c|3"]
+    doc = prefix + "\n".join(rows)
+    chunker = MarkdownChunker(chunk_size=1024, chunk_overlap=0)
+
+    expected = [prefix + row for row in rows]
+    assert await chunker.chunk(doc) == expected
+    assert await chunker.chunk(doc, chunk_overlap=1023) == expected
+
+
 @pytest.mark.parametrize("tail", ["-", "-|-|-", "-|invalid"])
 def test_markdown_chunker_checks_the_entire_wide_separator(tail: str) -> None:
     header = "H|" * 4097 + "H"
@@ -315,12 +342,15 @@ def test_markdown_chunker_checks_the_entire_wide_separator(tail: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_keeps_oversized_table_row_in_its_own_chunk() -> None:
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+async def test_markdown_chunker_keeps_oversized_table_row_in_its_own_chunk(
+    ending: str,
+) -> None:
     prefix = "| 名称 | 说明 |\n| --- | --- |\n"
     exact = f"| 甲 | {'文本' * 43} |"
     oversized = f"| 乙 | {'长文本' * 60}！ |"
     short = "| 丙 | 短文本 |"
-    doc = prefix + "\n".join([exact, oversized, short])
+    doc = ending.join([*prefix.splitlines(), exact, oversized, short])
 
     chunks = await MarkdownChunker(chunk_size=120, chunk_overlap=20).chunk(doc)
 
@@ -527,6 +557,18 @@ async def test_markdown_chunker_preserves_table_whitespace_under_heading(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("padding", ["\u3000", "\u00a0"])
+async def test_markdown_chunker_counts_unicode_row_padding(padding: str) -> None:
+    prefix = "|" + "H" * 40 + "|\n|---|\n"
+    last = "|" + "x" * 22 + "|" + padding
+    doc = "# T\n" + prefix + "|a|\n|b|\n" + last
+
+    chunks = await MarkdownChunker(chunk_size=24, chunk_overlap=4).chunk(doc)
+
+    assert chunks[-1] == "... T\n\n" + prefix + last
+
+
+@pytest.mark.asyncio
 async def test_markdown_chunker_keeps_table_after_triple_backtick_span() -> None:
     example = "```inline example```"
     prefix = "| Name |\n| --- |\n"
@@ -536,6 +578,60 @@ async def test_markdown_chunker_keeps_table_after_triple_backtick_span() -> None
     chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
 
     assert chunks == [example, *(prefix + row for row in rows)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("before", "indent"),
+    [
+        ("10. - ```inline```", "    "),
+        ("10. parent\n    - ```inline```", "    "),
+        ("- parent\n\n  # Heading", "    "),
+        ("10. parent", "\t"),
+    ],
+)
+async def test_markdown_chunker_keeps_parent_list_table(
+    before: str, indent: str
+) -> None:
+    header = f"{indent}|A|\n{indent}|-|\n"
+    rows = [indent + "|" + "x" * 30 + "|", indent + "|end|"]
+    doc = before + "\n\n" + header + "\n".join(rows)
+    chunker = MarkdownChunker(chunk_size=24, chunk_overlap=4)
+
+    assert (await chunker.chunk(doc))[-2:] == [header + row for row in rows]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("marker", "indent", "inside"),
+    [
+        ("- - ", "    ", "    example"),
+        ("- ", "  ", "\tcontinuation"),
+        ("", "", "```\u00a0"),
+    ],
+)
+async def test_markdown_chunker_closes_only_the_actual_fence(
+    marker: str, indent: str, inside: str
+) -> None:
+    # The inline example must not open a fence. The next line really does.
+    example = "\r\n".join(
+        [
+            "```inline```",
+            marker + "```md",
+            inside,
+            *(indent + s for s in ["|Demo|", "|---|", "|x|", "|y|", "```"]),
+        ]
+    )
+    lines = [indent + s for s in ["|Real|", "|---|", "|" + "r" * 30 + "|", "|z|"]]
+    doc = example + "\r\n\r\n" + "\r\n".join(lines)
+    chunker = MarkdownChunker(chunk_size=24, chunk_overlap=0)
+
+    assert list(chunker._find_table_ranges(doc)) == [(len(example) + 4, len(doc))]
+    prose = await RecursiveCharacterChunker(chunk_size=24, chunk_overlap=0).chunk(
+        example
+    )
+    prefix = "\n".join(lines[:2]) + "\n"
+    assert await chunker.chunk(doc) == [*prose, *(prefix + row for row in lines[2:])]
 
 
 @pytest.mark.asyncio
@@ -719,6 +815,12 @@ async def test_markdown_chunker_skips_table_lookalikes(
         ("Unmatched ``` before ``start", "end``"),
         (r"Even \\`start", r"end\`"),
         ("`", "`"),
+        ("Before `start", "    end`"),
+        ("Before ``start", "\tend``"),
+        ("Before\n    `start", "end`"),
+        ("Before `start\n#tag", "end`"),
+        ("Before `start", "#tag\nend`"),
+        ("```inline``` and `start", "end`"),
     ],
 )
 async def test_markdown_chunker_skips_tables_in_multiline_code_spans(
@@ -781,6 +883,9 @@ async def test_markdown_chunker_does_not_pair_backticks_across_table_rows(
         ("Unclosed `", "\n\nNew paragraph`"),
         ("Unclosed `", "\n###### Heading`"),
         ("Unclosed `", "\n---\nNew paragraph`"),
+        ("Unclosed `", "\n- -\t- -\nNew paragraph`"),
+        ("Unclosed `", "\n_\t_  _\nNew paragraph`"),
+        ("Unclosed `", "\n*****\nNew paragraph`"),
         ("Unclosed `", "\n```md\ninside`\n```"),
         ("Unclosed `", "\n<pre>inside`</pre>"),
         ("Unclosed `", "\n> quote`"),
