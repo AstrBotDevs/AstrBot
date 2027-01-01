@@ -116,12 +116,16 @@ class NativeAgentSession(AgentSession):
             turn: Exact execution receiving the stop request.
 
         Returns:
-            Whether the current loop can handle the stop itself.
+            Whether the turn can finish without falling back to cancellation.
         """
-        if self.active_turn is turn and self._runner is not None:
-            self._runner.request_stop()
-            return True
-        return False
+        if self.active_turn is not turn:
+            return False
+        if self._runner is None:
+            # After execution starts, a stored turn releases its runner before
+            # saving history. An in-memory turn may still be preparing its runner.
+            return self._memory is None
+        self._runner.request_stop()
+        return True
 
     def steer_turn(self, turn: AgentTurn, input: AgentInput) -> InputReceipt | None:
         """Submit additional input through the runner's safe-boundary mechanism.
