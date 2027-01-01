@@ -49,3 +49,11 @@ AstrBot 适配了 OpenAI、Google GenAI、Anthropic 三种原生 API 格式。�
 - **嵌入与重排序**：主要用于知识库检索，可在对应标签页配置。
 
 相关文档：[自定义大模型接入](./llm.md)、[配置自定义模型参数](../config/model-config.md)、[模型输入图片处理](./image-formats.md)。
+
+## 使用 SenseVoice 在本地识别语音
+
+1. 在运行 AstrBot 的 Python 环境中执行 `python -m pip install funasr-onnx modelscope`，并确保 AstrBot 能调用 FFmpeg。使用容器时，请在容器内安装依赖。
+2. 打开 **模型提供商 → 语音转文字 → 新增**，选择 **SenseVoice(Local)**，打开 **启用** 并保存。默认的 [iic/SenseVoiceSmall-onnx](https://modelscope.cn/models/iic/SenseVoiceSmall-onnx) 首次下载约 242 MB，可直接在 CPU 上运行，无需安装 PyTorch 或自行导出模型。
+3. 在 **配置文件** 中选择当前配置，确保已启用 AI。进入 **AI → 通用设置 → 图像与语音**，打开 **语音识别**，将 **默认语音转文本模型** 设为刚添加的提供商，点击 **保存配置**。发送一条语音消息，识别出的文字会交给当前的对话模型。
+
+已有配置会保留原来的模型。要跳过本地导出，将模型名称改为 `iic/SenseVoiceSmall-onnx`，或填写已下载的完整模型目录路径（包含 `model_quant.onnx`）。

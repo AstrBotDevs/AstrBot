@@ -1915,7 +1915,7 @@
       },
       "sensevoice_hint": {
         "description": "部署SenseVoice",
-        "hint": "启用前请 pip 安装 funasr、funasr_onnx、torchaudio、torch、modelscope、jieba 库（默认使用CPU，大约下载 1 GB），并且安装 ffmpeg。否则将无法正常转文字。"
+        "hint": "请在 AstrBot 的 Python 环境中运行 pip install funasr-onnx modelscope，并安装 FFmpeg。默认模型首次下载约 242 MB，使用 CPU 识别。"
       },
       "is_emotion": {
         "description": "情绪识别",
@@ -1923,7 +1923,7 @@
       },
       "stt_model": {
         "description": "模型名称",
-        "hint": "modelscope 上的模型名称。默认：iic/SenseVoiceSmall。"
+        "hint": "默认使用 iic/SenseVoiceSmall-onnx。请在 AstrBot 环境中运行 pip install funasr-onnx modelscope，并安装 FFmpeg。"
       },
       "variables": {
         "description": "工作流固定输入变量",

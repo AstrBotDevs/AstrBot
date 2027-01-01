@@ -1891,7 +1891,7 @@
       },
       "sensevoice_hint": {
         "description": "Deploy SenseVoice",
-        "hint": "Before enabling, install funasr, funasr_onnx, torchaudio, torch, modelscope, and jieba (CPU by default, about 1 GB download), and install ffmpeg. Otherwise STT will not work."
+        "hint": "Run pip install funasr-onnx modelscope in AstrBot’s Python environment and install FFmpeg. The default CPU model downloads about 242 MB on first use."
       },
       "is_emotion": {
         "description": "Emotion recognition",
@@ -1899,7 +1899,7 @@
       },
       "stt_model": {
         "description": "Model name",
-        "hint": "Model name on modelscope. Default: iic/SenseVoiceSmall."
+        "hint": "Default: iic/SenseVoiceSmall-onnx. Run pip install funasr-onnx modelscope in AstrBot’s environment and install FFmpeg."
       },
       "variables": {
         "description": "Workflow fixed input variables",

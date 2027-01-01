@@ -1995,7 +1995,7 @@
             },
             "sensevoice_hint": {
                 "description": "Развертывание SenseVoice",
-                "hint": "Перед включением установите необходимые библиотеки: funasr, torch и др. Также требуется ffmpeg."
+                "hint": "Выполните pip install funasr-onnx modelscope в среде Python для AstrBot и установите FFmpeg. Модель по умолчанию работает на CPU. При первом запуске загружается около 242 МБ."
             },
             "is_emotion": {
                 "description": "Распознавание эмоций",
@@ -2003,7 +2003,7 @@
             },
             "stt_model": {
                 "description": "Имя модели",
-                "hint": "Имя модели на ModelScope."
+                "hint": "По умолчанию iic/SenseVoiceSmall-onnx. Выполните pip install funasr-onnx modelscope в среде AstrBot и установите FFmpeg."
             },
             "variables": {
                 "description": "Фиксированные переменные воркфлоу",
