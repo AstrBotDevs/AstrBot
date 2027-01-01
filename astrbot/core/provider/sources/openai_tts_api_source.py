@@ -1,4 +1,5 @@
 import os
+from urllib.parse import urlsplit
 
 import httpx
 from openai import NOT_GIVEN, AsyncOpenAI
@@ -10,6 +11,10 @@ from astrbot.core.utils.datetime_utils import generate_timestamp_id
 from ..entities import ProviderType
 from ..provider import TTSProvider
 from ..register import register_provider_adapter
+
+_OPENAI_SPEECH_RETIREMENT_DATE = "2027-01-06"
+_DEPRECATED_OPENAI_SPEECH_MODELS = frozenset({"tts-1", "tts-1-hd", "gpt-4o-mini-tts"})
+_DEPRECATED_OPENAI_SPEECH_PREFIXES = ("tts-1-", "gpt-4o-mini-tts-")
 
 
 @register_provider_adapter(
@@ -36,15 +41,42 @@ class ProviderOpenAITTSAPI(TTSProvider):
         if proxy:
             logger.info(f"[OpenAI TTS] 使用代理: {proxy}")
             http_client = httpx.AsyncClient(proxy=proxy)
+        api_base = provider_config.get("api_base")
         self.client = AsyncOpenAI(
             default_headers=self.request_headers,
             api_key=self.chosen_api_key,
-            base_url=provider_config.get("api_base"),
+            base_url=api_base,
             timeout=timeout,
             http_client=http_client,
         )
 
         self.set_model(provider_config.get("model", ""))
+        normalized_model = self.model_name.strip().lower()
+        is_deprecated_model = (
+            normalized_model in _DEPRECATED_OPENAI_SPEECH_MODELS
+            or normalized_model.startswith(_DEPRECATED_OPENAI_SPEECH_PREFIXES)
+        )
+        if isinstance(api_base, str) and api_base.strip():
+            targets_openai = (
+                urlsplit(api_base.strip()).hostname or ""
+            ).lower() == "api.openai.com"
+        else:
+            resolved_host = getattr(self.client.base_url, "host", None)
+            targets_openai = (
+                not isinstance(resolved_host, str)
+                or not resolved_host
+                or resolved_host.lower() == "api.openai.com"
+            )
+        if is_deprecated_model and targets_openai:
+            logger.warning(
+                "[OpenAI TTS] Model %r on OpenAI's /v1/audio/speech endpoint is "
+                "scheduled to shut down on %s. Switch to the 'OpenAI Realtime "
+                "TTS(API)' provider (type 'openai_realtime_tts_api', model "
+                "'gpt-realtime-2.1-mini') or configure an OpenAI-compatible "
+                "gateway in api_base.",
+                self.model_name,
+                _OPENAI_SPEECH_RETIREMENT_DATE,
+            )
 
     async def get_audio(self, text: str) -> str:
         temp_dir = get_astrbot_temp_path()

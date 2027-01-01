@@ -31,6 +31,10 @@
     "decisionHints": {
       "customHeaders": "AstrBot の判定リクエストに追加する HTTP ヘッダーです。"
     },
+    "openaiTtsHints": {
+      "apiBase": "OpenAI 互換 Speech API（/v1/audio/speech）のベース URL。互換ゲートウェイ向けです。OpenAI 公式 API では OpenAI Realtime TTS(API) を使用してください。",
+      "model": "Speech モデル ID（例: tts-1）。OpenAI は 2027-01-06 に tts-1、tts-1-hd、gpt-4o-mini-tts を終了します。OpenAI 公式 API では OpenAI Realtime TTS(API)（gpt-realtime-2.1-mini）を使用してください。"
+    },
     "deepseekTtsHints": {
       "apiBase": "DeepSeek TTS API のベース URL（既定は https://api.deepseek.com/v1）。/tools/tts は自動で追加されるため、/v1 を重複して追加しないでください。"
     },
