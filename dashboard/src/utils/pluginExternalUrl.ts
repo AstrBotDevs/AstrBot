@@ -29,18 +29,6 @@ function createExternalUrlError(
   return Object.assign(new Error(message), { code });
 }
 
-function normalizeHostOrigin(rawOrigin: string): string {
-  if (!rawOrigin || rawOrigin === "null") {
-    return "";
-  }
-  try {
-    const parsed = new URL(rawOrigin);
-    return parsed.origin !== "null" ? parsed.origin : "";
-  } catch {
-    return "";
-  }
-}
-
 export function validateExternalPluginUrl(
   rawUrl: unknown,
   hostOrigin: string = typeof window !== "undefined"
@@ -86,7 +74,16 @@ export function validateExternalPluginUrl(
     );
   }
 
-  const normalizedHostOrigin = normalizeHostOrigin(hostOrigin);
+  let normalizedHostOrigin = "";
+  if (hostOrigin && hostOrigin !== "null") {
+    try {
+      const parsedHostOrigin = new URL(hostOrigin);
+      normalizedHostOrigin =
+        parsedHostOrigin.origin !== "null" ? parsedHostOrigin.origin : "";
+    } catch {
+      normalizedHostOrigin = "";
+    }
+  }
   if (!normalizedHostOrigin || parsed.origin === "null") {
     throw createExternalUrlError(
       "INVALID_EXTERNAL_URL",

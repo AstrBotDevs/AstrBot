@@ -299,8 +299,15 @@
         ),
       );
     }
-    if (!context) {
-      return readyPromise.then(() => makeRequest("external:open", { url }));
+    const userActivation =
+      typeof navigator !== "undefined" ? navigator.userActivation : undefined;
+    if (userActivation && userActivation.isActive === false) {
+      return Promise.reject(
+        Object.assign(
+          new Error("Opening external URLs requires a user gesture."),
+          { code: "USER_ACTIVATION_REQUIRED" },
+        ),
+      );
     }
     return makeRequest("external:open", { url });
   }
@@ -327,11 +334,14 @@
   }
 
   function handleExternalLinkClick(event) {
+    const eventType = String(event?.type || "click");
+    const isPrimaryClick = eventType !== "auxclick" && event?.button === 0;
+    const isMiddleClick = eventType === "auxclick" && event?.button === 1;
     if (
       !event ||
       event.defaultPrevented ||
       !event.isTrusted ||
-      event.button !== 0 ||
+      (!isPrimaryClick && !isMiddleClick) ||
       event.altKey ||
       window.parent === window
     ) {
@@ -355,12 +365,14 @@
       rawAnchorTarget || String(baseTarget || "").trim()
     ).toLowerCase();
     const opensNewTab =
+      isMiddleClick ||
       Boolean(
         targetAttr &&
           targetAttr !== "_self" &&
           targetAttr !== "_parent" &&
           targetAttr !== "_top",
-      ) || Boolean(event.ctrlKey || event.metaKey || event.shiftKey);
+      ) ||
+      Boolean(event.ctrlKey || event.metaKey || event.shiftKey);
     if (!opensNewTab) {
       return;
     }
@@ -373,9 +385,17 @@
     ) {
       return;
     }
+    const baseHref =
+      typeof document !== "undefined" &&
+      typeof document.baseURI === "string" &&
+      document.baseURI
+        ? document.baseURI
+        : undefined;
     let parsed;
     try {
-      parsed = new URL(rawHref);
+      parsed = baseHref
+        ? new URL(rawHref, baseHref)
+        : new URL(rawHref);
     } catch {
       return;
     }
@@ -393,7 +413,17 @@
       return;
     }
     event.preventDefault();
-    void openExternal(parsed.href).catch(() => {});
+    void openExternal(parsed.href).catch((error) => {
+      console.warn(
+        "AstrBotPluginView: failed to open external link via host, falling back to in-frame navigation.",
+        error,
+      );
+      try {
+        window.location.assign(parsed.href);
+      } catch {
+        // Ignore navigation failures in restricted environments.
+      }
+    });
   }
 
   window.AstrBotPluginView = {
@@ -583,6 +613,7 @@
     typeof document.addEventListener === "function"
   ) {
     document.addEventListener("click", handleExternalLinkClick);
+    document.addEventListener("auxclick", handleExternalLinkClick);
   }
 
   send("ready");

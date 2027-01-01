@@ -91,7 +91,10 @@ async function receive(event: MessageEvent) {
   } else if (message.kind === "resize" && message.session === session) {
     if (typeof message.height === "number" && Number.isFinite(message.height))
       height.value = Math.max(80, Math.min(1000, message.height));
-  } else if (message.kind === "request" && message.session === session) {
+  } else if (
+    message.kind === "request" &&
+    (message.session === session || message.action === "external:open")
+  ) {
     try {
       if (message.action === "external:open") {
         const result = openExternalPluginUrl(message.url);
@@ -179,9 +182,14 @@ onMounted(async () => {
       target: data.target || props.part.target || "chat_message",
     };
     const document = new DOMParser().parseFromString(data.html, "text/html");
+    const originalBaseTarget =
+      typeof document.querySelector === "function"
+        ? document.querySelector("base[target]")?.getAttribute("target") || ""
+        : "";
     document.querySelectorAll("base").forEach((element) => element.remove());
     const base = document.createElement("base");
     base.href = new URL(data.base_url, window.location.origin).href;
+    if (originalBaseTarget) base.target = originalBaseTarget;
     const script = document.createElement("script");
     script.textContent = bridgeSource;
     document.head.prepend(base, script);

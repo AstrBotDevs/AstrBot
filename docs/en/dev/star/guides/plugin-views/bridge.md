@@ -341,7 +341,7 @@ button.addEventListener("click", async () => {
 });
 ```
 
-Trusted user clicks on `<a href="https://..." target="_blank">` links to cross-origin `http(s)` URLs are also intercepted automatically by the bridge SDK and forwarded to `openExternal()`. Relative URLs, same-origin Dashboard URLs, URLs with embedded credentials, non-`http(s)` schemes (such as `javascript:` or `data:`), and calls without active user activation are rejected (`INVALID_EXTERNAL_URL` or `USER_ACTIVATION_REQUIRED`).
+Trusted user clicks on `<a href="https://..." target="_blank">` links to cross-origin `http(s)` URLs (including protocol-relative URLs and middle-clicks) are also intercepted automatically by the bridge SDK and forwarded to `openExternal()`. If the host rejects the request, the bridge falls back to navigating the View iframe. Relative URLs, same-origin Dashboard URLs, URLs with embedded credentials, non-`http(s)` schemes (such as `javascript:` or `data:`), and calls without active user activation are rejected (`INVALID_EXTERNAL_URL` or `USER_ACTIVATION_REQUIRED`).
 
 ## Result and error types {#result-types}
 

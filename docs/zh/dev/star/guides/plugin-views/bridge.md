@@ -341,7 +341,7 @@ button.addEventListener("click", async () => {
 });
 ```
 
-对于指向跨域 `http(s)` 地址的 `<a href="https://..." target="_blank">` 链接，bridge SDK 也会在真实用户点击时自动拦截并转交 `openExternal()` 打开。相对路径、与 Dashboard 同源的 URL、包含内嵌凭据的 URL、非 `http(s)` 协议（如 `javascript:`、`data:`）以及缺少用户手势激活的调用都会被宿主拒绝（`INVALID_EXTERNAL_URL` 或 `USER_ACTIVATION_REQUIRED`）。
+对于指向跨域 `http(s)` 地址的 `<a href="https://..." target="_blank">` 链接（包括协议相对地址和鼠标中键点击），bridge SDK 也会在真实用户点击时自动拦截并转交 `openExternal()` 打开；如果宿主拒绝打开，则会回退为在当前视图 iframe 内导航。相对路径、与 Dashboard 同源的 URL、包含内嵌凭据的 URL、非 `http(s)` 协议（如 `javascript:`、`data:`）以及缺少用户手势激活的调用都会被宿主拒绝（`INVALID_EXTERNAL_URL` 或 `USER_ACTIVATION_REQUIRED`）。
 
 ## 返回值与错误类型 {#result-types}
 
