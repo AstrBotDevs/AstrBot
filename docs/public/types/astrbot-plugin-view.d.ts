@@ -122,6 +122,8 @@ export interface AstrBotPluginViewBridge<TViewData = JsonObject> {
   getI18n(): I18nResources;
   t(key: string, fallback?: string): string;
   onContext(handler: (context: BridgeContext<TViewData>) => void): Unsubscribe;
+  /** Opens another view of the same plugin. Standalone pages only. */
+  navigate(pageName: string): void;
 
   view: {
     subscribe(

@@ -348,6 +348,27 @@
     __setInitialContext(nextContext) {
       applyContext(nextContext);
     },
+    navigate(pageName) {
+      if (!context) {
+        throw Object.assign(
+          new Error(
+            "Page navigation requires the bridge context. Await bridge.ready() first.",
+          ),
+          { code: "BRIDGE_NOT_READY" },
+        );
+      }
+      if (context.target !== "plugin_page") {
+        throw Object.assign(
+          new Error("Page navigation requires a standalone plugin page."),
+          { code: "UNSUPPORTED_CAPABILITY" },
+        );
+      }
+      const name = typeof pageName === "string" ? pageName.trim() : "";
+      if (!name || name === "." || name === ".." || /[\\/]/.test(name)) {
+        throw new TypeError("Page name must be a view directory name.");
+      }
+      send("navigate", { pageName: name });
+    },
     view: {
       subscribe(handler) {
         if (
