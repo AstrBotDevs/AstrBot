@@ -11,38 +11,19 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-import chardet
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.table import Table, TableStyleInfo
+
+if __package__:
+    from ._delimited import decode_delimited
+else:
+    from _delimited import decode_delimited
 
 _INTEGER_RE = re.compile(r"^[+-]?(?:0|[1-9]\d*)$")
 _FLOAT_RE = re.compile(r"^[+-]?(?:(?:\d+\.\d*)|(?:\d*\.\d+)|(?:\d+))(?:[eE][+-]?\d+)?$")
 # Excel numbers keep 15 significant digits; longer integers lose their last digits.
 _MAX_INTEGER_DIGITS = 15
-
-
-def _decode_source(path: Path) -> str:
-    """Decode a delimited text file without silently replacing bytes.
-
-    Args:
-        path: Source text file.
-
-    Returns:
-        Decoded text.
-
-    Raises:
-        UnicodeError: If the detected encoding cannot decode the file.
-    """
-    content = path.read_bytes()
-    try:
-        return content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        detected = chardet.detect(content)
-        encoding = str(detected.get("encoding") or "").strip()
-        if not encoding:
-            raise UnicodeError("Unable to detect the source encoding.")
-        return content.decode(encoding)
 
 
 def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | None:
@@ -126,7 +107,7 @@ def convert_csv_to_xlsx(
     Raises:
         ValueError: If the source is empty or has no columns.
     """
-    text = _decode_source(input_path)
+    text = decode_delimited(input_path, delimiter=delimiter)
     if not text.strip():
         raise ValueError("Delimited input is empty.")
     if delimiter is None:
