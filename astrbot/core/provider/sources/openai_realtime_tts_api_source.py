@@ -283,8 +283,10 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                     )
                     handshake_task = asyncio.create_task(connector.__aenter__())
                     self._pending_handshakes.add(handshake_task)
+                    ws_assigned = False
                     try:
                         ws = await handshake_task
+                        ws_assigned = True
                     except asyncio.CancelledError:
                         current_task = asyncio.current_task()
                         if self._terminated and (
@@ -300,6 +302,13 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                             handshake_task.cancel()
                             with suppress(asyncio.CancelledError, Exception):
                                 await handshake_task
+                        elif (
+                            not ws_assigned
+                            and not handshake_task.cancelled()
+                            and handshake_task.exception() is None
+                        ):
+                            with suppress(Exception):
+                                await handshake_task.result().close()
 
                     self._active_connections.add(ws)
                     try:
