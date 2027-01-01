@@ -99,6 +99,9 @@ def test_local_file_system_component_searches_with_rg_glob_and_context(monkeypat
                 r"C:\tools\rg.exe",
                 "--color=never",
                 "-n",
+                "--max-columns",
+                "1000",
+                "--max-columns-preview",
                 "-e",
                 "needle",
                 "-g",
@@ -289,6 +292,7 @@ def test_local_file_system_component_runs_restricted_search_in_read_only_sandbox
         "",
         "",
         "",
+        "",
     ]
     assert result == {"success": True, "content": "target.txt:1:needle\n"}
     assert sandbox_calls == [
@@ -318,3 +322,58 @@ def test_local_file_system_component_handles_search_timeout(monkeypatch):
         "content": "",
         "error": "File search timed out after 30 seconds.",
     }
+
+
+def test_local_file_system_component_preserves_legacy_sandbox_position(
+    monkeypatch, tmp_path: Path
+):
+    class FakeSandbox:
+        def run(self, argv, spec, *, timeout=None, **_kwargs):
+            assert spec.workspace == tmp_path
+            return process_sandbox.SandboxRunResult(
+                returncode=0,
+                stdout=b"inside.txt:1:needle\n",
+                stderr=b"",
+            )
+
+    monkeypatch.setattr(local_booter.sys, "version_info", (3, 13))
+    monkeypatch.setattr(local_booter, "create_process_sandbox", lambda: FakeSandbox())
+
+    result = asyncio.run(
+        LocalFileSystemComponent().search_files(
+            "needle", None, None, None, None, True, sandbox_root=str(tmp_path)
+        )
+    )
+
+    assert result == {"success": True, "content": "inside.txt:1:needle\n"}
+
+
+def test_local_file_system_component_bounds_search_before_joining(monkeypatch):
+    calls = []
+
+    def fake_search(**kwargs):
+        calls.append(kwargs)
+        yield "first.py:1:needle\nfirst.py:2:needle\n"
+        yield "second.py:1:needle\nsecond.py:2:needle\n"
+        pytest.fail(
+            "consumed more than the one extra match needed to detect truncation"
+        )
+
+    monkeypatch.setattr(local_booter.shutil, "which", lambda _: None)
+    monkeypatch.setattr(local_booter.sys, "version_info", (3, 13))
+    monkeypatch.setattr(local_booter, "search", fake_search)
+    monkeypatch.setattr(
+        local_booter.subprocess,
+        "run",
+        lambda *_args, **_kwargs: pytest.fail("subprocess should not be used"),
+    )
+
+    result = asyncio.run(
+        LocalFileSystemComponent().search_files("needle", result_limit=3)
+    )
+
+    assert result["success"] is True
+    # -m asks ripgrep for one extra result so truncation can be confirmed.
+    assert calls[0]["max_count"] == 4
+    assert result["content"].count("needle") == 3
+    assert result.get("truncated") is True

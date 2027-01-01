@@ -1088,6 +1088,34 @@ async def test_grep_tool_applies_result_limit(
 
 
 @pytest.mark.asyncio
+async def test_grep_limit_is_shared_across_workspace_roots(monkeypatch, tmp_path):
+    workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
+    temp = tmp_path / "temp"
+    monkeypatch.setattr(
+        fs_tools, "_read_allowed_roots", lambda *args: (workspace, temp)
+    )
+    monkeypatch.setattr(
+        computer_util, "get_process_sandbox_status", lambda: {"status": "missing"}
+    )
+    context = _make_context(
+        role="member", local_permissions={"member": {"filesystem_scope": "workspace"}}
+    )
+    (workspace / "first.txt").write_text("hit-first\nhit-adjacent\n", encoding="utf-8")
+    tool = fs_tools.GrepTool()
+    options = {"-C": 1}
+    exact = await tool.call(context, pattern="hit", result_limit=1, **options)
+    assert "hit-adjacent" in exact and "Truncated" not in exact
+
+    (temp / "second.txt").write_text("hit-next\n\n\n\nhit-overflow\n", encoding="utf-8")
+    limited = await tool.call(context, pattern="hit", result_limit=1, **options)
+    assert limited == f"{exact.rstrip()}\n\n[Truncated to first 1 result groups.]"
+    limited = await tool.call(context, pattern="hit", result_limit=2, **options)
+    assert "hit-adjacent" in limited and "hit-next" in limited
+    assert "hit-overflow" not in limited
+    assert limited.count("[Truncated to first 2 result groups.]") == 1
+
+
+@pytest.mark.asyncio
 async def test_file_read_tool_rejects_directory_with_clear_message(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,

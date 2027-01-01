@@ -29,6 +29,7 @@ class FileSystemComponent(Protocol):
         glob: str | None = None,
         after_context: int | None = None,
         before_context: int | None = None,
+        result_limit: int | None = None,
     ) -> dict[str, Any]:
         """Search file contents"""
         ...
