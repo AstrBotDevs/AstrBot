@@ -351,6 +351,7 @@ class TelegramPlatformAdapter(Platform):
             self.client,
             message_chain,
             from_username,
+            get_client=self.get_client,
         )
         await super().send_by_session(session, message_chain)
 
@@ -1202,6 +1203,7 @@ class TelegramPlatformAdapter(Platform):
             platform_meta=self.meta(),
             session_id=message.session_id,
             client=self.client,
+            get_client=self.get_client,
         )
 
     async def handle_msg(self, message: AstrBotMessage) -> None:
