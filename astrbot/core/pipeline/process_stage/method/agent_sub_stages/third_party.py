@@ -18,7 +18,8 @@ from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
 from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
 from astrbot.core.conversation_mgr import ConversationManager
-from astrbot.core.message.components import Image, Plain, Record
+from astrbot.core.message.components import At, Image, Plain, Record
+from astrbot.core.message.mention_render import render_mention_body
 from astrbot.core.message.message_event_result import (
     MessageChain,
     MessageEventResult,
@@ -305,8 +306,45 @@ class ThirdPartyAgentSubStage(Stage):
         prefix_text = event.message_str
         if event.get_platform_name() == "lark":
             prefix_text = prefix_text.lstrip()
+        consumed_provider_prefix = ""
         if provider_wake_prefix and prefix_text.startswith(provider_wake_prefix):
+            consumed_provider_prefix = provider_wake_prefix
             req.prompt = prefix_text[len(provider_wake_prefix) :]
+        if (
+            event.get_platform_name() == "aiocqhttp"
+            and (req.prompt or "").strip()
+            and event.get_extra("provider_request") is None
+        ):
+            wake_prefix = str(event.get_extra("_consumed_wake_prefix") or "")
+            original = event.message_obj.message_str.strip().removeprefix(wake_prefix)
+            self_id = event.get_self_id()
+            parts = event.get_messages()
+            self_mentions = [
+                i
+                for i, part in enumerate(parts)
+                if isinstance(part, At) and str(part.qq) == self_id
+            ]
+            if original.strip() == event.message_str and len(self_mentions) > 1:
+                before = "".join(
+                    part.text
+                    for part in parts[: self_mentions[0]]
+                    if isinstance(part, Plain)
+                )
+                through = before + "".join(
+                    part.text
+                    for part in parts[self_mentions[0] + 1 : self_mentions[-1]]
+                    if isinstance(part, Plain)
+                )
+                prefixes = [wake_prefix, consumed_provider_prefix]
+                # Compare text with and without the mention span after removing
+                # prefixes from the full leading text, not from that span alone.
+                for prefix in prefixes:
+                    before = before.lstrip().removeprefix(prefix)
+                    through = through.lstrip().removeprefix(prefix)
+                if before.strip() != through.strip() and (
+                    rendered := render_mention_body(event, prefixes)
+                ):
+                    req.prompt = rendered[0]
         for comp in event.message_obj.message:
             if isinstance(comp, Image):
                 try:
