@@ -48,6 +48,9 @@ class DiscordViewComponent(BaseMessageComponent):
 
 
 class DiscordPlatformEvent(AstrMessageEvent):
+    # py-cord rejects a message with more than 10 files or 10 embeds.
+    MAX_ATTACHMENTS_PER_MESSAGE = 10
+
     def __init__(
         self,
         message_str: str,
@@ -67,9 +70,8 @@ class DiscordPlatformEvent(AstrMessageEvent):
         try:
             (
                 content,
-                files,
+                attachments,
                 view,
-                embeds,
                 reference_message_id,
             ) = await self._parse_to_discord(message)
         except Exception as e:
@@ -79,23 +81,29 @@ class DiscordPlatformEvent(AstrMessageEvent):
         kwargs = {}
         if content:
             kwargs["content"] = content
-        if files:
-            kwargs["files"] = files
         if view:
             kwargs["view"] = view
-        if embeds:
-            kwargs["embeds"] = embeds
         if reference_message_id and not self.interaction_followup_webhook:
             kwargs["reference"] = self.client.get_message(int(reference_message_id))
-        if not kwargs:
+        if not kwargs and not attachments:
             logger.debug("[Discord] 尝试发送空消息，已忽略。")
             return
+
+        # Content, view and reference go on the first message. Attachments keep
+        # their chain order across messages, up to 10 files and 10 embeds each.
+        batches = [kwargs]
+        for item in attachments:
+            key = "embeds" if isinstance(item, discord.Embed) else "files"
+            if len(batches[-1].get(key, [])) == self.MAX_ATTACHMENTS_PER_MESSAGE:
+                batches.append({})
+            batches[-1].setdefault(key, []).append(item)
 
         # 根据上下文执行发送/回复操作
         try:
             # -- 斜杠指令/交互上下文 --
             if self.interaction_followup_webhook:
-                await self.interaction_followup_webhook.send(**kwargs)
+                for batch in batches:
+                    await self.interaction_followup_webhook.send(**batch)
 
             # -- 常规消息上下文 --
             else:
@@ -105,7 +113,8 @@ class DiscordPlatformEvent(AstrMessageEvent):
                 if not isinstance(channel, discord.abc.Messageable):
                     logger.error(f"[Discord] 频道 {channel.id} 不是可发送消息的类型")
                     return
-                await channel.send(**kwargs)
+                for batch in batches:
+                    await channel.send(**batch)
 
         except Exception as e:
             logger.error(f"[Discord] 发送消息时发生未知错误: {e}", exc_info=True)
@@ -282,17 +291,15 @@ class DiscordPlatformEvent(AstrMessageEvent):
         message: MessageChain,
     ) -> tuple[
         str,
-        list[discord.File],
+        list[discord.File | discord.Embed],
         discord.ui.View | None,
-        list[discord.Embed],
         str | int | None,
     ]:
         """将 MessageChain 解析为 Discord 发送所需的内容"""
         content_parts = []
-        files = []
+        attachments: list[discord.File | discord.Embed] = []
         view = None
         action_rows = []
-        embeds = []
         reference_message_id = None
         for i in message.chain:  # 遍历消息链
             if isinstance(i, Plain):  # 如果是文字类型的
@@ -317,7 +324,7 @@ class DiscordPlatformEvent(AstrMessageEvent):
                             describe_media_ref(file_content),
                         )
                         embed = discord.Embed().set_image(url=file_content)
-                        embeds.append(embed)
+                        attachments.append(embed)
                         continue
 
                     image_data = await MediaResolver(
@@ -332,7 +339,7 @@ class DiscordPlatformEvent(AstrMessageEvent):
                         continue
 
                     suffix = MEDIA_MIME_EXTENSIONS.get(image_data.mime_type, ".png")
-                    files.append(
+                    attachments.append(
                         discord.File(
                             BytesIO(image_data.to_bytes()),
                             filename=filename or f"image{suffix}",
@@ -370,7 +377,7 @@ class DiscordPlatformEvent(AstrMessageEvent):
                         )
                         continue
 
-                    files.append(
+                    attachments.append(
                         discord.File(
                             BytesIO(audio_data.to_bytes()),
                             filename="audio.wav",
@@ -392,7 +399,7 @@ class DiscordPlatformEvent(AstrMessageEvent):
                         url_filename = url_path.rsplit("/", 1)[-1]
                         if url_filename not in ("", ".", ".."):
                             filename = url_filename
-                    files.append(discord.File(path, filename=filename))
+                    attachments.append(discord.File(path, filename=filename))
                 except Exception:
                     logger.warning(
                         "[Discord] Failed to process video: %s",
@@ -406,7 +413,7 @@ class DiscordPlatformEvent(AstrMessageEvent):
                         path = Path(file_path_str)
                         if await asyncio.to_thread(path.exists):
                             file_bytes = await asyncio.to_thread(path.read_bytes)
-                            files.append(
+                            attachments.append(
                                 discord.File(BytesIO(file_bytes), filename=i.name),
                             )
                         else:
@@ -419,7 +426,7 @@ class DiscordPlatformEvent(AstrMessageEvent):
                     logger.warning(f"[Discord] 处理文件失败: {i.name}, 错误: {e}")
             elif isinstance(i, DiscordEmbed):
                 # Discord Embed消息
-                embeds.append(i.to_discord_embed())
+                attachments.append(i.to_discord_embed())
             elif isinstance(i, DiscordView):
                 # Discord视图组件（按钮、选择菜单等）
                 view = i.to_discord_view()
@@ -443,7 +450,7 @@ class DiscordPlatformEvent(AstrMessageEvent):
         if len(content) > 2000:
             logger.warning("[Discord] 消息内容超过2000字符，将被截断。")
             content = content[:2000]
-        return content, files, view, embeds, reference_message_id
+        return content, attachments, view, reference_message_id
 
     async def react(self, emoji: str) -> None:
         """对原消息添加反应"""

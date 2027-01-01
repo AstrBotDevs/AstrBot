@@ -282,7 +282,7 @@ async def test_discord_video_url_attachment_filename(
     )
     event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
 
-    _, files, _, _, _ = await event._parse_to_discord(
+    _, files, _, _ = await event._parse_to_discord(
         MessageChain(chain=[Video.fromURL(url)])
     )
 
@@ -567,6 +567,43 @@ async def test_discord_audio_attachment_resolves_to_wav_record(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("via_followup", [False, True], ids=["channel", "followup"])
+async def test_discord_sends_attachments_over_the_limit_in_chain_order(
+    tmp_path, monkeypatch, via_followup
+):
+    sent = []
+
+    async def send(**kwargs):
+        sent.append(kwargs)
+
+    target = MagicMock(spec=discord_platform_event.discord.abc.Messageable)
+    target.send = AsyncMock(side_effect=send)
+    event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
+    event.interaction_followup_webhook = target if via_followup else None
+    event._get_channel = AsyncMock(return_value=target)
+    monkeypatch.setattr(discord_platform_event.AstrMessageEvent, "send", AsyncMock())
+    urls = [f"https://example.com/{index}.png" for index in range(11)]
+    names = [f"{index}.txt" for index in range(11)]
+    files = []
+    for name in names:
+        (tmp_path / name).write_text(name)
+        files.append(File(name=name, file=str(tmp_path / name)))
+    images = [Image(file=url) for url in urls]
+
+    await event.send(MessageChain(chain=[Plain("Attachments"), *images, *files]))
+
+    assert [kwargs.get("content") for kwargs in sent] == ["Attachments", None, None]
+    assert [
+        [embed.image.url for embed in kwargs.get("embeds", [])] for kwargs in sent
+    ] == [urls[:10], urls[10:], []]
+    assert [[file.filename for file in kwargs.get("files", [])] for kwargs in sent] == [
+        [],
+        names[:10],
+        names[10:],
+    ]
+
+
+@pytest.mark.asyncio
 async def test_discord_send_image_resolves_data_uri_with_media_resolver(monkeypatch):
     captured = {}
 
@@ -580,7 +617,7 @@ async def test_discord_send_image_resolves_data_uri_with_media_resolver(monkeypa
     event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
     image_base64 = base64.b64encode(_PNG_BYTES).decode("ascii")
 
-    content, files, view, embeds, reference_message_id = await event._parse_to_discord(
+    content, attachments, view, reference_message_id = await event._parse_to_discord(
         MessageChain(
             chain=[
                 Image(file=f"data:image/png;base64,{image_base64}"),
@@ -589,11 +626,10 @@ async def test_discord_send_image_resolves_data_uri_with_media_resolver(monkeypa
     )
 
     assert content == ""
-    assert len(files) == 1
+    assert len(attachments) == 1
     assert captured["bytes"] == _PNG_BYTES
     assert captured["filename"] == "image.png"
     assert view is None
-    assert embeds == []
     assert reference_message_id is None
 
 
@@ -611,7 +647,7 @@ async def test_discord_send_record_resolves_audio_with_media_resolver(monkeypatc
     event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
     audio_base64 = base64.b64encode(_WAV_BYTES).decode("ascii")
 
-    content, files, view, embeds, reference_message_id = await event._parse_to_discord(
+    content, attachments, view, reference_message_id = await event._parse_to_discord(
         MessageChain(
             chain=[
                 Record.fromBase64(audio_base64),
@@ -620,11 +656,10 @@ async def test_discord_send_record_resolves_audio_with_media_resolver(monkeypatc
     )
 
     assert content == ""
-    assert len(files) == 1
+    assert len(attachments) == 1
     assert captured["bytes"] == _WAV_BYTES
     assert captured["filename"] == "audio.wav"
     assert view is None
-    assert embeds == []
     assert reference_message_id is None
 
 
@@ -632,7 +667,7 @@ async def test_discord_send_record_resolves_audio_with_media_resolver(monkeypatc
 async def test_discord_renders_common_action_rows():
     event = DiscordPlatformEvent.__new__(DiscordPlatformEvent)
 
-    content, files, view, embeds, reference_message_id = await event._parse_to_discord(
+    content, attachments, view, reference_message_id = await event._parse_to_discord(
         MessageChain(
             chain=[
                 Plain("Choose an action"),
@@ -656,8 +691,7 @@ async def test_discord_renders_common_action_rows():
     )
 
     assert content == "Choose an action"
-    assert files == []
-    assert embeds == []
+    assert attachments == []
     assert reference_message_id is None
     assert view is not None
     assert len(view.children) == 2
