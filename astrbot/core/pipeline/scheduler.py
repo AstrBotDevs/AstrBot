@@ -17,6 +17,7 @@ from astrbot.core.platform.sources.wecom_ai_bot.wecomai_event import (
 from astrbot.core.utils.trace import trace_execution
 
 from .bootstrap import ensure_builtin_stages_registered
+from .bot_loop_guard import loop_guard
 from .context import PipelineContext
 from .stage import Stage, registered_stages
 from .stage_order import STAGES_ORDER
@@ -144,7 +145,10 @@ class PipelineScheduler:
             ):
                 unwinding = False
                 try:
-                    await self._process_stages(event)
+                    try:
+                        await self._process_stages(event)
+                    finally:
+                        loop_guard.record(self.ctx.astrbot_config, event)
                 except BaseException:
                     unwinding = True
                     raise
