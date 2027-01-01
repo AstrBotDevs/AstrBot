@@ -149,6 +149,7 @@
       "rawData": "Исходные данные",
       "copyRawData": "Копировать исходные данные",
       "messageCount": "Сообщений: {count}",
+      "showEarlier": "Показать более ранние сообщения ({count})",
       "markdown": "Отображать Markdown",
       "fontSize": "Размер текста",
       "smallerText": "Уменьшить текст",

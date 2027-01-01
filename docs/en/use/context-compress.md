@@ -1,35 +1,74 @@
 # Context Compression
 
-Starting from v4.11.0, AstrBot introduced an automatic context compression feature.
+As a conversation grows, AstrBot sends more previous messages and tool results to the model. This material forms the model's **context**, consumes its context window, and increases the number of input tokens.
 
-On the `Config` page, select the profile to edit, open `AI → Advanced → Context Management Strategy`, set the compression strategy, and click `Save Configuration` at the bottom right.
+When the context window is nearly full, AstrBot asks a model to summarize older material and keeps recent messages intact. This applies to **AstrBot Built-in AI**. Third-party runtimes such as Dify and Coze manage their own context.
 
-AstrBot automatically compresses the context when the conversation context **reaches 82% of the maximum context window length of the conversation model being used**, ensuring that as much conversation content as possible is retained without losing key information.
+> [!NOTE]
+> Compression helps with long conversations but cannot preserve every detail. Store long-term reference material in a [knowledge base](./knowledge-base.md) or files rather than relying only on chat history.
 
-## Compression Strategies
+## Quick Setup
 
-There are currently two compression strategies:
+1. Open **Config** in the WebUI sidebar and select the profile your bot uses.
+2. Go to **AI → Advanced → Context Management Strategy**. If this section is missing, confirm that you are using AstrBot Built-in AI and that **Enable AI** is on. See [Agent Execution Mode](./agent-runner.md) for switching modes.
+3. Choose a **Compression Model** or leave it empty to use the current chat model.
+4. Expand **More Settings** to adjust **Context Compression Instruction**, **Recent Context Token Ratio to Keep**, or **Fallback context window size**.
+5. Click **Save Configuration** at the bottom right.
 
-1. Truncate by conversation rounds. This strategy simply removes the earliest conversation content until the context length meets the requirements. You can specify the number of conversation rounds to discard at once, with a default of 1 round. This is the **default strategy**.
-2. LLM-based context compression. This strategy calls the model itself to summarize and compress the conversation content, thereby retaining more key information. You can specify the conversation model to use for compression; if not selected, it will automatically fall back to the "truncate by conversation rounds" strategy. You can set the number of recent conversation rounds to retain during compression, with a default of 4. You can also customize the prompt used during compression. The default prompt is:
+These settings belong to the selected profile. Check each profile separately if your bots use different ones.
 
-```
-Based on our full conversation history, produce a concise summary of key takeaways and/or project progress.
-1. Systematically cover all core topics discussed and the final conclusion/outcome for each; clearly highlight the latest primary focus.
-2. If any tools were used, summarize tool usage (total call count) and extract the most valuable insights from tool outputs.
-3. If there was an initial user goal, state it first and describe the current progress/status.
-4. Write the summary in the user's language.
-```
+## Compression Settings
 
-After one round of compression, AstrBot will perform a secondary check to verify if the current context length meets the requirements. If it still doesn't meet the requirements, it will adopt a halving strategy, cutting the current context content in half until the requirements are met.
+After an upgrade, AstrBot ignores previous turn limits and truncation settings. Profiles that used to discard old turns now use model summaries. Each summary requires an extra model request and may incur a charge.
 
-- AstrBot will invoke the compressor for checking before each conversation request.
-- In the current version, AstrBot does not perform context compression during tool invocations. We will support this feature in the future, so stay tuned.
+| Setting | Meaning and recommendation |
+| --- | --- |
+| Compression Model | Leave empty to use the current session's chat model, or choose a configured chat model. Its context window must be large enough for the material being summarized. |
+| Recent Context Token Ratio to Keep | Defaults to `0.15`: a budget of 15% of the current context's tokens is used to retain recent content unchanged. The range is `0–0.3`. AstrBot keeps whole turns rather than cutting at an exact token boundary; a positive ratio keeps at least the latest turn. |
+| Context Compression Instruction | Leave empty for the default prompt. A custom prompt can ask the summary to preserve the task goal, completed steps, key conclusions, file paths, and next actions. |
 
-## ‼️ Important: Model Context Window Settings
+The default summary focuses on the user's goal, task progress, conclusions, useful tool results, and materials already read so work can continue.
 
-By default, when you add a model, AstrBot automatically retrieves the model's context window size from the API provided by [MODELS.DEV](https://models.dev/) based on the model's ID. However, due to the wide variety of models and the fact that some providers even modify the model IDs, AstrBot cannot automatically infer the context window size for all models you add.
+## When Compression Runs
 
-Open `Providers → Chat Completion`, select the model's provider in the left panel, and click an added model in the model list on the right. Edit `max_context_tokens` in the model configuration and save it.
+AstrBot checks context **before every model request**, including follow-up requests after an Agent calls tools. When usage exceeds approximately **82%** of the model's context window, AstrBot tries to summarize earlier messages.
 
-When the model context window size is set to 0, AstrBot will still automatically retrieve the model's context window size from MODELS.DEV for each request. If it remains 0, context compression will not be enabled for that request.
+When using Gemini's reported usage to decide whether to compress, AstrBot excludes separately reported internal thinking tokens. They still count toward model usage.
+
+If you remove or disable the configured model, select another one or clear **Compression Model**. Otherwise, AstrBot reports the unavailable model when preparing a chat request.
+
+If the compression model fails or returns an empty summary, AstrBot stops the request, reports the error, and keeps the original conversation history. Check that the **Compression Model** is configured and available before retrying.
+
+If the summary and recent messages are still too long, AstrBot keeps them together. The chat model may still report a context limit error. Reduce the size of the input or tool output, or choose a model with a larger context window.
+
+## Set the Model's Context Window Correctly {#️-important-model-context-window-settings}
+
+Compression depends on the actual chat model's context window. A value that is too large can allow requests to fail before compression starts; a value that is too small triggers compression unnecessarily early.
+
+1. Open **Providers → Chat Completion**.
+2. Select the provider on the left and edit the configured model on the right.
+3. Set **Model context window size** (`max_context_tokens`) to the window size published by the provider and save.
+
+See [Chat Models](../providers/llm.md) for model setup.
+
+When `max_context_tokens` is `0`, AstrBot tries to look up the model ID in its built-in [MODELS.DEV](https://models.dev/) metadata. If the model is unknown, it uses **Fallback context window size**, which defaults to `128000`. Setting the value to `0` therefore does not disable compression, nor does it guarantee recognition of custom model names.
+
+For an unrecognized model, set an accurate `max_context_tokens` value instead of relying on the default fallback.
+
+## Common Questions
+
+### Why Are Earlier Details Missing After Compression?
+
+A summary does not retain every word. You can specify important information in the compression instruction, increase the recent context ratio, or put long-term reference material in a knowledge base. Increasing the ratio leaves less room to release through compression.
+
+### Why Has Compression Not Started?
+
+Check that you edited the profile used by the current session and saved it. Token compression normally waits until usage exceeds approximately 82% of the context window. An oversized window setting can delay it.
+
+### Why Do I Still Get a Context Limit Error?
+
+Check the window sizes of both the chat model and the compression model. One large message, file, or tool result can make the latest turn exceed the limit on its own. Reduce the input size and try again.
+
+### How Do I Start Fresh?
+
+Send `/reset` to clear the current conversation context or `/new` to create a new conversation. See [Built-in Commands](./command.md) for commands and wake-prefix settings.

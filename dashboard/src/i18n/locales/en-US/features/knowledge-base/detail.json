@@ -47,7 +47,24 @@
     "uploadSuccess": "Document uploaded successfully",
     "uploadFailed": "Failed to upload document",
     "deleteSuccess": "Document deleted successfully",
-    "deleteFailed": "Failed to delete document"
+    "deleteFailed": "Failed to delete document",
+    "searchPlaceholder": "Search documents...",
+    "uploadStarted": "Uploading {count} file(s) in the background...",
+    "urlUploadStarted": "Extracting content from URL in the background...",
+    "uploadBatchSuccess": "Uploaded {count} document(s)",
+    "uploadBatchPartial": "Upload complete: {success} succeeded, {failed} failed",
+    "uploadFailedWithReason": "Upload failed: {error}",
+    "unknownError": "Unknown error",
+    "loadFailed": "Failed to load documents",
+    "stages": {
+      "waiting": "Waiting...",
+      "extracting": "Extracting content...",
+      "cleaning": "Cleaning content...",
+      "parsing": "Parsing document...",
+      "importing": "Importing document...",
+      "chunking": "Chunking text...",
+      "embedding": "Generating embeddings..."
+    }
   },
   "upload": {
     "title": "Upload Document",
@@ -103,7 +120,9 @@
     "charCount": "{count} characters",
     "searchSuccess": "Search completed, found {count} results",
     "searchFailed": "Search failed",
-    "queryRequired": "Please enter a query"
+    "queryRequired": "Please enter a query",
+    "debugMode": "Debug Mode (t-SNE)",
+    "tsneVisualization": "t-SNE Visualization"
   },
   "settings": {
     "title": "Knowledge Base Settings",

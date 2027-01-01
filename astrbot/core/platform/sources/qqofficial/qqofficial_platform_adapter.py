@@ -1,24 +1,43 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
-import random
 import time
+from itertools import count
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-import botpy
-import botpy.message
-from botpy import Client
-from botpy.connection import ConnectionState
-from botpy.gateway import BotWebSocket
-from botpy.types.message import MarkdownPayload
+from qqbot import (
+    C2CMessage,
+    ChannelMessage,
+    Client,
+    DirectMessage,
+    Event,
+    EventType,
+    GroupMessage,
+    Intents,
+    Interaction,
+    ReconnectInfo,
+    WebSocketOptions,
+)
+from qqbot.types import Markdown
+
+if TYPE_CHECKING:
+    from ..qqofficial_webhook.qo_webhook_adapter import QQOfficialWebhookPlatformAdapter
 
 from astrbot import logger
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import At, File, Image, Plain, Record, Reply, Video
+from astrbot.api.message_components import (
+    ActionRow,
+    At,
+    ButtonInteraction,
+    File,
+    Image,
+    Plain,
+    Record,
+    Reply,
+    Video,
+)
 from astrbot.api.platform import (
     AstrBotMessage,
     Group,
@@ -29,190 +48,80 @@ from astrbot.api.platform import (
 )
 from astrbot.core.message.components import BaseMessageComponent
 from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.platform.button_interaction import decode_button_callback
 from astrbot.core.utils.media_utils import MediaResolver
 
 from ...register import register_platform_adapter
-from .qqofficial_message_event import QQOfficialMessageEvent
-
-# remove logger handler
-for handler in logging.root.handlers[:]:
-    logging.root.removeHandler(handler)
+from .qqofficial_group_info import get_qq_group
+from .qqofficial_message_event import QQOfficialMediaSender, QQOfficialMessageEvent
+from .qqofficial_plugin_api import QQOfficialPluginAPI
 
 
-def _set_raw_message_fields(message: Any, data: dict[str, Any]) -> None:
-    """Preserve QQ message fields that qq-botpy does not expose.
+async def _handle_interaction_create(client: Any, interaction: Interaction) -> None:
+    """Acknowledge and dispatch a QQ button or quick-menu interaction.
 
     Args:
-        message: Patched qq-botpy message object.
-        data: Raw message payload from QQ.
-
-    Returns:
-        None.
+        client: QQ websocket or webhook bot client.
+        interaction: QQ interaction payload parsed by the QQ SDK.
     """
-    if not isinstance(data, dict):
-        data = {}
-    message.raw_data = data
-    message.message_type = data.get("message_type")
-    msg_elements = data.get("msg_elements")
-    message.msg_elements = msg_elements if isinstance(msg_elements, list) else []
-
-
-class PatchedMessage(botpy.message.Message):
-    __slots__ = ("raw_data", "message_type", "msg_elements")
-
-    def __init__(
-        self,
-        api: Any,
-        event_id: str | None,
-        data: dict[str, Any],
-    ) -> None:
-        super().__init__(api, event_id, data)  # type: ignore
-        _set_raw_message_fields(self, data)
-
-
-class PatchedDirectMessage(botpy.message.DirectMessage):
-    __slots__ = ("raw_data", "message_type", "msg_elements")
-
-    def __init__(
-        self,
-        api: Any,
-        event_id: str | None,
-        data: dict[str, Any],
-    ) -> None:
-        super().__init__(api, event_id, data)  # type: ignore
-        _set_raw_message_fields(self, data)
-
-
-class PatchedC2CMessage(botpy.message.C2CMessage):
-    __slots__ = ("raw_data", "message_type", "msg_elements")
-
-    def __init__(
-        self,
-        api: Any,
-        event_id: str | None,
-        data: dict[str, Any],
-    ) -> None:
-        super().__init__(api, event_id, data)  # type: ignore
-        _set_raw_message_fields(self, data)
-
-
-class PatchedGroupMessage(botpy.message.GroupMessage):
-    __slots__ = ("raw_data", "message_type", "msg_elements")
-
-    def __init__(
-        self,
-        api: Any,
-        event_id: str | None,
-        data: dict[str, Any],
-    ) -> None:
-        super().__init__(api, event_id, data)  # type: ignore
-        _set_raw_message_fields(self, data)
-
-    class _User:
-        def __init__(self, data: dict[str, Any]) -> None:
-            self.id = data.get("id", None)
-            self.username = data.get("username", None)
-            self.bot = data.get("bot", None)
-            self.avatar = data.get("avatar", None)
-            self.member_openid = data.get("member_openid", None)
-            self.user_openid = data.get("user_openid", None)
-            self.is_you = data.get("is_you", None)
-
-        def __repr__(self) -> str:
-            return str(self.__dict__)
-
-
-def _ensure_group_message_create_parser() -> None:
-    """Register qq-botpy message parsers with QQ quote payload preservation."""
-
-    def build_parser(event_name: str, message_cls: type) -> Any:
-        """Build a ConnectionState parser for one QQ message event.
-
-        Args:
-            event_name: botpy dispatch event name.
-            message_cls: Patched message class used to retain raw fields.
-
-        Returns:
-            Parser function bound by qq-botpy's ConnectionState.
-        """
-
-        def parse_message(self, payload: dict[str, Any]) -> None:
-            qq_message = message_cls(
-                self.api,
-                payload.get("id", None),
-                payload.get("d", {}),
-            )
-            self._dispatch(event_name, qq_message)
-
-        return parse_message
-
-    parser_specs = {
-        "message_create": ("message_create", PatchedMessage),
-        "at_message_create": ("at_message_create", PatchedMessage),
-        "direct_message_create": ("direct_message_create", PatchedDirectMessage),
-        "group_at_message_create": ("group_at_message_create", PatchedGroupMessage),
-        "c2c_message_create": ("c2c_message_create", PatchedC2CMessage),
-        "group_message_create": ("group_message_create", PatchedGroupMessage),
-    }
-    for parser_name, (event_name, message_cls) in parser_specs.items():
-        setattr(
-            ConnectionState,
-            f"parse_{parser_name}",
-            build_parser(event_name, message_cls),
+    if not interaction.needs_ack:
+        return
+    try:
+        abm = await asyncio.to_thread(
+            QQOfficialPlatformAdapter._parse_interaction_from_qqofficial, interaction
         )
+    except ValueError as exc:
+        logger.warning("[QQOfficial] Ignore invalid button interaction: %s", exc)
+        await interaction.ack(1)
+        return
+
+    await interaction.ack()
+    client.platform.remember_session_scene(abm.session_id, interaction.scene)
+    client.platform.commit_event(client.platform.create_event(abm))
 
 
-class ManagedBotWebSocket(BotWebSocket):
-    def __init__(self, session, connection: Any, client: botClient):
-        super().__init__(session, connection)
-        self._client = client
+class QQOfficialClient(Client):
+    """Use one event mapping for WebSocket and signed HTTP callbacks."""
 
-    async def on_closed(self, close_status_code, close_msg):
-        if self._client.is_shutting_down:
-            logger.debug("[QQOfficial] Ignore websocket reconnect during shutdown.")
-            return
-        await super().on_closed(close_status_code, close_msg)
-
-    async def close(self) -> None:
-        self._can_reconnect = False
-        if self._conn is not None and not self._conn.closed:
-            await self._conn.close()
-
-
-# QQ 机器人官方框架
-class botClient(Client):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._shutting_down = False
-        self._active_websockets: set[ManagedBotWebSocket] = set()
-
-    def set_platform(self, platform: QQOfficialPlatformAdapter) -> None:
+    def __init__(
+        self,
+        app_id: str,
+        secret: str,
+        platform: QQOfficialPlatformAdapter | QQOfficialWebhookPlatformAdapter,
+        **client_options: Any,
+    ) -> None:
+        client_options.setdefault("timeout", 20)
+        super().__init__(app_id, secret, **client_options)
         self.platform = platform
+        self.api = QQOfficialPluginAPI(self)
+        self.dm_guild_ids: dict[str, str] = {}
+        self.proactive_sequences = count(1)
+        self.on(EventType.READY)(self.on_ready)
+        self.on(EventType.RESUMED)(self.on_ready)
+        self.on(EventType.GROUP_AT_MESSAGE_CREATE)(self.on_group_at_message_create)
+        self.on(EventType.GROUP_MESSAGE_CREATE)(self.on_group_message_create)
+        self.on(EventType.AT_MESSAGE_CREATE)(self.on_at_message_create)
+        self.on(EventType.DIRECT_MESSAGE_CREATE)(self.on_direct_message_create)
+        self.on(EventType.C2C_MESSAGE_CREATE)(self.on_c2c_message_create)
+        self.on_interaction(self.on_interaction_create)
 
-    @property
-    def is_shutting_down(self) -> bool:
-        return self._shutting_down or self.is_closed()
+    async def on_ready(self, event: Event) -> None:
+        """Clear transient connection errors after every shard is online."""
+        if self.websocket.ready:
+            self.platform.clear_errors()
 
     # 收到群消息
-    async def on_group_at_message_create(
-        self, message: botpy.message.GroupMessage
-    ) -> None:
-        abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
-            message,
-            MessageType.GROUP_MESSAGE,
-            force_group_mention=True,
-        )
-        abm.group_id = cast(str, message.group_openid)
-        abm.session_id = abm.group_id
-        self.platform.remember_session_scene(abm.session_id, "group")
-        self._commit(abm)
+    async def on_group_at_message_create(self, message: GroupMessage) -> None:
+        await self.on_group_message_create(message, force_group_mention=True)
 
     async def on_group_message_create(
-        self, message: botpy.message.GroupMessage
+        self, message: GroupMessage, *, force_group_mention: bool = False
     ) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.GROUP_MESSAGE,
+            force_group_mention=force_group_mention,
+            bot=self,
         )
         abm.group_id = cast(str, message.group_openid)
         abm.session_id = abm.group_id
@@ -220,7 +129,7 @@ class botClient(Client):
         self._commit(abm)
 
     # 收到频道消息
-    async def on_at_message_create(self, message: botpy.message.Message) -> None:
+    async def on_at_message_create(self, message: ChannelMessage) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.GROUP_MESSAGE,
@@ -231,54 +140,40 @@ class botClient(Client):
         self._commit(abm)
 
     # 收到私聊消息
-    async def on_direct_message_create(
-        self, message: botpy.message.DirectMessage
-    ) -> None:
+    async def on_direct_message_create(self, message: DirectMessage) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.FRIEND_MESSAGE,
         )
         abm.session_id = abm.sender.user_id
-        self.platform.remember_session_scene(abm.session_id, "friend")
+        # AstrBot keys friend sessions by sender, while QQ expects the
+        # virtual DM guild ID for subsequent sends through send_by_session.
+        self.dm_guild_ids[abm.session_id] = message.guild_id
+        self.platform.remember_session_scene(abm.session_id, "dm")
         self._commit(abm)
 
     # 收到 C2C 消息
-    async def on_c2c_message_create(self, message: botpy.message.C2CMessage) -> None:
+    async def on_c2c_message_create(self, message: C2CMessage) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.FRIEND_MESSAGE,
         )
         abm.session_id = abm.sender.user_id
+        self.dm_guild_ids.pop(abm.session_id, None)
         self.platform.remember_session_scene(abm.session_id, "friend")
         self._commit(abm)
+
+    async def on_interaction_create(self, interaction: Interaction) -> None:
+        """Handle a QQ inline-keyboard click.
+
+        Args:
+            interaction: QQ interaction payload parsed by the QQ SDK.
+        """
+        await _handle_interaction_create(self, interaction)
 
     def _commit(self, abm: AstrBotMessage) -> None:
         self.platform.remember_session_message_id(abm.session_id, abm.message_id)
         self.platform.commit_event(self.platform.create_event(abm))
-
-    async def bot_connect(self, session) -> None:
-        logger.info("[QQOfficial] Websocket session starting.")
-
-        websocket = ManagedBotWebSocket(session, self._connection, self)
-        self._active_websockets.add(websocket)
-        try:
-            await websocket.ws_connect()
-        except Exception as e:
-            if not self.is_shutting_down:
-                await websocket.on_error(e)
-        finally:
-            self._active_websockets.discard(websocket)
-
-    async def shutdown(self) -> None:
-        if self.is_shutting_down:
-            return
-
-        self._shutting_down = True
-        await asyncio.gather(
-            *(websocket.close() for websocket in list(self._active_websockets)),
-            return_exceptions=True,
-        )
-        await self.close()
 
 
 @register_platform_adapter("qq_official", "QQ 机器人官方 API 适配器")
@@ -295,29 +190,12 @@ class QQOfficialPlatformAdapter(Platform):
         self.secret = platform_config["secret"]
         qq_group = platform_config["enable_group_c2c"]
         guild_dm = platform_config["enable_guild_direct_message"]
-        # 旧存档配置没有该键，缺省视为启用 Markdown，与历史行为一致
-        self.use_markdown_default = platform_config.get("use_markdown", True)
-
+        self.intents = Intents.PUBLIC_GUILD_MESSAGES | Intents.INTERACTION
         if qq_group:
-            self.intents = botpy.Intents(
-                public_messages=True,
-                public_guild_messages=True,
-                direct_message=guild_dm,
-            )
-        else:
-            self.intents = botpy.Intents(
-                public_guild_messages=True,
-                direct_message=guild_dm,
-            )
-        self.client = botClient(
-            intents=self.intents,
-            bot_log=False,
-            timeout=20,
-        )
-
-        self.client.set_platform(self)
-
-        _ensure_group_message_create_parser()
+            self.intents |= Intents.GROUP_AND_C2C_EVENT
+        if guild_dm:
+            self.intents |= Intents.DIRECT_MESSAGE
+        self.client = QQOfficialClient(str(self.appid), self.secret, self)
 
         self._session_last_message_id: dict[str, str] = {}
         self._session_scene: dict[str, str] = {}
@@ -353,14 +231,21 @@ class QQOfficialPlatformAdapter(Platform):
                 session.session_id.rsplit("_", 1)[-1],
             )
 
+        msg_id = self._session_last_message_id.get(session.session_id)
         message_chains = QQOfficialMessageEvent._split_message_chain_by_media(
             message_chain
         )
-        if len(message_chains) > 1:
-            for split_message_chain in message_chains:
-                await self._send_by_session_common(session, split_message_chain)
-            return
+        for chunk in message_chains:
+            await QQOfficialPlatformAdapter._send_session_chunk(
+                self, session, chunk, msg_id
+            )
 
+    async def _send_session_chunk(
+        self,
+        session: MessageSesion,
+        message_chain: MessageChain,
+        msg_id: str | None,
+    ) -> None:
         (
             plain_text,
             image_base64,
@@ -369,7 +254,29 @@ class QQOfficialPlatformAdapter(Platform):
             video_file_source,
             file_source,
             file_name,
-        ) = await QQOfficialMessageEvent._parse_to_qqofficial(message_chain)
+        ) = await QQOfficialMessageEvent._parse_to_qqofficial(
+            message_chain,
+            allow_at_everyone=session.message_type == MessageType.GROUP_MESSAGE,
+        )
+        keyboard = None
+        if any(isinstance(part, ActionRow) for part in message_chain.chain):
+            keyboard = await asyncio.to_thread(
+                QQOfficialMessageEvent._parse_keyboard, message_chain
+            )
+        if keyboard and not plain_text:
+            plain_text = next(
+                (
+                    row.fallback_text
+                    for row in message_chain.chain
+                    if isinstance(row, ActionRow) and row.fallback_text
+                ),
+                "",
+            ) or " / ".join(
+                button.label
+                for row in message_chain.chain
+                if isinstance(row, ActionRow)
+                for button in row.buttons
+            )
         if (
             not plain_text
             and not image_path
@@ -377,11 +284,11 @@ class QQOfficialPlatformAdapter(Platform):
             and not record_file_path
             and not video_file_source
             and not file_source
+            and not keyboard
         ):
             return
 
         # 主动推送不需要 msg_id，见 https://github.com/AstrBotDevs/AstrBot/issues/7904
-        msg_id = self._session_last_message_id.get(session.session_id)
         scene = self._session_scene.get(session.session_id)
         allow_group_proactive_send = (
             session.message_type == MessageType.GROUP_MESSAGE
@@ -400,73 +307,35 @@ class QQOfficialPlatformAdapter(Platform):
             return
 
         use_md = getattr(message_chain, "use_markdown_", None)
-        if use_md is False or (use_md is None and not self.use_markdown_default):
+        if use_md is False:
             payload: dict[str, Any] = {"content": plain_text}
         else:
             payload = {
-                "markdown": MarkdownPayload(content=plain_text) if plain_text else None,
+                "markdown": Markdown(content=plain_text) if plain_text else None,
                 "msg_type": 2,
             }
+        if keyboard:
+            payload["keyboard"] = keyboard
         if msg_id and not allow_group_proactive_send:
             payload["msg_id"] = msg_id
         ret: Any = None
-        send_helper = SimpleNamespace(bot=self.client)
+        media_sender = QQOfficialMediaSender(self.client)
 
         if session.message_type == MessageType.GROUP_MESSAGE:
             if scene == "group":
-                payload["msg_seq"] = random.randint(1, 10000)
-                if image_base64:
-                    media = await QQOfficialMessageEvent.upload_group_and_c2c_image(
-                        send_helper,  # type: ignore
-                        image_base64,
-                        QQOfficialMessageEvent.IMAGE_FILE_TYPE,
-                        group_openid=session.session_id,
-                    )
-                    payload["media"] = media
-                    payload["msg_type"] = 7
-                    payload.pop("markdown", None)
-                    payload["content"] = plain_text or None
-                if record_file_path:
-                    media = await QQOfficialMessageEvent.upload_group_and_c2c_media(
-                        send_helper,  # type: ignore
-                        record_file_path,
-                        QQOfficialMessageEvent.VOICE_FILE_TYPE,
-                        group_openid=session.session_id,
-                    )
-                    if media:
-                        payload["media"] = media
-                        payload["msg_type"] = 7
-                        payload.pop("markdown", None)
-                        payload["content"] = plain_text or None
-                if video_file_source:
-                    media = await QQOfficialMessageEvent.upload_group_and_c2c_media(
-                        send_helper,  # type: ignore
-                        video_file_source,
-                        QQOfficialMessageEvent.VIDEO_FILE_TYPE,
-                        group_openid=session.session_id,
-                    )
-                    if media:
-                        payload["media"] = media
-                        payload["msg_type"] = 7
-                        payload.pop("markdown", None)
-                        payload["content"] = plain_text or None
-                        payload.pop("msg_id", None)
-                if file_source:
-                    media = await QQOfficialMessageEvent.upload_group_and_c2c_media(
-                        send_helper,  # type: ignore
-                        file_source,
-                        QQOfficialMessageEvent.FILE_FILE_TYPE,
-                        file_name=file_name,
-                        group_openid=session.session_id,
-                    )
-                    if media:
-                        payload["media"] = media
-                        payload["msg_type"] = 7
-                        payload.pop("markdown", None)
-                        payload["content"] = plain_text or None
-                        payload.pop("msg_id", None)
+                payload["msg_seq"] = next(self.client.proactive_sequences)
+                await media_sender.attach_media(
+                    payload,
+                    plain_text,
+                    image=image_base64,
+                    voice=record_file_path,
+                    video=video_file_source,
+                    file=file_source,
+                    filename=file_name,
+                    group_openid=session.session_id,
+                )
                 ret = await QQOfficialMessageEvent._send_with_markdown_fallback(
-                    send_func=lambda retry_payload: self.client.api.post_group_message(
+                    send_func=lambda retry_payload: self.client.messages.send_group(
                         group_openid=session.session_id,
                         **retry_payload,
                     ),
@@ -479,7 +348,7 @@ class QQOfficialPlatformAdapter(Platform):
                 # Guild text-channel send API does not use the QQ v2 msg_type field.
                 payload.pop("msg_type", None)
                 ret = await QQOfficialMessageEvent._send_with_markdown_fallback(
-                    send_func=lambda retry_payload: self.client.api.post_message(
+                    send_func=lambda retry_payload: self.client.messages.send_channel(
                         channel_id=session.session_id,
                         **retry_payload,
                     ),
@@ -487,64 +356,38 @@ class QQOfficialPlatformAdapter(Platform):
                     plain_text=plain_text,
                 )
 
-        elif session.message_type == MessageType.FRIEND_MESSAGE:
-            # 参考 https://bot.q.qq.com/wiki/develop/pythonsdk/api/message/post_message.html
-            # msg_id 缺失时认为是主动推送，而似乎至少在私聊上主动推送是没有被限制的，这里直接移除 msg_id 可以避免越权或 msg_id 不可用的bug
-            payload.pop("msg_id", None)
-            payload["msg_seq"] = random.randint(1, 10000)
-            if image_base64:
-                media = await QQOfficialMessageEvent.upload_group_and_c2c_image(
-                    send_helper,  # type: ignore
-                    image_base64,
-                    QQOfficialMessageEvent.IMAGE_FILE_TYPE,
-                    openid=session.session_id,
-                )
-                payload["media"] = media
-                payload["msg_type"] = 7
-                payload.pop("markdown", None)
-                payload["content"] = plain_text or None
-            if record_file_path:
-                media = await QQOfficialMessageEvent.upload_group_and_c2c_media(
-                    send_helper,  # type: ignore
-                    record_file_path,
-                    QQOfficialMessageEvent.VOICE_FILE_TYPE,
-                    openid=session.session_id,
-                )
-                if media:
-                    payload["media"] = media
-                    payload["msg_type"] = 7
-                    payload.pop("markdown", None)
-                    payload["content"] = plain_text or None
-            if video_file_source:
-                media = await QQOfficialMessageEvent.upload_group_and_c2c_media(
-                    send_helper,  # type: ignore
-                    video_file_source,
-                    QQOfficialMessageEvent.VIDEO_FILE_TYPE,
-                    openid=session.session_id,
-                )
-                if media:
-                    payload["media"] = media
-                    payload["msg_type"] = 7
-                    payload.pop("markdown", None)
-                    payload["content"] = plain_text or None
-            if file_source:
-                media = await QQOfficialMessageEvent.upload_group_and_c2c_media(
-                    send_helper,  # type: ignore
-                    file_source,
-                    QQOfficialMessageEvent.FILE_FILE_TYPE,
-                    file_name=file_name,
-                    openid=session.session_id,
-                )
-                if media:
-                    payload["media"] = media
-                    payload["msg_type"] = 7
-                    payload.pop("markdown", None)
-                    payload["content"] = plain_text or None
-
+        elif session.message_type == MessageType.FRIEND_MESSAGE and scene == "dm":
+            guild_id = self.client.dm_guild_ids.get(session.session_id)
+            if not guild_id or not msg_id:
+                logger.warning("[QQOfficial] Missing guild DM session context")
+                return
+            if image_path:
+                payload["file_image"] = image_path
+            payload.pop("msg_type", None)
             ret = await QQOfficialMessageEvent._send_with_markdown_fallback(
-                send_func=lambda retry_payload: QQOfficialMessageEvent.post_c2c_message(
-                    send_helper,  # type: ignore
-                    openid=session.session_id,
+                send_func=lambda retry_payload: self.client.messages.send_dm(
+                    guild_id=guild_id, **retry_payload
+                ),
+                payload=payload,
+                plain_text=plain_text,
+            )
+        elif session.message_type == MessageType.FRIEND_MESSAGE:
+            # Standalone C2C sends are subject to the user's proactive quota.
+            payload.pop("msg_id", None)
+            payload["msg_seq"] = next(self.client.proactive_sequences)
+            await media_sender.attach_media(
+                payload,
+                plain_text,
+                image=image_base64,
+                voice=record_file_path,
+                video=video_file_source,
+                file=file_source,
+                filename=file_name,
+                openid=session.session_id,
+            )
+            ret = await QQOfficialMessageEvent._send_with_markdown_fallback(
+                send_func=lambda retry_payload: self.client.messages.send_c2c(
+                    session.session_id,
                     **retry_payload,
                 ),
                 payload=payload,
@@ -558,7 +401,9 @@ class QQOfficialPlatformAdapter(Platform):
             return
 
         sent_message_id = self._extract_message_id(ret)
-        if sent_message_id:
+        # Guild replies require the most recent inbound ID. An outbound
+        # receipt cannot serve as the user's reply context.
+        if sent_message_id and scene not in {"dm", "channel", "guild"}:
             self.remember_session_message_id(session.session_id, sent_message_id)
         await Platform.send_by_session(self, session, message_chain)
 
@@ -605,6 +450,69 @@ class QQOfficialPlatformAdapter(Platform):
             message.session_id,
             self.client,
         )
+
+    @staticmethod
+    def _parse_interaction_from_qqofficial(
+        interaction: Interaction,
+    ) -> AstrBotMessage:
+        """Convert a QQ button interaction into an AstrBot message.
+
+        Args:
+            interaction: QQ inline-keyboard interaction.
+
+        Returns:
+            Normalized AstrBot message carrying a ButtonInteraction component.
+
+        Raises:
+            ValueError: The interaction lacks a routable button or session target.
+        """
+        button_id = (
+            interaction.feature_id if interaction.type == 12 else interaction.button_id
+        )
+        button_data = interaction.button_data
+        try:
+            action_id, data = decode_button_callback(button_data, allow_expired=True)
+        except ValueError:
+            if button_data.startswith("astrbot:"):
+                raise
+            action_id = button_id or button_data
+            data = button_data or None
+        if not action_id:
+            raise ValueError("QQ button interaction has no button identifier.")
+
+        abm = AstrBotMessage()
+        abm.timestamp = int(time.time())
+        abm.raw_message = interaction
+        abm.message_id = str(interaction.id)
+        abm.self_id = str(interaction.application_id or "qq_official")
+        if interaction.scene == "group":
+            abm.type = MessageType.GROUP_MESSAGE
+            abm.session_id = str(interaction.group_openid or "")
+            abm.group_id = abm.session_id
+            sender_id = str(interaction.group_member_openid or "")
+        elif interaction.scene == "guild":
+            abm.type = MessageType.GROUP_MESSAGE
+            abm.session_id = str(interaction.channel_id or "")
+            abm.group_id = abm.session_id
+            sender_id = interaction.user_id
+        else:
+            abm.type = MessageType.FRIEND_MESSAGE
+            abm.session_id = str(interaction.user_openid or "")
+            sender_id = abm.session_id
+        if not abm.session_id or not sender_id:
+            raise ValueError("QQ button interaction has no session or sender target.")
+
+        component = ButtonInteraction(
+            action_id=action_id,
+            data=data,
+            interaction_id=str(interaction.id),
+            source_message_id=interaction.message_id or None,
+            callback_data=button_data if button_data.startswith("astrbot:") else None,
+        )
+        abm.sender = MessageMember(sender_id)
+        abm.message = [component]
+        abm.message_str = ""
+        return abm
 
     @staticmethod
     def _normalize_attachment_url(url: str | None) -> str:
@@ -654,12 +562,9 @@ class QQOfficialPlatformAdapter(Platform):
                     or "attachment",
                 )
             else:
-                content_type = cast(
-                    str,
-                    getattr(attachment, "content_type", "") or "",
-                ).lower()
+                content_type = (getattr(attachment, "content_type", "") or "").lower()
                 url = QQOfficialPlatformAdapter._normalize_attachment_url(
-                    cast(str | None, getattr(attachment, "url", None))
+                    getattr(attachment, "url", None)
                 )
                 filename = cast(
                     str,
@@ -667,6 +572,15 @@ class QQOfficialPlatformAdapter(Platform):
                     or getattr(attachment, "name", None)
                     or "attachment",
                 )
+            wav_url = (
+                attachment.get("voice_wav_url")
+                if isinstance(attachment, dict)
+                else getattr(attachment, "voice_wav_url", None)
+            )
+            if wav_url:
+                url = QQOfficialPlatformAdapter._normalize_attachment_url(wav_url)
+                content_type = "audio/wav"
+                filename = "voice.wav"
             if not url:
                 continue
 
@@ -691,7 +605,7 @@ class QQOfficialPlatformAdapter(Platform):
                     ".webm",
                 }
 
-                if content_type.startswith("voice") or ext in audio_exts:
+                if content_type.startswith(("voice", "audio/")) or ext in audio_exts:
                     try:
                         msg.append(
                             await QQOfficialPlatformAdapter._prepare_audio_attachment(
@@ -701,9 +615,8 @@ class QQOfficialPlatformAdapter(Platform):
                         )
                     except Exception as e:
                         logger.warning(
-                            "[QQOfficial] Failed to prepare audio attachment %s: %s",
-                            url,
-                            e,
+                            "[QQOfficial] Failed to prepare audio attachment: %s",
+                            type(e).__name__,
                         )
                         msg.append(Record.fromURL(url))
                 elif content_type.startswith("video") or ext in video_exts:
@@ -774,14 +687,76 @@ class QQOfficialPlatformAdapter(Platform):
         return re.sub(rf"(?:[ \t]*{markup_pattern}[ \t]*)+", " ", content or "")
 
     @staticmethod
+    def _parse_ordered_mentions(
+        content: str | None,
+        mention_names: dict[str, str],
+    ) -> list[BaseMessageComponent]:
+        """Split group text into ordered Plain/At components at mention tags.
+
+        Args:
+            content: Raw QQ message content containing mention markup.
+            mention_names: Known mention identifiers mapped to usernames.
+
+        Returns:
+            Ordered components with each confirmed mention kept at its original position.
+        """
+        import re
+
+        content = content or ""
+        if not mention_names:
+            components: list[BaseMessageComponent] = []
+            parsed = QQOfficialPlatformAdapter._parse_face_message(content)
+            if parsed:
+                components.append(Plain(parsed))
+            return components
+        tag_pattern = re.compile(
+            "|".join(
+                rf'(?:<qqbot-at-user\s+id="{re.escape(mention_id)}"\s*/>|'
+                rf"<@!?{re.escape(mention_id)}>)"
+                for mention_id in sorted(mention_names, key=len, reverse=True)
+            )
+        )
+        components = []
+        cursor = 0
+        for match in tag_pattern.finditer(content):
+            text = content[cursor : match.start()]
+            if text:
+                components.append(
+                    Plain(QQOfficialPlatformAdapter._parse_face_message(text))
+                )
+            tag = match.group(0)
+            if tag.startswith("<qqbot-at-user"):
+                mention_id = re.search(r'id="([^"]*)"', tag).group(1)
+            else:
+                mention_id = tag[2:].lstrip("!")[:-1]
+            components.append(At(qq=mention_id, name=mention_names.get(mention_id, "")))
+            cursor = match.end()
+        tail = content[cursor:]
+        if tail:
+            components.append(
+                Plain(QQOfficialPlatformAdapter._parse_face_message(tail))
+            )
+        return components
+
+    @staticmethod
     async def _parse_from_qqofficial(
-        message: botpy.message.Message
-        | botpy.message.GroupMessage
-        | botpy.message.DirectMessage
-        | botpy.message.C2CMessage,
+        message: ChannelMessage | GroupMessage | DirectMessage | C2CMessage,
         message_type: MessageType,
+        *,
         force_group_mention: bool = False,
+        bot: Client | None = None,
     ) -> AstrBotMessage:
+        """Parse a QQ message and optionally enrich its group before event creation.
+
+        Args:
+            message: Incoming QQ message with preserved raw payload fields.
+            message_type: AstrBot message type for this event.
+            force_group_mention: Treat a GROUP_AT_MESSAGE_CREATE event as a bot mention.
+            bot: Authenticated client used for cached QQ group metadata lookups.
+
+        Returns:
+            Parsed message with available sender, group and message components.
+        """
         abm = AstrBotMessage()
         abm.type = message_type
         abm.timestamp = int(time.time())
@@ -837,14 +812,16 @@ class QQOfficialPlatformAdapter(Platform):
                 )
             )
 
-        if isinstance(message, botpy.message.GroupMessage) or isinstance(
+        if isinstance(message, GroupMessage) or isinstance(
             message,
-            botpy.message.C2CMessage,
+            C2CMessage,
         ):
-            if isinstance(message, botpy.message.GroupMessage):
+            if isinstance(message, GroupMessage):
                 abm.sender = MessageMember(
-                    message.author.member_openid,
-                    getattr(message.author, "username", "") or "",
+                    message.sender_id,
+                    getattr(message.author, "member_nickname", "")
+                    or getattr(message.author, "username", "")
+                    or "",
                 )
                 raw_data = getattr(message, "raw_data", {})
                 group_name = getattr(message, "group_name", None)
@@ -854,14 +831,16 @@ class QQOfficialPlatformAdapter(Platform):
                     group_id=message.group_openid,
                     group_name=str(group_name) if group_name else None,
                 )
+                if bot is not None:
+                    await get_qq_group(bot, abm.group)
+                mentions = getattr(message, "mentions", None) or []
                 bot_mentions = [
                     mention
-                    for mention in (getattr(message, "mentions", None) or [])
+                    for mention in mentions
                     if getattr(mention, "is_you", False) is True
                     and getattr(mention, "id", None) is not None
                 ]
                 bot_mention_ids = [str(mention.id) for mention in bot_mentions]
-                group_mentioned = bool(bot_mention_ids) or force_group_mention
                 plain_content_raw = message.content or ""
                 for mention_id in bot_mention_ids:
                     plain_content_raw = (
@@ -874,14 +853,28 @@ class QQOfficialPlatformAdapter(Platform):
                     plain_content_raw.strip()
                 )
                 abm.self_id = bot_mention_ids[0] if bot_mention_ids else "qq_official"
-                if group_mentioned:
-                    mention_name = (
-                        getattr(bot_mentions[0], "username", "") if bot_mentions else ""
+                mention_names = {
+                    str(mention.id): str(getattr(mention, "username", "") or "")
+                    for mention in mentions
+                    if getattr(mention, "id", None) is not None
+                }
+                components = QQOfficialPlatformAdapter._parse_ordered_mentions(
+                    message.content, mention_names
+                )
+                # QQ may signal a bot mention without including an inline tag.
+                if (force_group_mention or bot_mentions) and not any(
+                    isinstance(component, At) and component.qq == abm.self_id
+                    for component in components
+                ):
+                    msg.append(
+                        At(qq=abm.self_id, name=mention_names.get(abm.self_id, ""))
                     )
-                    msg.append(At(qq=abm.self_id, name=mention_name))
+                msg.extend(components)
+                if not msg:
+                    msg.append(Plain(""))
             else:
                 abm.sender = MessageMember(
-                    message.author.user_openid,
+                    message.sender_id,
                     getattr(message.author, "username", "") or "",
                 )
                 abm.message_str = QQOfficialPlatformAdapter._parse_face_message(
@@ -889,18 +882,20 @@ class QQOfficialPlatformAdapter(Platform):
                 )
                 abm.self_id = "unknown_selfid"
                 msg.append(At(qq="qq_official"))
-            msg.append(Plain(abm.message_str))
+                msg.append(Plain(abm.message_str))
             await QQOfficialPlatformAdapter._append_attachments(
                 msg, message.attachments
             )
             abm.message = msg
 
-        elif isinstance(message, botpy.message.Message) or isinstance(
+        elif isinstance(message, ChannelMessage) or isinstance(
             message,
-            botpy.message.DirectMessage,
+            DirectMessage,
         ):
-            if isinstance(message, botpy.message.Message):
-                abm.self_id = str(message.mentions[0].id)
+            if isinstance(message, ChannelMessage):
+                abm.self_id = (
+                    str(message.mentions[0].id) if message.mentions else "qq_official"
+                )
             else:
                 abm.self_id = ""
 
@@ -920,10 +915,11 @@ class QQOfficialPlatformAdapter(Platform):
                 str(message.author.id),
                 str(message.author.username),
             )
-            msg.append(At(qq="qq_official"))
+            if isinstance(message, DirectMessage):
+                msg.append(At(qq="qq_official"))
             msg.append(Plain(plain_content))
 
-            if isinstance(message, botpy.message.Message):
+            if isinstance(message, ChannelMessage):
                 raw_data = getattr(message, "raw_data", {})
                 channel_name = getattr(message, "channel_name", None)
                 if not channel_name and isinstance(raw_data, dict):
@@ -938,12 +934,21 @@ class QQOfficialPlatformAdapter(Platform):
             abm.self_id = "qq_official"
         return abm
 
-    def run(self):
-        return self.client.start(appid=self.appid, secret=self.secret)
+    def _on_reconnect(self, info: ReconnectInfo) -> None:
+        if not self.last_error:
+            self.record_error(
+                f"QQ gateway reconnecting (shard={info.shard_id}, code={info.code})"
+            )
 
-    def get_client(self) -> botClient:
+    async def run(self) -> None:
+        """Delegate reconnects, shard admission and resume to the SDK."""
+        await self.client.start(
+            self.intents, options=WebSocketOptions(on_reconnect=self._on_reconnect)
+        )
+
+    def get_client(self) -> QQOfficialClient:
         return self.client
 
     async def terminate(self) -> None:
-        await self.client.shutdown()
+        await self.client.close()
         logger.info("QQ 官方机器人接口 适配器已被关闭")

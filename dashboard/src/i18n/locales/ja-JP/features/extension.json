@@ -66,14 +66,13 @@
   "status": {
     "enabled": "有効",
     "disabled": "無効",
-    "loaded": "有効",
-    "stopped": "無効",
     "system": "システム",
     "loading": "読み込み中…",
     "installed": "インストール済み",
+    "loadFailed": "読み込み失敗",
     "preset": "プリセット",
     "unknown": "不明",
-    "unsupported": "非対応"
+    "unsupported": "バージョン非対応"
   },
   "tooltips": {
     "enable": "クリックして有効化",
@@ -106,13 +105,23 @@
     "noPluginsDesc": "プラグインをインストールするか、検索条件を変更してください"
   },
   "detail": {
-    "contents": "プラグインハンドラー",
+    "contents": "ハンドラー",
     "noContents": "ハンドラーがありません",
     "notFound": "プラグインが見つかりません",
-    "docsTitle": "ドキュメント",
-    "docsEmpty": "ドキュメントはありません",
+    "backToInstalled": "インストール済みに戻る",
+    "backToMarket": "プラグインマーケットに戻る",
+    "overview": "概要",
+    "permissions": {
+      "title": "権限",
+      "required": "必須",
+      "granted": "許可済み",
+      "notGranted": "未許可",
+      "requiredDenied": "この必須権限がないため、関連機能を利用できません。",
+      "noTargets": "許可された対象は現在設定されていません。"
+    },
+    "documentUnavailable": "ドキュメントを読み込めませんでした。",
+    "retry": "再試行",
     "changelogTitle": "変更履歴",
-    "changelogEmpty": "変更履歴はありません",
     "subCommandsCount": "{count} 件のサブコマンド",
     "handlerGroups": {
       "page": "ページ",
@@ -126,6 +135,53 @@
       "functionTools": "関数ツール",
       "eventListeners": "イベントリスナー"
     },
+    "runtime": {
+      "title": "実行状況",
+      "refresh": "実行状況を更新",
+      "unavailable": "実行状況を取得できません。しばらくしてから更新してください。",
+      "kind": "実行方式",
+      "native": "プロセス内",
+      "uptime": "稼働時間",
+      "abnormal": "異常あり",
+      "states": {
+        "ready": "正常稼働",
+        "starting": "起動中",
+        "waiting_connection": "接続待ち",
+        "waiting_dependency": "依存先の起動待ち",
+        "stopped": "停止中",
+        "failed": "読み込み失敗",
+        "restarting": "再起動中",
+        "disconnected": "再接続待ち",
+        "circuit_open": "再試行停止"
+      },
+      "hints": {
+        "waiting_connection": "外部 Runner が接続するとプラグインが起動します。接続に時間がかかる場合は、リモートのプロセスとネットワークを確認してください。",
+        "waiting_dependency": "依存先のプラグインの準備が整うと、このプラグインは自動的に起動します。",
+        "disconnected": "外部 Runner が切断されました。リモートのプロセスとネットワークを確認してください。Core は再接続を待っています。",
+        "circuit_open": "Runner の失敗が続いたため、再試行を停止しました。ログを確認してプラグインを再読み込みしてください。"
+      },
+      "calls": {
+        "active": "処理中",
+        "total": "総呼び出し数",
+        "failed": "失敗",
+        "cancelled": "キャンセル"
+      },
+      "versions": "Runner のバージョン",
+      "supported": "Core が対応する SDK バージョン",
+      "heartbeat": "最終ハートビート",
+      "missed": "連続 {count} 回失敗",
+      "restarts": "自動再起動回数",
+      "reconnects": "再接続回数",
+      "retry": "次回の再試行",
+      "exitCode": "前回の終了コード",
+      "oldest": "実行時間の長い呼び出し（最大 5 件）",
+      "lastError": "直近のエラー",
+      "heartbeat_timeout": "Runner のハートビートがタイムアウトしました",
+      "runner_exited": "Runner が予期せず終了しました",
+      "runner_disconnected": "外部 Runner が切断されました",
+      "UNSUPPORTED_SDK_VERSION": "現在の Core は Runner にインストールされた SDK のバージョンに対応していません。",
+      "sampling": "5 秒ごとに更新します。呼び出し回数はプラグインの再読み込み時にリセットされます。"
+    },
     "info": {
       "title": "情報",
       "version": "バージョン",
@@ -137,25 +193,29 @@
       "astrbotVersion": "AstrBot バージョン要件",
       "supportPlatforms": "対応プラットフォーム",
       "authorWebsite": "開発者のウェブサイト",
-      "repository": "リポジトリ"
+      "pluginHomepage": "プラグインのホームページ",
+      "funding": "スポンサー",
+      "fundingAfdian": "Afdian",
+      "links": "関連リンク",
+      "repository": "リポジトリ",
+      "contributors": "コントリビューター",
+      "issues": "問題を報告",
+      "documentation": "ドキュメント",
+      "community": "コミュニティ"
     }
   },
   "market": {
     "recommended": "🥳 おすすめ",
-    "allPlugins": "📦 すべてのプラグイン",
     "category": "カテゴリ",
+    "expandCategories": "すべてのカテゴリを表示",
+    "collapseCategories": "カテゴリを折りたたむ",
+    "refresh": "更新",
     "categories": {
-      "all": "すべて",
-      "ai_tools": "AI ツール",
-      "entertainment": "エンターテインメント",
-      "productivity": "生産性",
-      "integrations": "外部連携",
-      "utilities": "ユーティリティ",
-      "other": "その他"
+      "all": "すべて"
     },
     "showFullName": "正式名称",
     "devDocs": "プラグイン開発ドキュメント",
-    "submitRepo": "プラグインリポジトリを登録",
+    "submitRepo": "プラグインを登録",
     "customSource": "カスタムプラグインソース",
     "source": "プラグインソース",
     "availableSources": "利用可能なソース",
@@ -202,17 +262,12 @@
       "checkConsole": "詳細はプラットフォームログを確認してください"
     },
     "config": {
-      "title": "プラグイン設定",
-      "noConfig": "このプラグインには追加の設定項目がありません",
+      "title": "{name} 設定",
       "coreSettings": {
         "logLevel": "ログレベル",
         "logLevelHint": "このプラグインのログ出力にのみ影響します。再起動は不要で、すぐに反映されます",
         "followGlobal": "グローバル設定に従う"
       }
-    },
-    "loading": {
-      "title": "読み込み中…",
-      "logs": "ログ"
     },
     "uninstall": {
       "title": "プラグインを削除",
@@ -220,9 +275,20 @@
       "deleteConfig": "プラグイン設定ファイルも削除する",
       "deleteData": "プラグインの永続データも削除する",
       "configHint": "設定ファイルは data/config ディレクトリにあります",
-      "dataHint": "data/plugin_data、plugins_data ディレクトリ内のデータと、データベース内のプラグインの KV データを削除します"
+      "dataHint": "このプラグインのローカルデータ、キーと値の記録、アップロードした添付ファイルを削除します。会話履歴で使用する添付ファイルのコピーは残ります。",
+      "externalHint": "Core でこのプラグインの登録を解除します。データの削除を選んでも、削除されるのは Core 側のデータだけで、外部 Runner のファイルは残ります。"
     },
     "install": {
+      "sourceRequired": "このプラグインソースを追加してから、インストールを確認してください。続行すると AstrBot がこの URL にアクセスします。信頼できるソースのみ追加してください。",
+      "addSourceAndContinue": "追加して続行",
+      "validatingSource": "プラグインソースを確認中…",
+      "savingSource": "プラグインソースを追加中…",
+      "loadingPlugin": "プラグインを検索中…",
+      "retryPreview": "再試行",
+      "marketPluginNotFound": "指定されたプラグインソースにインストール可能なプラグインが見つかりませんでした。",
+      "invalidMarketPluginId": "プラグイン ID が無効です。author/name の形式を使用してください。",
+      "invalidRegistryUrl": "プラグインソースには有効な HTTPS URL を指定してください。",
+      "linkConflict": "インストールリンクに複数のソースが指定されています。",
       "title": "プラグインをインストール",
       "fromFile": "ファイルからインストール",
       "fromUrl": "URL からインストール",
@@ -235,19 +301,62 @@
       "title": "プラグインを更新",
       "sectionTitle": "更新",
       "downloadSource": "次の場所から更新パッケージをインストールします：",
-      "confirm": "更新する"
+      "confirm": "更新する",
+      "changelogUnavailable": "更新履歴を読み込めませんでした。",
+      "retryChangelog": "再試行"
+    },
+    "permissions": {
+      "skipped": "{count} 件のプラグインをスキップし、ほかの更新は完了しました。",
+      "changes": "追加・変更された権限",
+      "inProcess": "プロセス内で実行",
+      "inProcessNotice": "このプラグインは AstrBot と同じプロセスで実行され、Core の API とデータに直接アクセスできます。信頼できる提供元のプラグインのみをインストールしてください。",
+      "basic": "基本権限",
+      "special": "特別権限",
+      "showIds": "権限 ID を表示",
+      "hideIds": "権限 ID を隠す",
+      "retained": "変更のない権限（{count} 件）",
+      "targets": "再読み込みを許可済みのプラグイン：{targets}",
+      "denied": "許可されていないため、この権限を使う機能は利用できません。",
+      "requiredDenied": "この必須権限がないため、インストールできません。",
+      "unknown": "このバージョンでは認識できない権限です。",
+      "notice": "ここに表示されるのは AstrBot API の権限のみです。ローカルで動作するプラグインは OS が許可するファイルやネットワークにもアクセスできます。信頼できるプラグインのみをインストールしてください。",
+      "items": {
+        "agent.run": {"title": "エージェントの実行", "description": "モデルやツールを使うエージェントの対話を開始または再開します。"},
+        "assets.transfer": {"title": "添付ファイルの転送", "description": "ファイルをアップロードし、アクセス権のある添付ファイルを読み取ります。"},
+        "conversation.read": {"title": "会話履歴の読み取り", "description": "他のメンバーの発言を含む、保存された会話を読み取ります。"},
+        "conversation.write": {"title": "会話の管理", "description": "会話を作成、切り替え、編集、削除します。"},
+        "llm.modify": {"title": "モデル呼び出しの変更", "description": "モデルへのリクエスト、応答、ツールの実行結果を変更し、プラグイン独自のシステム指示を追加・削除します。"},
+        "llm.observe": {"title": "モデル動作の確認", "description": "モデルへのリクエストや応答、エージェントの動作、ツール呼び出しを確認します。"},
+        "llm.tool.register": {"title": "モデル用ツールの登録", "description": "モデルが呼び出せるツールを提供します。"},
+        "message.modify": {"title": "送信前のメッセージ編集", "description": "ボットがメッセージを送信する前に内容を変更します。"},
+        "message.observe": {"title": "メッセージ処理の確認", "description": "送信前後のメッセージやプラグインのエラーを確認します。"},
+        "message.receive": {"title": "メッセージの受信", "description": "ボットが受信したメッセージ、添付ファイル、送信者情報を読み取ります。"},
+        "message.send": {"title": "メッセージの送信", "description": "接続されたボットからチャットへメッセージを送信します。"},
+        "message.wait": {"title": "返信の待機", "description": "指定したチャットで続きのメッセージを待機し、処理します。"},
+        "models.chat": {"title": "チャットの返信生成", "description": "チャットモデルにメッセージを送り、返信を一括またはストリーミングで受け取ります。料金が発生する場合があります。"},
+        "models.decision": {"title": "判定モデルの利用", "description": "入力内容をモデルに送信し、回答を選択させます。料金が発生する場合があります。"},
+        "models.embed": {"title": "テキストのベクトル化", "description": "テキストを埋め込みモデルに送信します。料金が発生する場合があります。"},
+        "models.inspect": {"title": "モデルプロバイダーの確認", "description": "既定でプロバイダーとモデルのメタデータを確認できます。この権限ではモデルの実行や認証情報、会話内容の読み取りはできません。"},
+        "models.rerank": {"title": "検索結果の並べ替え", "description": "クエリと候補をランキングモデルに送信します。料金が発生する場合があります。"},
+        "models.synthesize": {"title": "音声合成", "description": "テキストを音声モデルに送信し、音声を生成します。料金が発生する場合があります。"},
+        "models.transcribe": {"title": "音声の文字起こし", "description": "音声を認識モデルに送信して文字に変換します。料金が発生する場合があります。"},
+        "persona.read": {"title": "ペルソナ設定の読み取り", "description": "ペルソナの一覧、各ペルソナのシステムプロンプト、セッションで使用中のペルソナを確認します。"},
+        "plugin.inspect": {"title": "プラグイン情報の確認", "description": "インストール済みプラグインの情報や読み込み・解除のイベントを確認します。"},
+        "plugin.reload": {"title": "他のプラグインの再読み込み", "description": "管理者が指定したプラグインを再読み込みします。実行中のタスクが中断される場合があります。"},
+        "skill.provide": {"title": "エージェントにスキルを提供", "description": "エージェントの動作に影響する指示や関連ファイルを提供します。スクリプトの実行には別途権限が必要です。"},
+        "render.image": {"title": "画像の生成", "description": "テキストや HTML テンプレートを画像に変換します。"},
+        "service.call": {"title": "他のプラグインのサービス利用", "description": "他のプラグインが公開する機能を使い、データをやり取りします。"},
+        "service.provide": {"title": "サービスの提供", "description": "他のプラグインが呼び出せる機能を公開します。"},
+        "session.locale": {"title": "チャット言語の確認", "description": "指定したチャットでボットが返信に使う言語を確認します。"},
+        "storage.kv": {"title": "プラグインデータの保存", "description": "このプラグイン専用のデータを読み書きします。"},
+        "web.route": {"title": "ウェブ機能の公開", "description": "AstrBot に HTTP エンドポイントを登録し、届いたリクエストを処理します。"}
+      }
     },
     "danger_warning": {
       "title": "警告",
       "message": "このプラグインには安全でないコードや機能が含まれている可能性があり、システムの異常やデータ損失などを引き起こすおそれがあります。インストールを続行しますか？",
       "confirm": "続行",
       "cancel": "キャンセル"
-    },
-    "versionSupport": {
-      "title": "バージョン互換性の警告",
-      "message": "このプラグインが指定する AstrBot のバージョン範囲は、現在のバージョンと一致しません。警告を無視してインストールを続行できますが、正常に動作しない可能性があります。",
-      "confirm": "警告を無視してインストール",
-      "cancel": "インストールをキャンセル"
     },
     "forceUpdate": {
       "title": "新しいバージョンが見つかりません",
@@ -308,6 +417,7 @@
     "pluginDisabled": "このプラグインは無効です。ページにアクセスする前に有効化してください。",
     "pluginViewNotFound": "プラグインビューが見つかりません",
     "pluginViewLoadFailed": "プラグインビューの読み込みに失敗しました",
+    "incompatibleAstrbotVersion": "このプラグインは現在の AstrBot バージョンに対応していないため、インストールできません。",
     "missingMarketPluginId": "有効なプラグイン識別子がないため、このプラグインマーケットのソースからインストールできません",
     "sourceBindSuccess": "プラグインソースを更新しました",
     "validatingPlugin": "プラグインを検証中…",
@@ -470,6 +580,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm が正しく登録されていません"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ 公式ボット（WebSocket）",
+    "qq_official_webhook": "QQ 公式ボット（Webhook）",
+    "lark": "Feishu（Lark）",
+    "weixin_oc": "個人 WeChat",
+    "wecom_ai_bot": "企業 WeChat（スマートボット）",
+    "wecom": "企業 WeChat アプリ & WeChat カスタマーサービス",
+    "weixin_official_account": "WeChat 公式アカウント",
+    "dingtalk": "DingTalk",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "LINE",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "コマンドの競合を検出しました",

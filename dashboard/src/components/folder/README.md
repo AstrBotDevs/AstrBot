@@ -11,72 +11,7 @@
 | `BaseFolderCard` | 文件夹卡片组件，用于网格布局展示 |
 | `BaseFolderBreadcrumb` | 面包屑导航组件 |
 | `BaseCreateFolderDialog` | 创建文件夹对话框 |
-| `BaseMoveToFolderDialog` | 移动项目到文件夹对话框 |
 | `BaseMoveTargetNode` | 移动对话框中的目标文件夹节点（内部使用） |
-
-## Composable
-
-### `useFolderManager`
-
-提供文件夹管理的核心逻辑，包括状态管理、导航、CRUD 操作等。
-
-```typescript
-import { useFolderManager } from '@/components/folder';
-
-const {
-  // 状态
-  folderTree,
-  currentFolderId,
-  currentFolders,
-  breadcrumbPath,
-  expandedFolderIds,
-  loading,
-  treeLoading,
-  
-  // 计算属性
-  currentFolderName,
-  breadcrumbItems,
-  
-  // 方法
-  loadFolderTree,
-  navigateToFolder,
-  refreshCurrentFolder,
-  createFolder,
-  updateFolder,
-  deleteFolder,
-  moveFolder,
-  toggleFolderExpansion,
-  setFolderExpansion,
-  findFolderInTree,
-  findPathToFolder,
-  filterTreeBySearch,
-} = useFolderManager({
-  operations: {
-    loadFolderTree: async () => {
-      const response = await pluginExtensionApi.get('your-module/folder/tree');
-      return response.data.data;
-    },
-    loadSubFolders: async (parentId) => {
-      const response = await pluginExtensionApi.get('your-module/folder/list', {
-        params: { parent_id: parentId ?? '' }
-      });
-      return response.data.data;
-    },
-    createFolder: async (data) => {
-      const response = await pluginExtensionApi.post('your-module/folder/create', data);
-      return response.data.data.folder;
-    },
-    updateFolder: async (data) => {
-      await pluginExtensionApi.post('your-module/folder/update', data);
-    },
-    deleteFolder: async (folderId) => {
-      await pluginExtensionApi.post('your-module/folder/delete', { folder_id: folderId });
-    },
-  },
-  rootFolderName: '根目录',
-  autoLoad: true,
-});
-```
 
 ## 使用示例
 
@@ -138,53 +73,17 @@ const {
       :labels="createDialogLabels"
       @create="handleCreateFolder"
     />
-    
-    <!-- 移动对话框 -->
-    <BaseMoveToFolderDialog
-      v-model="showMoveDialog"
-      :folder-tree="folderTree"
-      :tree-loading="treeLoading"
-      :current-folder-id="movingFolder?.folder_id"
-      :item-current-folder-id="movingFolder?.parent_id"
-      :is-moving-folder="true"
-      :labels="moveDialogLabels"
-      @move="handleMove"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import {
-  BaseFolderTree,
-  BaseFolderCard,
-  BaseFolderBreadcrumb,
-  BaseCreateFolderDialog,
-  BaseMoveToFolderDialog,
-  useFolderManager,
-} from '@/components/folder';
-
-const folderManager = useFolderManager({
-  operations: {
-    // ... 实现你的 API 调用
-  },
-});
-
-const {
-  folderTree,
-  currentFolderId,
-  currentFolders,
-  breadcrumbPath,
-  expandedFolderIds,
-  treeLoading,
-  navigateToFolder,
-  toggleFolderExpansion,
-  createFolder,
-} = folderManager;
+import BaseFolderTree from '@/components/folder/BaseFolderTree.vue';
+import BaseFolderCard from '@/components/folder/BaseFolderCard.vue';
+import BaseFolderBreadcrumb from '@/components/folder/BaseFolderBreadcrumb.vue';
+import BaseCreateFolderDialog from '@/components/folder/BaseCreateFolderDialog.vue';
 
 const showCreateDialog = ref(false);
-const showMoveDialog = ref(false);
-const movingFolder = ref(null);
 
 // 自定义标签
 const treeLabels = {
@@ -236,11 +135,6 @@ function handleDeleteFolder(folder) {
 
 function handleItemDropped({ item_id, item_type, target_folder_id }) {
   // 处理拖放
-}
-
-async function handleMove(targetFolderId) {
-  // 执行移动
-  showMoveDialog.value = false;
 }
 </script>
 ```
@@ -329,7 +223,7 @@ function handleDrop({ item_id, item_type, target_folder_id, source_data }) {
 ```typescript
 // stores/myFolderStore.ts
 import { defineStore } from 'pinia';
-import type { FolderTreeNode, Folder } from '@/components/folder';
+import type { FolderTreeNode, Folder } from '@/components/folder/types';
 
 export const useMyFolderStore = defineStore('myFolder', {
   state: () => ({

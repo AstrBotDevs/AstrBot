@@ -47,7 +47,24 @@
     "uploadSuccess": "ドキュメントをアップロードしました",
     "uploadFailed": "ドキュメントのアップロードに失敗しました",
     "deleteSuccess": "ドキュメントを削除しました",
-    "deleteFailed": "ドキュメントの削除に失敗しました"
+    "deleteFailed": "ドキュメントの削除に失敗しました",
+    "searchPlaceholder": "ドキュメントを検索...",
+    "uploadStarted": "{count} 件のファイルをバックグラウンドでアップロード中...",
+    "urlUploadStarted": "URL からバックグラウンドでコンテンツを抽出中...",
+    "uploadBatchSuccess": "{count} 件のドキュメントをアップロードしました",
+    "uploadBatchPartial": "アップロード完了：成功 {success} 件、失敗 {failed} 件",
+    "uploadFailedWithReason": "アップロードに失敗しました：{error}",
+    "unknownError": "不明なエラー",
+    "loadFailed": "ドキュメント一覧の読み込みに失敗しました",
+    "stages": {
+      "waiting": "待機中...",
+      "extracting": "コンテンツを抽出中...",
+      "cleaning": "コンテンツをクリーニング中...",
+      "parsing": "ドキュメントを解析中...",
+      "importing": "ドキュメントをインポート中...",
+      "chunking": "テキストをチャンク分割中...",
+      "embedding": "埋め込みを生成中..."
+    }
   },
   "upload": {
     "title": "ドキュメントをアップロード",
@@ -103,7 +120,9 @@
     "charCount": "{count} 文字",
     "searchSuccess": "検索が完了し、{count} 件の結果が見つかりました",
     "searchFailed": "検索に失敗しました",
-    "queryRequired": "検索クエリを入力してください"
+    "queryRequired": "検索クエリを入力してください",
+    "debugMode": "デバッグモード (t-SNE)",
+    "tsneVisualization": "t-SNE 可視化"
   },
   "settings": {
     "title": "ナレッジベース設定",
