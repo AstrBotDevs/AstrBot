@@ -834,6 +834,12 @@ class TestDefensiveGetattr:
         messages = astr_message_event.get_messages()
         assert isinstance(messages, list)
 
+    def test_get_message_type_without_type_attr(self, astr_message_event):
+        """get_message_type should handle message_obj without 'type' attribute."""
+        astr_message_event.message_obj = type("DummyMessage", (), {})()
+        message_type = astr_message_event.get_message_type()
+        assert isinstance(message_type, MessageType)
+
     def test_get_sender_fields_without_sender_attr(self, astr_message_event):
         """get_sender_id and get_sender_name should handle missing 'sender'."""
         astr_message_event.message_obj = type("DummyMessage", (), {})()
