@@ -419,7 +419,6 @@ const decisionProviderTypes = new Set([
 
 const speechHintKeys = {
   openai_tts_api: 'openaiTtsHints',
-  openai_realtime_tts_api: 'openaiRealtimeTtsHints',
   deepseek_tts_api: 'deepseekTtsHints',
   deepseek_stt_api: 'deepseekSttHints',
   stepfun_tts_api: 'stepfunTtsHints'
@@ -427,7 +426,6 @@ const speechHintKeys = {
 
 const speechModelHintTypes = new Set([
   'openai_tts_api',
-  'openai_realtime_tts_api',
   'stepfun_tts_api'
 ])
 

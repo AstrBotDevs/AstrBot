@@ -230,11 +230,18 @@ async def test_realtime_tts_synthesizes_wav_and_sends_ga_protocol(
         "http://192.168.1.10:8080/v1",
     ],
 )
-def test_realtime_tts_rejects_plaintext_non_loopback_api_base(
-    provider_factory, insecure_base
+def test_realtime_tts_allows_plaintext_non_loopback_api_base_with_warning(
+    provider_factory, monkeypatch, insecure_base
 ):
-    with pytest.raises(ValueError, match="requires https:// or wss://"):
-        provider_factory({"api_base": insecure_base})
+    warnings: list[tuple] = []
+    monkeypatch.setattr(
+        "astrbot.core.provider.sources.openai_realtime_tts_api_source.logger.warning",
+        lambda *args, **kwargs: warnings.append(args),
+    )
+    provider = provider_factory({"api_base": insecure_base})
+    assert provider._base_ws_url.startswith("ws://")
+    assert len(warnings) == 1
+    assert "plaintext ws://" in warnings[0][0]
 
 
 @pytest.mark.parametrize(

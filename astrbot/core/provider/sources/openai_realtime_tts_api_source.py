@@ -21,6 +21,7 @@ from websockets.exceptions import (
     WebSocketException,
 )
 
+from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
 from ..entities import ProviderType
@@ -99,7 +100,7 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
         ws_scheme = _WS_SCHEME_MAP.get(parsed_base.scheme.lower())
         hostname = (parsed_base.hostname or "").strip().lower()
         if not ws_scheme or not parsed_base.netloc or not hostname:
-            raise ValueError(f"Invalid OpenAI Realtime API base URL: {self.api_base!r}")
+            raise ValueError("Invalid OpenAI Realtime API base URL")
         if ws_scheme == "ws":
             is_loopback = hostname == "localhost"
             if not is_loopback:
@@ -108,9 +109,11 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                 except ValueError:
                     is_loopback = False
             if not is_loopback:
-                raise ValueError(
-                    "OpenAI Realtime TTS requires https:// or wss:// for "
-                    f"non-loopback api_base URLs: {self.api_base!r}"
+                logger.warning(
+                    "[OpenAI Realtime TTS] Connecting to non-loopback host %r "
+                    "over plaintext ws://; use https:// or wss:// when "
+                    "crossing untrusted networks.",
+                    hostname,
                 )
         base_path = parsed_base.path.rstrip("/")
         if not base_path.endswith("/realtime"):
@@ -439,15 +442,15 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                                     break
                         finally:
                             self._active_connections.discard(ws)
-            except TimeoutError as exc:
+            except TimeoutError:
                 raise OpenAIRealtimeTTSError(
                     f"OpenAI Realtime TTS timed out after {self.timeout:g}s"
-                ) from exc
+                ) from None
             except InvalidStatus as exc:
                 raise OpenAIRealtimeTTSError(
                     "OpenAI Realtime TTS handshake failed with HTTP "
                     f"{exc.response.status_code}"
-                ) from exc
+                ) from None
             except ConnectionClosed as exc:
                 # Do not chain: the close reason is server-controlled and may
                 # echo credentials into formatted tracebacks.
@@ -463,9 +466,11 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                     f"completed{close_detail}"
                 ) from None
             except (InvalidHandshake, WebSocketException, OSError) as exc:
+                # Do not chain: proxy/handshake exceptions can embed credentials
+                # from proxy URLs or server headers into formatted tracebacks.
                 raise OpenAIRealtimeTTSError(
-                    "OpenAI Realtime TTS connection failed"
-                ) from exc
+                    f"OpenAI Realtime TTS connection failed ({type(exc).__name__})"
+                ) from None
 
             if total_pcm_bytes == 0:
                 raise OpenAIRealtimeTTSError(

@@ -17,7 +17,7 @@ Sign in to the [OpenAI Platform](https://platform.openai.com/) and create a key 
 | Setting | Description |
 |---------|-------------|
 | API Key | The key created on the OpenAI Platform |
-| API Base URL | Defaults to `https://api.openai.com/v1`. AstrBot converts the scheme to WebSocket and appends `/realtime` unless the URL already ends with it. Remote hosts require `https://` or `wss://`; `http://` and `ws://` are only permitted for loopback addresses |
+| API Base URL | Defaults to `https://api.openai.com/v1`. AstrBot converts the scheme to WebSocket and appends `/realtime` unless the URL already ends with it |
 | Model | Defaults to `gpt-realtime-2.1-mini`; any supported OpenAI Realtime model ID can be specified |
 | Voice | Defaults to `alloy`. Supported built-in Realtime voices: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` |
 | Timeout, proxy, custom headers | Optional network settings |

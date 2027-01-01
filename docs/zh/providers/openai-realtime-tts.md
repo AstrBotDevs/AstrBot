@@ -17,7 +17,7 @@ AstrBot 提供了独立的 **OpenAI Realtime TTS(API)**（`openai_realtime_tts_a
 | 配置项 | 说明 |
 |--------|------|
 | API Key | 在 OpenAI Platform 创建的密钥 |
-| API Base URL | 默认为 `https://api.openai.com/v1`，AstrBot 会自动转换为 WebSocket 地址并追加 `/realtime`（已以 `/realtime` 结尾则按原样使用）。远程地址必须使用 `https://` 或 `wss://`，仅本地回环地址允许 `http://` 或 `ws://` |
+| API Base URL | 默认为 `https://api.openai.com/v1`，AstrBot 会自动转换为 WebSocket 地址并追加 `/realtime`（已以 `/realtime` 结尾则按原样使用） |
 | 模型 ID | 默认为 `gpt-realtime-2.1-mini`，也可填写其他支持的 OpenAI Realtime 模型 |
 | 音色 | 默认为 `alloy`。OpenAI Realtime 内置支持 `alloy`、`ash`、`ballad`、`coral`、`echo`、`sage`、`shimmer`、`verse`、`marin`、`cedar` |
 | 超时时间、代理地址、自定义请求头 | 可选，按网络环境配置 |
