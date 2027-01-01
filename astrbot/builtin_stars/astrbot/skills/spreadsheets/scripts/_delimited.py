@@ -42,12 +42,14 @@ def _decode_delimited(content: bytes, *, expected: str) -> str:
         # Reject competing structure before considering supporting evidence.
         separators = ",\t;|"
         candidates = []
-        for encoding in ("utf-16-le", "utf-16-be"):
+        for encoding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
             try:
                 text = content.decode(encoding)
             except UnicodeDecodeError:
                 continue
-            if any(c in text for c in "\r\n" + separators):
+            # Reading a UTF-32 separator as UTF-16 adds a NUL code unit.
+            # Discard that interpretation before checking for ambiguity.
+            if "\x00" not in text and any(c in text for c in "\r\n" + separators):
                 candidates.append(text)
 
         if len(candidates) == 1:
