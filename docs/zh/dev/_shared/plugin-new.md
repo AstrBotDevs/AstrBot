@@ -8,16 +8,7 @@
 <!-- #region create -->
 ## 创建插件 {#create}
 
-本地已有 AstrBot 源码时，**无需重新克隆**。请在 AstrBot 项目根目录打开终端。这里应该能看到 `main.py` 和 `pyproject.toml`。
-
-::: details 还没有 AstrBot 源码？展开查看克隆命令
-安装 Git 后，进入你想存放项目的目录，执行以下命令下载源码并进入项目根目录。
-
-```sh
-git clone https://github.com/AstrBotDevs/AstrBot
-cd AstrBot
-```
-:::
+AstrBot 的插件目录在项目目录下的 `data/plugins/` 中。
 
 从项目根目录运行以下命令，创建插件目录。
 

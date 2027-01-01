@@ -29,7 +29,7 @@ const data = useData()
 const { frontmatter } = data
 const router = useRouter()
 const preferenceKey = 'astrbot:plugin-api'
-const preference = ref('sdk')
+const preference = ref('star')
 
 // A shared URL always opens the requested guide. Only an explicit switch
 // changes the preferred entry point for the rest of the site.
@@ -38,7 +38,8 @@ const api = computed(() => guide.value || preference.value)
 const showPreference = computed(() => guide.value && frontmatter.value.search !== false)
 onMounted(() => {
   try {
-    if (localStorage.getItem(preferenceKey) === 'star') preference.value = 'star'
+    const saved = localStorage.getItem(preferenceKey)
+    if (saved === 'star' || saved === 'sdk') preference.value = saved
   } catch {
     // Storage can be disabled. Routing still works.
   }

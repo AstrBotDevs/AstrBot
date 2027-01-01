@@ -8,18 +8,9 @@ Welcome to the AstrBot Plugin Development Guide! We'll walk you through building
 <!-- #region create -->
 ## Create a plugin {#create}
 
-If you already have the AstrBot source, **skip the clone step**. Open a terminal in the AstrBot project root. You should see both `main.py` and `pyproject.toml` there.
+AstrBot stores plugins in `data/plugins/` under the project root.
 
-::: details Need the AstrBot source? Expand for clone instructions
-Install Git, then open a terminal where you want to keep the project. Run these commands to download the source and enter the project root.
-
-```sh
-git clone https://github.com/AstrBotDevs/AstrBot
-cd AstrBot
-```
-:::
-
-From the project root, create the plugin directory under `data/plugins/`.
+From the project root, run this command to create a directory for your plugin.
 
 ```sh
 mkdir -p data/plugins/astrbot_plugin_hello
