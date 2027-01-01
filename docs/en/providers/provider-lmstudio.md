@@ -22,9 +22,9 @@ In AstrBot:
 
 Open **Providers → Chat Completion**, click **Add**, and select `LM Studio`.
 
-Set `API Base URL` to `http://localhost:1234/v1`
+Set `API Base URL` to `http://127.0.0.1:1234/v1`
 
-Set `API Key` to `lm-studio`
+Set `API Key` to `lmstudio` by default
 
 > For users deploying AstrBot via Docker Desktop on Mac or Windows, set `API Base URL` to `http://host.docker.internal:1234/v1`.
 >

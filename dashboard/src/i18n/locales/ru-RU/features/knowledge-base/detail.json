@@ -47,7 +47,24 @@
         "uploadSuccess": "Файл успешно загружен",
         "uploadFailed": "Ошибка загрузки",
         "deleteSuccess": "Файл удален",
-        "deleteFailed": "Ошибка удаления"
+        "deleteFailed": "Ошибка удаления",
+        "searchPlaceholder": "Поиск документов...",
+        "uploadStarted": "Загрузка файлов в фоне: {count}...",
+        "urlUploadStarted": "Извлечение содержимого по URL в фоне...",
+        "uploadBatchSuccess": "Загружено документов: {count}",
+        "uploadBatchPartial": "Загрузка завершена: успешно {success}, ошибок {failed}",
+        "uploadFailedWithReason": "Ошибка загрузки: {error}",
+        "unknownError": "Неизвестная ошибка",
+        "loadFailed": "Не удалось загрузить список документов",
+        "stages": {
+            "waiting": "Ожидание...",
+            "extracting": "Извлечение содержимого...",
+            "cleaning": "Очистка содержимого...",
+            "parsing": "Разбор документа...",
+            "importing": "Импорт документа...",
+            "chunking": "Разбиение на фрагменты...",
+            "embedding": "Генерация эмбеддингов..."
+        }
     },
     "upload": {
         "title": "Добавление контента",
@@ -103,7 +120,9 @@
         "charCount": "{count} симв.",
         "searchSuccess": "Поиск завершен, найдено: {count}",
         "searchFailed": "Ошибка выполнения поиска",
-        "queryRequired": "Введите поисковый запрос"
+        "queryRequired": "Введите поисковый запрос",
+        "debugMode": "Режим отладки (t-SNE)",
+        "tsneVisualization": "Визуализация t-SNE"
     },
     "settings": {
         "title": "Общие настройки базы",

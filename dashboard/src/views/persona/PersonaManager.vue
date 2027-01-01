@@ -30,7 +30,7 @@
               />
             </template>
             <v-list density="compact">
-              <v-list-item prepend-icon="mdi-upload" @click="triggerImport">
+              <v-list-item prepend-icon="mdi-upload" @click="openImportDialog">
                 <v-list-item-title>
                   {{ tm("buttons.import") }}
                 </v-list-item-title>
@@ -199,7 +199,7 @@
         <v-card-title
           class="text-h3 pa-4 pb-0 pl-6 d-flex justify-space-between align-center"
         >
-          <span>{{ viewingPersona.persona_id }}</span>
+          <span>{{ personaDisplayName(viewingPersona) }}</span>
           <div class="d-flex align-center ga-1">
             <v-btn
               color="primary"
@@ -345,6 +345,69 @@
             </div>
           </div>
         </v-card-text>
+      </v-card>
+    </v-dialog>
+
+    <!-- Import persona format description dialog -->
+    <v-dialog v-model="showImportDialog" max-width="640px">
+      <v-card>
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6">
+          {{ tm("importDialog.title") }}
+        </v-card-title>
+        <v-card-text>
+          <p class="text-body-2 mb-3">
+            {{ tm("importDialog.description") }}
+          </p>
+
+          <v-table density="compact" class="import-fields-table mb-2">
+            <thead>
+              <tr>
+                <th>{{ tm("importDialog.fieldColumn") }}</th>
+                <th>{{ tm("importDialog.requiredColumn") }}</th>
+                <th>{{ tm("importDialog.notesColumn") }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>system_prompt</code></td>
+                <td>{{ tm("importDialog.required") }}</td>
+                <td>{{ tm("importDialog.systemPromptNote") }}</td>
+              </tr>
+              <tr>
+                <td><code>persona_id</code></td>
+                <td>{{ tm("importDialog.optional") }}</td>
+                <td>{{ tm("importDialog.personaIdNote") }}</td>
+              </tr>
+              <tr>
+                <td><code>begin_dialogs</code></td>
+                <td>{{ tm("importDialog.optional") }}</td>
+                <td>{{ tm("importDialog.beginDialogsNote") }}</td>
+              </tr>
+            </tbody>
+          </v-table>
+
+          <p class="text-body-2 mb-2">{{ tm("importDialog.exampleTitle") }}</p>
+          <pre class="system-prompt-content import-example">{{
+            importExampleJson
+          }}</pre>
+
+          <v-alert
+            class="mt-4"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            :text="tm('importDialog.toolsSkillsWarning')"
+          />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="showImportDialog = false">
+            {{ tm("buttons.cancel") }}
+          </v-btn>
+          <v-btn color="primary" variant="tonal" @click="confirmImport">
+            {{ tm("importDialog.chooseFile") }}
+          </v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
 
@@ -503,14 +566,16 @@ export default defineComponent({
   setup() {
     const { t } = useI18n();
     const { tm } = useModuleI18n("features/persona");
+    const { tm: sharedTm } = useModuleI18n("core.shared");
     const confirmDialog = useConfirmDialog();
-    return { t, tm, confirmDialog };
+    return { t, tm, sharedTm, confirmDialog };
   },
   data() {
     return {
       // Persona 相关
       showPersonaDialog: false,
       showViewDialog: false,
+      showImportDialog: false,
       editingPersona: null as Persona | null,
       viewingPersona: null as Persona | null,
 
@@ -568,6 +633,17 @@ export default defineComponent({
       };
       return findName(this.folderTree, this.currentFolderId);
     },
+    importExampleJson(): string {
+      return JSON.stringify(
+        {
+          persona_id: "my_persona",
+          system_prompt: "You are a helpful assistant.",
+          begin_dialogs: ["Hello", "Hi! How can I help you?"],
+        },
+        null,
+        2,
+      );
+    },
   },
   watch: {
     // 监听 loading 状态变化，实现延迟显示骨架屏
@@ -618,6 +694,12 @@ export default defineComponent({
     },
 
     // Persona 操作
+    personaDisplayName(persona: Persona): string {
+      return persona.persona_id === "default"
+        ? this.sharedTm("personaSelector.defaultPersona")
+        : persona.persona_id;
+    },
+
     openCreatePersonaDialog() {
       this.editingPersona = null;
       this.showPersonaDialog = true;
@@ -751,6 +833,15 @@ export default defineComponent({
       }
     },
 
+    openImportDialog() {
+      this.showImportDialog = true;
+    },
+
+    confirmImport() {
+      this.showImportDialog = false;
+      this.triggerImport();
+    },
+
     triggerImport() {
       const input = this.$refs.importFileInput as HTMLInputElement;
       if (input) {
@@ -774,6 +865,11 @@ export default defineComponent({
           return;
         }
 
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+          this.showError(this.tm("messages.importFormatError"));
+          return;
+        }
+
         // 校验字段
         if (!data.system_prompt) {
           this.showError(this.tm("messages.importMissingPrompt"));
@@ -782,6 +878,7 @@ export default defineComponent({
 
         // 检查 persona_id 是否已存在
         let personaId = data.persona_id || "imported_persona";
+        const basePersonaId = personaId;
         const listRes = await personaApi.list();
         const existingIds =
           listRes.data.status === "ok"
@@ -790,11 +887,11 @@ export default defineComponent({
 
         let renamed = false;
         if (existingIds.includes(personaId)) {
-          personaId = `${personaId}_imported`;
+          personaId = `${basePersonaId}_imported`;
           // 如果 _imported 也存在，加数字后缀
           let counter = 1;
           while (existingIds.includes(personaId)) {
-            personaId = `${data.persona_id}_imported_${counter}`;
+            personaId = `${basePersonaId}_imported_${counter}`;
             counter++;
           }
           renamed = true;
@@ -826,7 +923,8 @@ export default defineComponent({
         console.error("导入人格失败:", error);
         this.showError(
           this.tm("messages.importError", {
-            error: error.message || String(error),
+            error:
+              error.response?.data?.message || error.message || String(error),
           }),
         );
       }
@@ -931,6 +1029,15 @@ export default defineComponent({
   white-space: pre-wrap;
   word-break: break-word;
   background: rgba(var(--v-theme-on-surface), 0.035);
+}
+
+.import-example {
+  max-height: 220px;
+  font-family: monospace;
+}
+
+.import-fields-table {
+  font-size: 0.875rem;
 }
 
 .dialog-content {
