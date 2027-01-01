@@ -28,6 +28,11 @@ class _StorageError(click.ClickException):
     exit_code = 5
 
 
+def _check_unchanged(path: Path, original: bytes | None) -> None:
+    if path.is_symlink() or (path.read_bytes() if path.exists() else None) != original:
+        raise _InstanceBusy("Configuration changed during recovery. Try again.")
+
+
 async def _apply_password(config: dict, data_dir: Path, new_password: str) -> None:
     # Import Core only after the CLI has selected and locked the instance.
     from sqlalchemy.exc import SQLAlchemyError
@@ -112,23 +117,26 @@ def update_password(
                         confirmation_prompt=True,
                     )
             # Other editors may not honor the instance lock while we prompt.
-            if (
-                path.is_symlink()
-                or (path.read_bytes() if path.exists() else None) != original
-            ):
-                raise _InstanceBusy("Configuration changed during recovery. Try again.")
-            asyncio.run(_apply_password(config, data_dir, new_password))
-            if username is not None:
-                config["dashboard"]["username"] = username
-
+            _check_unchanged(path, original)
             # Only replace the original after a complete, durable write.
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8-sig", dir=data_dir, delete_on_close=False
             ) as tmp:
+                if original is not None and os.name == "posix":
+                    # A local administrator may be recovering a service account.
+                    source = path.stat()
+                    target = os.fstat(tmp.fileno())
+                    if (source.st_uid, source.st_gid) != (target.st_uid, target.st_gid):
+                        os.fchown(tmp.fileno(), source.st_uid, source.st_gid)
+                    os.fchmod(tmp.fileno(), source.st_mode & 0o777)
+                asyncio.run(_apply_password(config, data_dir, new_password))
+                if username is not None:
+                    config["dashboard"]["username"] = username
                 json.dump(config, tmp, ensure_ascii=False, indent=2)
                 tmp.flush()
                 os.fsync(tmp.fileno())
                 tmp.close()
+                _check_unchanged(path, original)
                 os.replace(tmp.name, path)
     except Timeout as exc:
         raise _InstanceBusy(

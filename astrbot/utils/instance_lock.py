@@ -1,5 +1,6 @@
 """Coordinate Core startup and local maintenance across entry points."""
 
+import os
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -21,8 +22,12 @@ def instance_lock(root: Path, *, timeout: float) -> Iterator[None]:
     with ExitStack() as locks:
         # Keep coordinating with existing Python CLI installations and init.
         legacy = root / "astrbot.lock"
-        if (root / ".astrbot").exists() or legacy.exists():
+        if legacy.exists() or (
+            (root / ".astrbot").exists() and os.access(root, os.W_OK)
+        ):
             locks.enter_context(FileLock(legacy, timeout=timeout))
         # Source and container installs may only have a writable data mount.
-        locks.enter_context(FileLock(root / "data" / "astrbot.lock", timeout=timeout))
+        data_dir = root / "data"
+        data_dir.mkdir(exist_ok=True)
+        locks.enter_context(FileLock(data_dir / "astrbot.lock", timeout=timeout))
         yield

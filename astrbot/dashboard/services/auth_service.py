@@ -125,6 +125,7 @@ class AuthService:
         self.db = db
         self.config = config
         self.demo_mode = demo_mode
+        self._account_lock = asyncio.Lock()
 
     async def setup_status(self) -> AuthServiceResult:
         if is_desktop_session_auth_enabled():
@@ -390,13 +391,31 @@ class AuthService:
         )
 
         if totp_verified and trust_device_flag:
-            result.trusted_device_token = await issue_totp_trusted_device(
-                self.config,
-                self.db,
-            )
+            # A login can be waiting for TOTP or the database during a reset.
+            # Never grant device trust based on a previous password.
+            async with self._account_lock:
+                current = get_dashboard_password_hash(
+                    self.config, upgraded=storage_upgraded
+                )
+                if (
+                    password != current
+                    or username != self.config["dashboard"]["username"]
+                ):
+                    return self.error(
+                        "Account changed. Please log in again.", status_code=401
+                    )
+                result.trusted_device_token = await issue_totp_trusted_device(
+                    self.config,
+                    self.db,
+                )
         return result
 
     async def edit_account(self, post_data: object) -> AuthServiceResult:
+        """Serialize account updates with trusted-device issuance."""
+        async with self._account_lock:
+            return await self._edit_account(post_data)
+
+    async def _edit_account(self, post_data: object) -> AuthServiceResult:
         if self.demo_mode:
             return self.error("You are not permitted to do this operation in demo mode")
 
