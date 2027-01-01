@@ -458,6 +458,10 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       source.streaming_request = true
     }
 
+    if (source.provider === 'xai' && source.xai_native_search === undefined) {
+      source.xai_native_search = false
+    }
+
     return source
   }
 
