@@ -54,10 +54,24 @@ def _decode_delimited(content: bytes, *, expected: str, delimiter: str | None) -
             if any(sep in text for sep in separators):
                 delimited.append(text)
 
-        candidates = lines or (explicit if len(explicit) == 1 else [])
-        if not candidates:
-            # A single U+4E00 can look like 'N'. Require distinct printable
-            # field characters unless the row is entirely ASCII (e.g. "1;1").
+        # A unique explicit separator can be the only ASCII character.
+        # A byte-swapped U+0D00 or U+0A00 must not override it.
+        if len(explicit) == 1:
+            return explicit[0]
+
+        candidates = []
+        if len(lines) == 1:
+            if not delimited or delimited == lines:
+                candidates = lines
+            elif len(delimited) == 2:
+                # A swapped character can also mimic a newline. Look for a
+                # separator shared by multiple rows before trusting it.
+                rows = [row for row in lines[0].splitlines() if row]
+                if len(rows) > 1 and any(
+                    all(sep in row for row in rows) for sep in separators
+                ):
+                    candidates = lines
+        elif not lines:
             plausible = []
             for text in delimited:
                 fields = {
@@ -65,20 +79,34 @@ def _decode_delimited(content: bytes, *, expected: str, delimiter: str | None) -
                     for c in text
                     if c.isascii() and c.isprintable() and c not in separators
                 }
-                if len(fields) >= 2 or (fields and text.isascii()):
-                    candidates.append(text)
                 if fields or (text[0] not in separators and text[-1] not in separators):
                     plausible.append(text)
-            # When both byte orders suggest separators, prefer a complete
-            # row ("Ⰰ;Ⰰ") over apparent empty fields (",㬀,") as a tie-breaker.
-            if not candidates:
-                if len(delimited) == 2:
+                # A single U+4E00 can look like 'N'. Allow repeated field
+                # characters in an entirely ASCII row such as "1;1".
+                if len(fields) >= 2 or (fields and text.isascii()):
+                    candidates.append(text)
+
+            if len(delimited) == 2:
+                # "一刀" swaps to "NR", so ASCII alone cannot break a tie.
+                # Preserve empty outer columns only with supporting structure:
+                # the same separator surrounds the data and occurs in both orders.
+                if len(plausible) <= 1:
                     candidates = plausible
                 else:
-                    candidates = [text for text in delimited if expected in text]
-        # A user-specified separator may be the only ASCII character.
-        if len(candidates) != 1 or (len(explicit) != 1 and content.count(b"\x00") < 2):
-            raise UnicodeError("Cannot determine the byte order of the delimited file.")
+                    shared = set(separators).intersection(*delimited)
+                    candidates = [
+                        text
+                        for text in candidates
+                        if text[0] == text[-1] and text[0] in shared
+                    ]
+            elif not candidates:
+                candidates = [text for text in delimited if expected in text]
+
+        if len(candidates) != 1 or content.count(b"\x00") < 2:
+            raise UnicodeError(
+                "Cannot determine the byte order of the delimited file. "
+                "Save it as UTF-16 with a BOM or as UTF-8."
+            )
         return candidates[0]
 
     try:
