@@ -77,7 +77,7 @@
       </div>
 
       <v-progress-linear
-        v-if="loading"
+        v-if="loading && displayedProviderSources.length > 0"
         class="provider-sources-progress"
         color="primary"
         height="2"
@@ -85,7 +85,28 @@
       />
     </div>
 
-    <div v-if="displayedProviderSources.length > 0" class="provider-sources-list">
+    <template v-if="loading && displayedProviderSources.length === 0">
+      <div
+        class="provider-sources-list provider-sources-list--skeleton"
+        :class="{ 'provider-sources-list--pending': !showSkeleton }"
+        aria-hidden="true"
+      >
+        <div
+          v-for="n in 5"
+          :key="`provider-skeleton-${n}`"
+          class="provider-source-item provider-source-item--skeleton"
+        >
+          <div class="sk-block provider-skeleton-avatar" />
+          <div class="provider-source-item__content">
+            <div class="sk-block provider-skeleton-title" />
+            <div class="sk-block provider-skeleton-sub" />
+          </div>
+        </div>
+      </div>
+      <span v-if="showSkeleton" class="d-sr-only" role="status">{{ tm('providerSources.loading') }}</span>
+    </template>
+
+    <div v-else-if="displayedProviderSources.length > 0" class="provider-sources-list">
       <button
         v-for="source in displayedProviderSources"
         :key="source.isPlaceholder ? `template-${source.templateKey}` : source.id"
@@ -144,6 +165,7 @@
 <script setup>
 import { computed } from 'vue'
 import ProviderSourceDialog from '@/components/provider/ProviderSourceDialog.vue'
+import { useDelayedLoading } from '@/composables/useDelayedLoading'
 
 const props = defineProps({
   displayedProviderSources: {
@@ -203,6 +225,12 @@ const emit = defineEmits([
 ])
 
 const selectedId = computed(() => props.selectedProviderSource?.id || null)
+const showSkeleton = useDelayedLoading(
+  computed(
+    () => props.loading && props.displayedProviderSources.length === 0,
+  ),
+  150,
+)
 const canDeleteSelectedSource = computed(() =>
   Boolean(props.selectedProviderSource && !props.selectedProviderSource.isPlaceholder)
 )
@@ -348,6 +376,32 @@ const selectSourceByValue = (value) => {
   text-align: left;
 }
 
+.provider-sources-list--pending {
+  visibility: hidden;
+}
+
+.provider-source-item--skeleton {
+  cursor: default;
+}
+
+.provider-skeleton-avatar {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.provider-skeleton-title {
+  width: 60%;
+  height: 13px;
+  margin-bottom: 6px;
+}
+
+.provider-skeleton-sub {
+  width: 42%;
+  height: 11px;
+}
+
 .provider-source-item:hover {
   background: rgba(var(--v-theme-on-surface), 0.05);
 }
@@ -438,7 +492,7 @@ const selectSourceByValue = (value) => {
     flex: 1;
   }
 
-  .provider-sources-list {
+  .provider-sources-list:not(.provider-sources-list--skeleton) {
     display: none;
   }
 

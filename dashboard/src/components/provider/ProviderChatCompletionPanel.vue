@@ -6,6 +6,7 @@
     >
       <div class="provider-workbench__sidebar">
         <ProviderSourcesPanel
+          :loading="loadingSources"
           :displayed-provider-sources="displayedProviderSources"
           :selected-provider-source="selectedProviderSource"
           :available-source-types="availableSourceTypes"
@@ -246,6 +247,7 @@ const {
   selectedProviderSource,
   selectedSponsor,
   availableModels,
+  loadingSources,
   loadingModels,
   savingSource,
   savingProviderToggles,

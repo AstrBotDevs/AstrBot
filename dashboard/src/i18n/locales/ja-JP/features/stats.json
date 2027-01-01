@@ -74,6 +74,7 @@
     "openConversation": "会話を見る"
   },
   "empty": {
+    "messageTrend": "この期間のメッセージはまだありません。",
     "platformStats": "プラットフォーム別メッセージ統計データはありません。",
     "modelCalls": "{range}のモデル呼び出しデータはありません。",
     "sessionCalls": "{range}のセッション呼び出しデータはありません。"

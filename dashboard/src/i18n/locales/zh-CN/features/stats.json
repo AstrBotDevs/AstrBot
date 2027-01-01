@@ -74,6 +74,7 @@
     "openConversation": "查看对话"
   },
   "empty": {
+    "messageTrend": "该时间段内还没有消息。",
     "platformStats": "当前没有平台消息统计数据。",
     "modelCalls": "{range}还没有模型调用数据。",
     "sessionCalls": "{range}还没有会话调用数据。"
