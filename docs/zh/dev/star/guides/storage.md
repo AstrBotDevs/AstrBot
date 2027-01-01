@@ -1,36 +1,53 @@
 # 插件存储
 
-## 简单 KV 存储
+<span id="简单-kv-存储"></span>
 
-> [!TIP]
-> 该功能需要 AstrBot 版本 >= 4.9.2。
+<!--@include: ../../_shared/storage.md#intro-->
 
-插件可以使用 AstrBot 提供的简单 KV 存储功能来存储一些配置信息或临时数据。该存储是基于插件维度的，每个插件有独立的存储空间，互不干扰。
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
 
-```py
-class Main(star.Star):
-    @filter.command("hello")
-    async def hello(self, event: AstrMessageEvent):
-        """Aloha!"""
-        await self.put_kv_data("greeted", True)
-        greeted = await self.get_kv_data("greeted", False)
-        await self.delete_kv_data("greeted")
+
+class HelloPlugin(Star):
+    @filter.command("remember")
+    async def remember(self, event: AstrMessageEvent, word: str):
+        await self.context.storage.set(f"word:{event.unified_msg_origin}", word)
+        yield event.plain_result("Saved.")
+
+    @filter.command("recall")
+    async def recall(self, event: AstrMessageEvent):
+        word = await self.context.storage.get(f"word:{event.unified_msg_origin}", "No word yet.")
+        yield event.plain_result(str(word))
+
+    @filter.command("forget")
+    async def forget(self, event: AstrMessageEvent):
+        await self.context.storage.delete(f"word:{event.unified_msg_origin}")
+        yield event.plain_result("Cleared.")
 ```
 
+`event.unified_msg_origin` 标识当前消息会话。共用同一个会话的成员可以读取同一个单词。如果希望每人单独保存一个单词，在三个方法中都改用 `f"word:{event.unified_msg_origin}:{event.get_sender_id()}"`。
 
-## 存储大文件规范
+<!--@include: ../../_shared/storage.md#methods-->
 
-为了规范插件存储大文件的行为，请将大文件存储于 `data/plugin_data/{plugin_name}/` 目录下。
+多个插件共享 `Context`。请在插件作用域内获取 `self.context.storage`，例如在 `initialize()` 或消息处理器中。需要在其他回调中访问时，可以在 `initialize()` 中保存 `self.storage = self.context.storage`，回调中直接使用这个已绑定到当前插件的对象。
 
-你可以通过以下代码获取插件数据目录：
+从 AstrBot v4.9.2 开始提供的 `self.get_kv_data(key, default)`、`self.put_kv_data(key, value)` 和 `self.delete_kv_data(key)` 与 `self.context.storage` 共用同一份数据，无需迁移。
 
-```py
+<span id="存储大文件规范"></span>
+
+<!--@include: ../../_shared/storage.md#files-->
+
+```python
+import asyncio
 from pathlib import Path
-# AstrBot v4.30.0 之前的导入方式：
-# from astrbot.core.utils.astrbot_path import get_astrbot_data_path
-from astrbot.api.util import get_astrbot_data_path
 
-plugin_data_path = (
-    Path(get_astrbot_data_path()) / "plugin_data" / self.name
-)  # self.name 为插件名称，在 v4.9.2 及以上版本可用，低于此版本请自行指定插件名称
+from astrbot.api.util import get_astrbot_plugin_data_path
+
+directory = Path(get_astrbot_plugin_data_path()) / self.name
+await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+path = directory / "report.txt"
+await asyncio.to_thread(path.write_text, "Ready", encoding="utf-8")
 ```
+
+这里的目录为 `data/plugin_data/<插件名>/`。在 v4.30.0 之前可从 `astrbot.core.utils.astrbot_path` 导入 `get_astrbot_data_path`，再拼接 `plugin_data` 和插件名这两级目录。v4.9.2 之前请手动指定插件名。

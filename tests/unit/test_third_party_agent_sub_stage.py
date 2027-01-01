@@ -1,12 +1,41 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
+from astrbot.core.agent.response import AgentResponse
 from astrbot.core.message.components import Image, Plain, Record, Reply
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import third_party
 from astrbot.core.provider.entities import LLMResponse
+
+
+@pytest.mark.asyncio
+async def test_third_party_stream_observes_only_live_text_before_delivery_fallback():
+    """A non-streaming platform receives the final reply without replaying it to hooks."""
+    final = MessageChain().message("hello")
+
+    async def step_until_done(max_step):
+        for chain in (
+            MessageChain(type="reasoning").message("thinking"),
+            MessageChain().message("hel").message("lo"),
+            MessageChain().url_image("https://example.org/image.png"),
+        ):
+            yield AgentResponse("streaming_delta", {"chain": chain})
+        yield AgentResponse("llm_result", {"chain": final})
+
+    observers = SimpleNamespace(active=True, publish=AsyncMock(), finish=AsyncMock())
+    responses = third_party.run_third_party_agent(
+        SimpleNamespace(step_until_done=step_until_done),
+        stream_to_general=True,
+        stream_observers=observers,
+    )
+    assert [result async for result in responses] == [(final, False)]
+    assert observers.publish.await_args_list == [
+        call("thinking", reasoning=True),
+        call("hello", reasoning=False),
+    ]
+    observers.finish.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

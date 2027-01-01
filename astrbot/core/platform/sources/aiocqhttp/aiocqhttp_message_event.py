@@ -1,6 +1,5 @@
 import asyncio
-import re
-from collections.abc import AsyncGenerator
+import json
 
 from aiocqhttp import CQHttp, Event
 
@@ -20,6 +19,18 @@ from astrbot.api.message_components import (
     Video,
 )
 from astrbot.api.platform import Group, MessageMember
+
+
+def _encode_json_cards(segment: dict) -> None:
+    """OneBot expects JSON text in data.data, including inside forwarded nodes."""
+    match segment:
+        case {"type": "json", "data": {"data": dict() as card}}:
+            segment["data"]["data"] = json.dumps(card, ensure_ascii=False)
+        case {"type": "node", "data": {"content": list() as children}} | {
+            "messages": list() as children
+        }:
+            for child in children:
+                _encode_json_cards(child)
 
 
 class AiocqhttpMessageEvent(AstrMessageEvent):
@@ -66,8 +77,9 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
         if isinstance(segment, Video):
             d = await segment.to_dict()
             return d
-        # For other segments, we simply convert them to a dict by calling toDict
-        return segment.toDict()
+        data = segment.toDict()
+        _encode_json_cards(data)
+        return data
 
     @staticmethod
     async def _parse_onebot_json(message_chain: MessageChain):
@@ -186,6 +198,7 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                     seg = nodes
 
                 payload = await seg.to_dict()
+                _encode_json_cards(payload)
 
                 if is_group:
                     payload["group_id"] = session_id
@@ -222,59 +235,6 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
             session_id=session_id,
         )
         await super().send(message)
-
-    async def send_streaming(
-        self,
-        generator: AsyncGenerator,
-        use_fallback: bool = False,
-    ):
-        if not use_fallback:
-            buffer = None
-            async for chain in generator:
-                if not buffer:
-                    buffer = chain
-                else:
-                    buffer.chain.extend(chain.chain)
-            if not buffer:
-                return None
-            buffer.squash_plain()
-            await self.send(buffer)
-            return await super().send_streaming(generator, use_fallback)
-
-        text_parts: list[str] = []
-        leading_punctuation: list[str] = []
-        pattern = re.compile(r"[。？！~…]+")
-
-        async for chain in generator:
-            if isinstance(chain, MessageChain):
-                for comp in chain.chain:
-                    if isinstance(comp, Plain):
-                        # Scan new text only; join unfinished fragments when sending.
-                        text = comp.text
-                        start = 0
-                        for match in pattern.finditer(text):
-                            if match.start() > start:
-                                text_parts.append(text[start : match.start()])
-                            if text_parts:
-                                sentence = ("".join(text_parts) + match.group()).strip()
-                                await self.send(MessageChain([Plain(sentence)]))
-                                await asyncio.sleep(1.5)  # Rate limit.
-                                text_parts.clear()
-                                leading_punctuation.clear()
-                            else:
-                                # Preserve unmatched prefixes until a sentence completes.
-                                leading_punctuation.append(match.group())
-                            start = match.end()
-                        if start < len(text):
-                            text_parts.append(text[start:])
-                    else:
-                        await self.send(MessageChain(chain=[comp]))
-                        await asyncio.sleep(1.5)  # 限速
-
-        buffer = "".join(leading_punctuation + text_parts).strip()
-        if buffer:
-            await self.send(MessageChain([Plain(buffer)]))
-        return await super().send_streaming(generator, use_fallback)
 
     async def get_group(self, group_id=None, **kwargs):
         """Get OneBot group details while preserving inbound data on failures.

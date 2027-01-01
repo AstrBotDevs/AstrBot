@@ -1,9 +1,18 @@
-"""Regression tests for MarkdownChunker and RecursiveCharacterChunker."""
+"""Regression tests for knowledge base chunkers."""
 
 import pytest
 
+from astrbot.core.knowledge_base.chunking.fixed_size import FixedSizeChunker
 from astrbot.core.knowledge_base.chunking.markdown import MarkdownChunker
 from astrbot.core.knowledge_base.chunking.recursive import RecursiveCharacterChunker
+
+
+@pytest.mark.asyncio
+async def test_fixed_size_chunker_stops_after_covering_the_input() -> None:
+    chunker = FixedSizeChunker(chunk_size=5, chunk_overlap=3)
+
+    assert await chunker.chunk("abcde") == ["abcde"]
+    assert await chunker.chunk("abcdefgh") == ["abcde", "cdefg", "efgh"]
 
 
 @pytest.mark.asyncio
@@ -26,6 +35,16 @@ async def test_markdown_chunker_heading_merge_depth_and_overlap():
         f"# {'A' * 200}\n\n## Child\n" + "B" * 600
     )
     assert chunks
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_keeps_fence_with_info_string_inside_code() -> None:
+    example = "# Example\n```markdown\n```python\n# code comment\nprint(1)\n```"
+    following = "# Next section\nMore text"
+
+    chunks = await MarkdownChunker().chunk(f"{example}\n\n{following}")
+
+    assert chunks == [example, following]
 
 
 @pytest.mark.asyncio

@@ -18,6 +18,7 @@ const props = defineProps({
     type: Object,
     required: true
   },
+  modifiedKeys: Set,
   metadataKey: {
     type: String,
     required: true
@@ -286,6 +287,7 @@ function getSpecialSubtype(value) {
         v-for="([itemKey, itemMeta], index) in getVisibleItemEntries(false)"
         :key="itemKey"
         class="config-item"
+        :class="{ 'config-item--modified': modifiedKeys?.has(itemKey) }"
       >
         <v-row v-if="!itemMeta?.invisible" class="config-row">
           <v-col cols="12" :sm="itemMeta?.full_width ? 12 : 6" class="property-info">
@@ -373,6 +375,7 @@ function getSpecialSubtype(value) {
               v-for="([itemKey, itemMeta], index) in getVisibleItemEntries(true)"
               :key="itemKey"
               class="config-item"
+              :class="{ 'config-item--modified': modifiedKeys?.has(itemKey) }"
             >
               <v-row v-if="!itemMeta?.invisible" class="config-row">
                 <v-col cols="12" sm="6" class="property-info">

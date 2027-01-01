@@ -10,8 +10,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import botpy.message
 import pytest
+from qqbot import C2CMessage, GroupMessage
 
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import At, Image, Plain
@@ -43,16 +43,19 @@ def _extract_send_text(kwargs: dict) -> str:
 
 
 def _make_group_event() -> QQOfficialMessageEvent:
-    raw = botpy.message.GroupMessage(
-        api=None,
-        event_id="event-1",
-        data={
-            "id": "msg-1",
-            "author": {"member_openid": "member-1"},
-            "group_openid": "group-1",
-            "content": "ping",
-            "timestamp": "0",
-        },
+    raw = GroupMessage(
+        {
+            "op": 0,
+            "t": "GROUP_MESSAGE_CREATE",
+            "id": "event-1",
+            "d": {
+                "id": "msg-1",
+                "author": {"member_openid": "member-1"},
+                "group_openid": "group-1",
+                "content": "ping",
+                "timestamp": "0",
+            },
+        }
     )
     abm = AstrBotMessage()
     abm.message_id = "msg-1"
@@ -65,7 +68,7 @@ def _make_group_event() -> QQOfficialMessageEvent:
     abm.message = []
     abm.raw_message = raw
     meta = PlatformMetadata(name="qq_official", description="t", id="qq_official")
-    bot = SimpleNamespace(api=SimpleNamespace(post_group_message=AsyncMock()))
+    bot = SimpleNamespace(messages=SimpleNamespace(send_group=AsyncMock()))
     return QQOfficialMessageEvent(
         message_str="ping",
         message_obj=abm,
@@ -76,15 +79,18 @@ def _make_group_event() -> QQOfficialMessageEvent:
 
 
 def _make_c2c_event() -> QQOfficialMessageEvent:
-    raw = botpy.message.C2CMessage(
-        api=None,
-        event_id="event-2",
-        data={
-            "id": "msg-c2c",
-            "author": {"user_openid": "user-1"},
-            "content": "ping",
-            "timestamp": "0",
-        },
+    raw = C2CMessage(
+        {
+            "op": 0,
+            "t": "C2C_MESSAGE_CREATE",
+            "id": "event-2",
+            "d": {
+                "id": "msg-c2c",
+                "author": {"user_openid": "user-1"},
+                "content": "ping",
+                "timestamp": "0",
+            },
+        }
     )
     abm = AstrBotMessage()
     abm.message_id = "msg-c2c"
@@ -96,7 +102,7 @@ def _make_c2c_event() -> QQOfficialMessageEvent:
     abm.message = []
     abm.raw_message = raw
     meta = PlatformMetadata(name="qq_official", description="t", id="qq_official")
-    bot = SimpleNamespace(api=SimpleNamespace(post_group_message=AsyncMock()))
+    bot = SimpleNamespace(messages=SimpleNamespace(send_group=AsyncMock()))
     return QQOfficialMessageEvent(
         message_str="ping",
         message_obj=abm,
@@ -237,7 +243,7 @@ async def test_post_send_splits_long_reply_into_multiple_messages(
         captured.append(_extract_send_text(kwargs))
         return {"id": f"out-{len(captured)}"}
 
-    event.bot.api.post_group_message = AsyncMock(side_effect=capture)
+    event.bot.messages.send_group = AsyncMock(side_effect=capture)
 
     components = (
         [At(qq="member-1"), Plain("x" * 3990)]
@@ -296,9 +302,8 @@ async def test_send_by_session_splits_long_proactive_text(with_mention: bool) ->
         {},
         asyncio.Queue(),
     )
-    adapter.client.api = SimpleNamespace(
-        post_group_message=AsyncMock(return_value={"id": "sent-1"}),
-        post_message=AsyncMock(),
+    adapter.client.messages.send_group = AsyncMock(
+        return_value=SimpleNamespace(id="sent-1")
     )
     adapter._session_scene["group-1"] = "group"
 
@@ -314,10 +319,10 @@ async def test_send_by_session_splits_long_proactive_text(with_mention: bool) ->
         chain,
     )
 
-    assert adapter.client.api.post_group_message.await_count > 1
+    assert adapter.client.messages.send_group.await_count > 1
     sent = [
         _extract_send_text(kwargs)
-        for _, kwargs in adapter.client.api.post_group_message.await_args_list
+        for _, kwargs in adapter.client.messages.send_group.await_args_list
     ]
     assert all(len(t) <= QQOfficialMessageEvent.QQ_MAX_LENGTH for t in sent)
     assert "".join(sent) == expected

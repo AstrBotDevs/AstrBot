@@ -1005,13 +1005,16 @@ def test_ensure_plugin_dependencies_preferred_skips_desktop_core_lock_modules(
     assert preferred_calls == [{"cua_agent"}]
 
 
-def test_iter_requirement_lines_expands_nested_requirement_files(tmp_path):
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_iter_requirement_lines_expands_nested_requirement_files(
+    tmp_path: Path, encoding: str
+) -> None:
     base_requirements = tmp_path / "base.txt"
-    base_requirements.write_text("demo-package==1.0\n", encoding="utf-8")
+    base_requirements.write_text("demo-package==1.0\n", encoding=encoding)
     requirements_path = tmp_path / "requirements.txt"
     requirements_path.write_text(
         "# comment\n-r base.txt\n--extra-index-url https://example.com/simple\n",
-        encoding="utf-8",
+        encoding=encoding,
     )
 
     lines = list(requirements_utils._iter_requirement_lines(str(requirements_path)))
@@ -1050,60 +1053,47 @@ def test_build_pip_args_appends_default_index_when_not_overridden():
 
 
 @pytest.mark.asyncio
-async def test_install_splits_space_separated_packages(monkeypatch):
+@pytest.mark.parametrize(
+    ("package_name", "expected_args"),
+    [
+        (
+            "demo-package another-package>=1.0",
+            ["install", "demo-package", "another-package>=1.0"],
+        ),
+        (
+            "demo-package another-package extra-package>=1.0",
+            ["install", "demo-package", "another-package", "extra-package>=1.0"],
+        ),
+        (
+            "demo-package another-package extra-package",
+            ["install", "demo-package", "another-package", "extra-package"],
+        ),
+        (
+            "demo-package another-package\nextra-package\n",
+            ["install", "demo-package", "another-package", "extra-package"],
+        ),
+    ],
+    ids=[
+        "two-space-separated-packages",
+        "three-space-separated-packages",
+        "three-bare-packages",
+        "space-separated-packages-within-multiline-input",
+    ],
+)
+async def test_install_splits_space_separated_packages(
+    monkeypatch, package_name, expected_args
+):
     run_pip = _make_run_pip_mock()
 
     monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
-    await installer.install(package_name="demo-package another-package>=1.0")
+    await installer.install(package_name=package_name)
 
     run_pip.assert_awaited_once()
     recorded_args = run_pip.await_args_list[0].args[0]
 
-    assert recorded_args[0:3] == ["install", "demo-package", "another-package>=1.0"]
-
-
-@pytest.mark.asyncio
-async def test_install_splits_three_space_separated_packages(monkeypatch):
-    run_pip = _make_run_pip_mock()
-
-    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
-
-    installer = PipInstaller("")
-    await installer.install(
-        package_name="demo-package another-package extra-package>=1.0"
-    )
-
-    run_pip.assert_awaited_once()
-    recorded_args = run_pip.await_args_list[0].args[0]
-
-    assert recorded_args[0:4] == [
-        "install",
-        "demo-package",
-        "another-package",
-        "extra-package>=1.0",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_install_splits_three_bare_packages(monkeypatch):
-    run_pip = _make_run_pip_mock()
-
-    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
-
-    installer = PipInstaller("")
-    await installer.install(package_name="demo-package another-package extra-package")
-
-    run_pip.assert_awaited_once()
-    recorded_args = run_pip.await_args_list[0].args[0]
-
-    assert recorded_args[0:4] == [
-        "install",
-        "demo-package",
-        "another-package",
-        "extra-package",
-    ]
+    assert recorded_args[0 : len(expected_args)] == expected_args
 
 
 @pytest.mark.asyncio
@@ -1144,81 +1134,31 @@ async def test_install_tracks_multiline_packages_for_desktop_client(
 
 
 @pytest.mark.asyncio
-async def test_install_splits_space_separated_packages_within_multiline_input(
-    monkeypatch,
-):
-    run_pip = _make_run_pip_mock()
-
-    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
-
-    installer = PipInstaller("")
-    await installer.install(
-        package_name="demo-package another-package\nextra-package\n"
-    )
-
-    run_pip.assert_awaited_once()
-    recorded_args = run_pip.await_args_list[0].args[0]
-
-    assert recorded_args[0:4] == [
-        "install",
-        "demo-package",
-        "another-package",
-        "extra-package",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_install_keeps_single_requirement_with_marker_intact(monkeypatch):
-    run_pip = _make_run_pip_mock()
-
-    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
-
-    installer = PipInstaller("")
-    await installer.install(package_name="demo-package ; python_version < '4'")
-
-    run_pip.assert_awaited_once()
-    recorded_args = run_pip.await_args_list[0].args[0]
-
-    assert recorded_args[0:2] == [
-        "install",
+@pytest.mark.parametrize(
+    "package_name",
+    [
         "demo-package ; python_version < '4'",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_install_keeps_single_requirement_with_compact_marker_intact(monkeypatch):
-    run_pip = _make_run_pip_mock()
-
-    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
-
-    installer = PipInstaller("")
-    await installer.install(package_name='demo-package; python_version < "4"')
-
-    run_pip.assert_awaited_once()
-    recorded_args = run_pip.await_args_list[0].args[0]
-
-    assert recorded_args[0:2] == [
-        "install",
         'demo-package; python_version < "4"',
-    ]
-
-
-@pytest.mark.asyncio
-async def test_install_keeps_single_requirement_with_version_range_intact(monkeypatch):
+        "demo-package >= 1.0, < 2.0",
+    ],
+    ids=[
+        "spaced-marker",
+        "compact-marker",
+        "version-range",
+    ],
+)
+async def test_install_keeps_single_requirement_intact(monkeypatch, package_name):
     run_pip = _make_run_pip_mock()
 
     monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
-    await installer.install(package_name="demo-package >= 1.0, < 2.0")
+    await installer.install(package_name=package_name)
 
     run_pip.assert_awaited_once()
     recorded_args = run_pip.await_args_list[0].args[0]
 
-    assert recorded_args[0:2] == [
-        "install",
-        "demo-package >= 1.0, < 2.0",
-    ]
+    assert recorded_args[0:2] == ["install", package_name]
 
 
 @pytest.mark.asyncio

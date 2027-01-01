@@ -5,6 +5,7 @@
     "docs:preview": "vitepress preview"
   },
   "devDependencies": {
+    "beautiful-mermaid": "1.1.3",
     "vitepress": "^1.6.4",
     "vitepress-plugin-llms": "^1.15.0"
   },
