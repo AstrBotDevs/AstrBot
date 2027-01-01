@@ -264,10 +264,9 @@ def _omit_optional_empty_strings(
     try:
         # Draft 2020-12 ignores legacy dependencies, including nested ones.
         draft = Draft202012Validator.META_SCHEMA["$id"]
-        if (
-            params_schema.get("$schema", draft) != draft
-            or _contains_legacy_dependencies(params_schema)
-        ):
+        if params_schema.get(
+            "$schema", draft
+        ) != draft or _contains_legacy_dependencies(params_schema):
             return
         required = params_schema.get("required", [])
         if not isinstance(required, list) or not all(
