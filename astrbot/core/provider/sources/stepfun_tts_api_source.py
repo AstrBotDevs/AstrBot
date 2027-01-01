@@ -5,6 +5,7 @@ from uuid import uuid4
 import httpx
 
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 from ..entities import ProviderType
 from ..provider import TTSProvider
@@ -28,6 +29,7 @@ class ProviderStepFunTTSAPI(TTSProvider):
             headers={**self.request_headers, "Authorization": f"Bearer {api_key}"},
             timeout=float(provider_config.get("timeout") or 60),
             proxy=provider_config.get("proxy") or None,
+            verify=build_ssl_context_with_certifi(),
         )
 
     async def get_audio(self, text: str) -> str:

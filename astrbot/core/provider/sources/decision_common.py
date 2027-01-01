@@ -12,6 +12,7 @@ from typing import Any, Literal, TypeGuard
 import httpx
 
 from astrbot import logger
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 from ..entities import (
     DecisionAnswer,
@@ -296,6 +297,7 @@ class HttpDecisionProvider(DecisionProvider):
                 proxy=self.proxy,
                 transport=transport,
                 headers=headers,
+                verify=build_ssl_context_with_certifi(),
             )
         except (ValueError, httpx.InvalidURL):
             raise ValueError(f"{vendor_name} decision proxy URL is invalid") from None

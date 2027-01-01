@@ -12,11 +12,11 @@ from typing import cast
 from urllib.parse import unquote, urlparse
 
 import aiohttp
-import certifi
 import psutil
 from PIL import Image
 
 from .astrbot_path import get_astrbot_temp_path
+from .http_ssl import build_tls_connector
 
 logger = logging.getLogger("astrbot")
 
@@ -144,9 +144,7 @@ async def download_image_by_url(
             return data
 
     try:
-        connector = aiohttp.TCPConnector(
-            ssl=ssl.create_default_context(cafile=certifi.where())
-        )
+        connector = build_tls_connector()
         async with aiohttp.ClientSession(
             trust_env=True, connector=connector, timeout=timeout
         ) as session:
@@ -295,10 +293,7 @@ async def download_file(
     """
 
     try:
-        ssl_context = ssl.create_default_context(
-            cafile=certifi.where(),
-        )  # 使用 certifi 提供的 CA 证书
-        connector = aiohttp.TCPConnector(ssl=ssl_context)
+        connector = build_tls_connector()
         async with aiohttp.ClientSession(
             trust_env=True,
             connector=connector,

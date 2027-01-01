@@ -13,6 +13,7 @@ from astrbot import logger
 from astrbot.core.provider.headers import build_provider_headers
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 from ..entities import ProviderType
 from ..provider import TTSProvider
@@ -51,6 +52,7 @@ class OTTSProvider:
             headers=self.request_headers,
             timeout=self.timeout,
             proxy=self.proxy if self.proxy else None,
+            verify=build_ssl_context_with_certifi(),
         )
         return self
 
@@ -156,6 +158,7 @@ class AzureNativeProvider(TTSProvider):
                 "X-Microsoft-OutputFormat": "riff-48khz-16bit-mono-pcm",
             },
             proxy=self.proxy if self.proxy else None,
+            verify=build_ssl_context_with_certifi(),
         )
         return self
 

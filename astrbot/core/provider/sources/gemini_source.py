@@ -21,6 +21,7 @@ from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     is_recoverable_image_error,
@@ -158,19 +159,24 @@ class ProviderGoogleGenAI(Provider):
     def _init_client(self) -> None:
         """初始化Gemini客户端"""
         proxy = self.provider_config.get("proxy", "")
+        ssl_context = build_ssl_context_with_certifi()
         http_options = types.HttpOptions(
             api_version=gemini_api_version(),
             headers=self.request_headers,
             base_url=self.api_base,
             timeout=self.timeout * 1000,  # 毫秒
+            client_args={"verify": ssl_context},
+            async_client_args={"ssl": ssl_context},
         )
 
         # 强制使用 httpx 作为异步 HTTP 后端，避免 aiohttp 响应类型兼容问题 (#7564)
         # httpx.AsyncClient 的 timeout 单位为秒（与 HttpOptions 的毫秒不同）
         async_client_kwargs: dict = {
-            "base_url": self.api_base,
             "timeout": self.timeout,
+            "verify": ssl_context,
         }
+        if self.api_base:
+            async_client_kwargs["base_url"] = self.api_base
         if proxy:
             async_client_kwargs["proxy"] = proxy
             async_client_kwargs["trust_env"] = False

@@ -75,14 +75,14 @@ def test_anthropic_provider_passes_custom_headers_via_default_headers(monkeypatc
         "User-Agent": "custom-agent/1.0",
         "X-Test-Header": "123",
     }
-    # Custom headers are forwarded via the SDK's `default_headers` parameter,
-    # not via a custom http_client (which is reserved for proxy configuration).
+    # Custom headers are forwarded via the SDK's `default_headers` parameter;
+    # the custom http_client reuses the shared SSLContext without duplicating headers.
     assert provider.client.kwargs["default_headers"] == {
         "User-Agent": "custom-agent/1.0",
         "X-Test-Header": "123",
         "X-Api-Key": "test-key",
     }
-    assert provider.client.kwargs["http_client"] is None
+    assert provider.client.kwargs["http_client"] is not None
 
 
 def test_kimi_code_provider_sets_defaults_and_preserves_custom_headers(monkeypatch):
@@ -129,47 +129,41 @@ def test_kimi_code_provider_restores_required_user_agent_when_blank(monkeypatch)
     }
 
 
-def test_create_http_client_returns_none_when_no_proxy(monkeypatch):
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("create_proxy_client should not be called without a proxy")
+@pytest.mark.asyncio
+async def test_create_http_client_reuses_shared_ssl_when_no_proxy():
+    from anthropic import _base_client as anthropic_base_client
 
-    monkeypatch.setattr(anthropic_source, "create_proxy_client", fail_if_called)
+    from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
+
+    expected_httpx_module = getattr(
+        anthropic_base_client,
+        "httpx",
+        getattr(anthropic_base_client, "httpx2", httpx),
+    )
 
     provider = anthropic_source.ProviderAnthropic.__new__(
         anthropic_source.ProviderAnthropic
     )
     provider.custom_headers = {"X-Trace-Id": "abc"}
 
-    assert provider._create_http_client({"proxy": ""}) is None
+    client = provider._create_http_client({"proxy": ""})
+    try:
+        assert isinstance(client, expected_httpx_module.AsyncClient)
+        pool = client._transport._pool
+        assert pool._ssl_context is build_ssl_context_with_certifi()
+        assert pool._max_connections == 1000
+        assert pool._max_keepalive_connections == 100
+        assert "x-trace-id" not in client.headers
+        assert all(p.pattern != "all://" for p in client._mounts)
+    finally:
+        await client.aclose()
 
 
-def test_create_http_client_uses_anthropic_httpx_module(monkeypatch):
-    captured: dict[str, object] = {}
-
-    def fake_create_proxy_client(
-        provider_label: str,
-        proxy: str | None = None,
-        headers: dict[str, str] | None = None,
-        verify=None,
-        httpx_module=None,
-    ):
-        captured["provider_label"] = provider_label
-        captured["proxy"] = proxy
-        captured["headers"] = headers
-        captured["httpx_module"] = httpx_module
-        return object()
-
-    monkeypatch.setattr(
-        anthropic_source, "create_proxy_client", fake_create_proxy_client
-    )
-
-    provider = anthropic_source.ProviderAnthropic.__new__(
-        anthropic_source.ProviderAnthropic
-    )
-    provider.custom_headers = {"X-Trace-Id": "trace-1"}
-    provider._create_http_client({"proxy": "http://127.0.0.1:7890"})
-
+@pytest.mark.asyncio
+async def test_create_http_client_uses_anthropic_httpx_module():
     from anthropic import _base_client as anthropic_base_client
+
+    from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
     # anthropic <1.0.0 exposes the bundled httpx as ``_base_client.httpx``;
     # 1.0.0+ renamed it to ``_base_client.httpx2``. Resolve the SDK's own module
@@ -177,13 +171,34 @@ def test_create_http_client_uses_anthropic_httpx_module(monkeypatch):
     expected_httpx_module = getattr(
         anthropic_base_client,
         "httpx",
-        getattr(anthropic_base_client, "httpx2", None),
+        getattr(anthropic_base_client, "httpx2", httpx),
     )
 
-    assert captured["provider_label"] == "Anthropic"
-    assert captured["proxy"] == "http://127.0.0.1:7890"
-    assert captured["headers"] == {"X-Trace-Id": "trace-1"}
-    assert captured["httpx_module"] is expected_httpx_module
+    provider = anthropic_source.ProviderAnthropic.__new__(
+        anthropic_source.ProviderAnthropic
+    )
+    provider.custom_headers = {"X-Trace-Id": "trace-1"}
+
+    client = provider._create_http_client({"proxy": "http://127.0.0.1:7890"})
+    try:
+        assert isinstance(client, expected_httpx_module.AsyncClient)
+        pool = client._transport._pool
+        assert pool._ssl_context is build_ssl_context_with_certifi()
+        assert pool._max_connections == 1000
+        assert pool._max_keepalive_connections == 100
+        assert client.headers["x-trace-id"] == "trace-1"
+        proxy_urls = {
+            pattern.pattern: (
+                transport._pool._proxy_url.scheme,
+                transport._pool._proxy_url.host,
+                transport._pool._proxy_url.port,
+            )
+            for pattern, transport in client._mounts.items()
+            if hasattr(transport, "_pool") and hasattr(transport._pool, "_proxy_url")
+        }
+        assert proxy_urls.get("all://") == (b"http", b"127.0.0.1", 7890)
+    finally:
+        await client.aclose()
 
 
 def test_create_http_client_falls_back_to_global_httpx_module(monkeypatch):

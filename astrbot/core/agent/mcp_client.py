@@ -24,6 +24,7 @@ from tenacity import (
 
 from astrbot import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 from astrbot.core.utils.log_pipe import LogPipe
 
 from .run_context import TContext
@@ -705,6 +706,7 @@ class MCPClient:
                                 read=sse_read_timeout_seconds,
                             ),
                             follow_redirects=True,
+                            verify=build_ssl_context_with_certifi(),
                         ),
                     )
                     self._streams_context = streamable_http_client(

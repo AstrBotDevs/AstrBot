@@ -2,6 +2,7 @@ import httpx
 
 from astrbot import logger
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 from ..register import register_provider_adapter
 
@@ -47,7 +48,10 @@ class ProviderMiniMaxTokenPlan(ProviderAnthropic):
             logger.warning("No API key configured for MiniMax Token Plan.")
             return []
         try:
-            async with httpx.AsyncClient(headers=self.request_headers) as client:
+            async with httpx.AsyncClient(
+                headers=self.request_headers,
+                verify=build_ssl_context_with_certifi(),
+            ) as client:
                 resp = await client.get(
                     "https://api.minimaxi.com/v1/models",
                     headers={"Authorization": f"Bearer {key}"},

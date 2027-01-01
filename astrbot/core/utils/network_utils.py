@@ -4,14 +4,13 @@ import os
 import re
 import ssl
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
 from astrbot import logger
 from astrbot.core.utils.error_redaction import safe_error
-from astrbot.utils.http_ssl_common import build_ssl_context_with_certifi
-
-_SYSTEM_SSL_CTX = build_ssl_context_with_certifi()
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 
 
 def is_connection_error(exc: BaseException) -> bool:
@@ -76,12 +75,17 @@ def create_proxy_client(
     headers: dict[str, str] | None = None,
     verify: ssl.SSLContext | str | bool | None = None,
     httpx_module: Any = httpx,
+    limits: Any = None,
 ) -> httpx.AsyncClient:
     """Create an httpx AsyncClient with proxy configuration if provided.
 
     Uses a hybrid SSL context that combines the system SSL certificate store
     with certifi as a fallback, ensuring compatibility across different
     environments including Windows where the system store may be incomplete.
+
+    Defaults connection pool limits to match the OpenAI/Anthropic SDK defaults
+    (max_connections=1000, max_keepalive_connections=100) so callers do not
+    lose burst concurrency capacity compared to SDK-managed clients.
 
     Note: The caller is responsible for closing the client when done.
     Consider using the client as a context manager or calling aclose() explicitly.
@@ -95,14 +99,49 @@ def create_proxy_client(
         httpx_module: Optional httpx module to construct AsyncClient from. This is
             useful when a provider SDK performs isinstance checks against its own
             httpx import.
+        limits: Optional httpx Limits override. Defaults to
+                httpx_module.Limits(max_connections=1000, max_keepalive_connections=100)
+                to match OpenAI/Anthropic SDK defaults.
 
     Returns:
         An httpx.AsyncClient created with the hybrid SSL context (system store + certifi); the proxy is applied only if one is provided.
     """
-    resolved_verify = _SYSTEM_SSL_CTX if verify is None else verify
+    resolved_verify = build_ssl_context_with_certifi() if verify is None else verify
+    resolved_limits = (
+        httpx_module.Limits(max_connections=1000, max_keepalive_connections=100)
+        if limits is None
+        else limits
+    )
     if proxy:
-        logger.info(f"[{provider_label}] Using proxy: {proxy}")
+        try:
+            parsed = urlsplit(proxy)
+            if parsed.username is not None or parsed.password is not None:
+                host = parsed.hostname or ""
+                if ":" in host and not host.startswith("["):
+                    host = f"[{host}]"
+                port = f":{parsed.port}" if parsed.port is not None else ""
+                safe_proxy = urlunsplit(
+                    (
+                        parsed.scheme,
+                        f"***@{host}{port}",
+                        parsed.path,
+                        parsed.query,
+                        parsed.fragment,
+                    )
+                )
+            elif not parsed.netloc and "@" in proxy:
+                safe_proxy = f"***@{proxy.rsplit('@', 1)[1]}"
+            else:
+                safe_proxy = proxy
+        except ValueError:
+            safe_proxy = "[REDACTED]"
+        logger.info(f"[{provider_label}] Using proxy: {safe_proxy}")
         return httpx_module.AsyncClient(
-            proxy=proxy, verify=resolved_verify, headers=headers
+            proxy=proxy,
+            verify=resolved_verify,
+            headers=headers,
+            limits=resolved_limits,
         )
-    return httpx_module.AsyncClient(verify=resolved_verify, headers=headers)
+    return httpx_module.AsyncClient(
+        verify=resolved_verify, headers=headers, limits=resolved_limits
+    )

@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.core.utils.http_ssl import build_ssl_context_with_certifi
 from astrbot.core.utils.media_utils import MediaResolver, ensure_wav
 
 from ..entities import ProviderType
@@ -53,6 +54,7 @@ class ProviderDeepSeekSTTAPI(STTProvider):
             proxy=provider_config.get("proxy") or None,
             follow_redirects=True,
             headers=request_headers,
+            verify=build_ssl_context_with_certifi(),
         )
 
     async def get_text(self, audio_url: str) -> str:

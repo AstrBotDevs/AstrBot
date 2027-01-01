@@ -6,7 +6,6 @@ import json
 import os
 import re
 import secrets
-import ssl
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -15,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import aiohttp
-import certifi
 
 from astrbot.core import file_token_service, logger
 from astrbot.core.astr_agent_runtime.computer.computer_client import (
@@ -47,6 +45,7 @@ from astrbot.core.star.star_manager import (
 )
 from astrbot.core.storage import sp
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
+from astrbot.core.utils.http_ssl import build_tls_connector
 
 PLUGIN_UPDATE_CONCURRENCY = 3
 PLUGIN_OPERATION_FAILED_MESSAGE = "插件操作失败，请查看服务端日志。"
@@ -1208,8 +1207,7 @@ class PluginService:
             del cache_entry, cached_data
 
         remote_data = None
-        ssl_context = ssl.create_default_context(cafile=certifi.where())
-        connector = aiohttp.TCPConnector(ssl=ssl_context)
+        connector = build_tls_connector()
 
         async with aiohttp.ClientSession(
             trust_env=True,
@@ -1316,8 +1314,7 @@ class PluginService:
             return None
 
         try:
-            ssl_context = ssl.create_default_context(cafile=certifi.where())
-            connector = aiohttp.TCPConnector(ssl=ssl_context)
+            connector = build_tls_connector()
 
             async with (
                 aiohttp.ClientSession(
