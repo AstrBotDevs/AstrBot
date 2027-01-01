@@ -1,16 +1,16 @@
-# Publish an SDK plugin
+# Publish a plugin
 
-The SDK is in technical preview. Check that your target AstrBot build supports the SDK Bridge. List the Core and SDK versions you tested at the top of your README so users can check compatibility before installing.
+<!--@include: ../_shared/plugin-publish.md#prepare-->
 
-## Test in a clean environment
+Check SDK support on your target AstrBot instance and in the marketplace. List the Core and SDK versions you tested in the README. Explain each [requested permission](./guides/plugin-metadata.md#capabilities) and verify the plugin can start without optional grants.
 
-1. Use the repository root as the plugin directory. Verify that Git tracks [`metadata.yaml`](./plugin-new.md#plugin-metadata) and the entry module. Check that `runtime.api` is `sdk` and that `runtime.entrypoint` matches the module and class.
-2. Declare Python dependencies in the plugin's `pyproject.toml`. If you also ship a `requirements.txt`, a nonempty `project.dependencies` takes precedence. The two lists are never merged.
-3. Install the plugin on its own following the README. Test initial loading, command replies, reloading and behavior when optional permissions are denied.
-4. Check the archive for required assets, views and configuration templates. Exclude virtual environments, caches, credentials, logs and local user data.
+Verify the module and class in `runtime.entrypoint`. List Python dependencies in `pyproject.toml`. For local installations a nonempty `project.dependencies` takes precedence over `requirements.txt`. The lists are never merged.
 
-## Distribute the plugin
+Preview the file list in the plugin directory and then build the ZIP. The `pack` command runs static checks first and writes the archive to `dist/` by default.
 
-Push the source to GitHub. Document installation steps, a command to test, supported platforms and the reason for each [requested permission](https://astrbotdevs.github.io/astrbot-plugin-sdk/capabilities-v1/).
+```sh
+astr dev plugin pack --dry-run
+astr dev plugin pack
+```
 
-Before submitting to the marketplace, review the [marketplace specification](../plugin-market/2026-11-25.md) and check support for the runtime on the [AstrBot Cloud submission page](https://cloud.astrbot.app/publish). Submission requires an AstrBot Cloud account and a plugin archive no larger than 16 MB.
+<!--@include: ../_shared/plugin-publish.md#submit-->

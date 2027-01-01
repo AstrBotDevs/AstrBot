@@ -1,23 +1,7 @@
-# Publishing Plugins to the Plugin Marketplace
+# Publish a plugin
 
-After completing your plugin development, you can choose to publish it to the AstrBot Plugin Marketplace, allowing more users to benefit from your work.
+<!--@include: ../_shared/plugin-publish.md#prepare-->
 
-AstrBot uses GitHub to host plugins, so you'll need to push your plugin code to the GitHub plugin repository you created earlier.
+Confirm that `main.py` defines the plugin class and that `requirements.txt` lists all third-party Python dependencies. Create a ZIP from the release version of the plugin directory. Exclude `.git`, `__pycache__`, `node_modules` and local development configuration.
 
-You can publish your plugin by visiting the [AstrBot Plugin Publish Page](https://cloud.astrbot.app/publish), You need to register an AstrBot Cloud account to publish plugins.
-
-<!-- ![fill out the form](https://files.astrbot.app/docs/source/images/plugin-publish/image.png) -->
-
-::: warning Size Limit
-The plugin zip package submitted to the marketplace **must not exceed 16MB**.
-
-If it exceeds this limit, the CI/CD pipeline will automatically reject the submission.
-::: details To ensure your plugin passes review and publication smoothly, we recommend the following:
-
-- **Compress static assets**: Compress images, audio, and other resource files in your plugin to reduce their size.
-- **Clean up unnecessary files**: Avoid including directories like `.git`, `__pycache__`, `node_modules`, or development configuration files in your plugin repository. Add a `.gitignore` file to your repository root to exclude them.
-- **Optimize dependency size**: If your plugin depends on large libraries, consider trimming them down or importing only what is needed.
-- **Use `.gitattributes` or a release branch**: Reduce the zip package size by including only the files necessary for distribution.
-
-If your plugin truly cannot be compressed to under 16MB due to business requirements, please contact the maintainer to manually bypass this limit.
-:::
+<!--@include: ../_shared/plugin-publish.md#submit-->

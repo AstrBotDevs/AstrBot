@@ -1,8 +1,6 @@
 # Tools
 
-Register a function as a tool so an AstrBot agent can call it when needed. If only one independent agent needs the function, [pass it to `agent.create()`](./agent.md#build-agent) directly.
-
-## Register a tool with a decorator
+<!--@include: ../../../_shared/ai/tools.md#intro-->
 
 Request tool registration in the [example plugin](../ai.md) manifest, `metadata.yaml`.
 
@@ -20,7 +18,7 @@ from typing import Annotated
 from astrbot_plugin import Star, on
 
 
-class Main(Star):
+class GlossaryPlugin(Star):
     @on.tool(
         name="demo_miles_to_km",
         description="Convert a distance in miles to kilometers.",
@@ -29,12 +27,12 @@ class Main(Star):
         return miles * 1.609344
 ```
 
-Reload the plugin, select a model with tool support, and check that the current persona allows the tool. Ask the agent to use a tool to convert 20 miles to kilometers. If the model calls `demo_miles_to_km`, the tool returns `32.18688` to the model for its reply.
+<!--@include: ../../../_shared/ai/tools.md#test-tool-->
 
 - Implement a tool as an async method. Return a JSON value such as a string, a number, or a dictionary for structured data.
 - To inspect the caller, add `call: ToolCallContext` after `self` and import the type from `astrbot_plugin.tools`. The SDK injects this argument. Check whether `call.event` is `None` before using it.
 
-## Register and unregister at runtime
+## Manage tools at runtime {#runtime-tools}
 
 For a temporary tool, save the reference returned by `register()` and use it to unregister the tool. The following snippet runs inside an async handler and requires both `llm.tool.register` and `models.chat`. Remove the static tool of the same name first and avoid registering that name concurrently.
 
@@ -58,4 +56,21 @@ finally:
 
 This direct [`models.chat()`](./models.md#chat-models) call only logs the tools requested by the model. To execute tools and feed the results back to the model automatically, use an [agent](./agent.md).
 
-See the [tool registration reference](https://astrbotdevs.github.io/astrbot-plugin-sdk/ref/tools/) for more signatures.
+## Define a tool class {#tool-class}
+
+Use `Tool` to keep the parameter schema and implementation together. Place this class before your plugin class and replace `tool=demo_miles_to_km` in the registration example with `tool=MilesToKm()`.
+
+```python
+from astrbot_plugin.tools import Tool, ToolParam
+
+
+class MilesToKm(Tool):
+    name = "demo_miles_to_km"
+    description = "Convert miles to kilometers."
+    params = (ToolParam(name="miles", type="number", description="Distance in miles"),)
+
+    async def call(self, miles: float) -> float:
+        return miles * 1.609344
+```
+
+Omit `params` to infer the schema from `call()` annotations. Supported types are `str`, `int`, `float`, and `bool`. Parameters with defaults are optional. To use it only with an [independent agent](./agent.md#build-agent), pass `tools=[MilesToKm()]` without registering it globally.

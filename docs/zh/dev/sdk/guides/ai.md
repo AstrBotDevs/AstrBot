@@ -1,10 +1,6 @@
 # AI
 
-如果只需要根据一次输入生成答案，用 `self.context.models.chat()`。如果希望模型继续上次的对话、调用工具并根据结果继续推理，用 [Agent](./ai/agent.md)。
-
-## 写一个术语解释指令
-
-先在 AstrBot 中配置聊天模型。新建插件目录 `data/plugins/astrbot_plugin_glossary/`，放入下面两个文件。
+<!--@include: ../../_shared/ai.md#glossary-->
 
 在 `metadata.yaml` 中声明聊天权限。这里使用 `required`，未获得授权时插件不会加载。
 
@@ -16,19 +12,19 @@ author: demo
 version: 1.0.0
 runtime:
   api: sdk
-  entrypoint: main:Main
+  entrypoint: main:GlossaryPlugin
 capabilities:
   required:
     - id: models.chat
 ```
 
-在 `main.py` 中将指令参数交给模型，直接返回文本即可回复用户。
+在 `main.py` 中将指令参数交给模型，直接返回文本即可回复用户，无需申请 `message.send`。
 
 ```python
 from astrbot_plugin import Star, on
 
 
-class Main(Star):
+class GlossaryPlugin(Star):
     @on.command("glossary")
     async def explain(self, term: str) -> str:
         reply = await self.context.models.chat(
@@ -38,9 +34,7 @@ class Main(Star):
         return reply.content or "模型没有返回文本。"
 ```
 
-重载插件，发送 `/glossary API`。插件会把 `API` 作为输入，使用当前会话选择的聊天模型生成一句解释。指令直接返回回复，无需申请 `message.send`。
-
-## 按任务选择接口
+<!--@include: ../../_shared/ai.md#try-it-->
 
 | 要完成的任务 | 接口或资源 | 所需权限 |
 | --- | --- | --- |
@@ -51,4 +45,4 @@ class Main(Star):
 | [读取或更新对话](./ai/conversations.md) | `conversations` | `conversation.read`、`conversation.write` 分别授权 |
 | [查询会话使用的人格](./ai/other.md) | `personas` | `persona.read` |
 
-表中的服务都从 `self.context` 访问。后续各页只列出相关的 `capabilities` 片段。尝试另一页的示例时，可以保留上述插件目录和 `main:Main` 入口，替换权限声明和 `main.py`，然后重载插件。
+表中的服务都从 `self.context` 访问。后续各页只列出相关的 `capabilities` 片段。尝试另一页的示例时，可以保留上述插件目录和 `main:GlossaryPlugin` 入口，替换权限声明和 `main.py`，然后重载插件。

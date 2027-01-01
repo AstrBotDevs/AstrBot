@@ -1,17 +1,12 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useData } from 'vitepress'
 
 defineProps({ api: { type: String, required: true } })
 const emit = defineEmits(['select'])
-const { lang, page } = useData()
+const { lang } = useData()
 const zh = computed(() => lang.value.startsWith('zh'))
 const expanded = ref(true)
-const help = ref(false)
-
-watch(page, () => {
-  help.value = false
-})
 </script>
 
 <template>
@@ -41,30 +36,16 @@ watch(page, () => {
         <button type="button" :aria-pressed="api === 'sdk'" @click="emit('select', 'sdk')">
           SDK
         </button>
-        <button
-          type="button"
+        <a
           class="help"
-          :aria-label="zh ? '如何选择插件 API' : 'Which plugin API should I use?'"
-          :aria-expanded="help"
-          @click="help = !help"
+          :href="`${zh ? '' : '/en'}/dev/${api}/introduction.html#api-preference`"
+          :aria-label="zh ? 'In-Process 和 SDK 插件的区别' : 'How do In-Process and SDK plugins differ?'"
         >
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20">
             <circle cx="10" cy="10" r="8" />
             <path d="M7.8 7.5a2.25 2.25 0 1 1 3.5 1.9q-1.3.8-1.3 2M10 14h.01" />
           </svg>
-        </button>
-      </div>
-      <div v-if="help" class="explanation">
-        <template v-if="zh">
-          <p><b>SDK</b>（预览）使用 <code>astrbot_plugin</code>，需要支持 SDK Bridge 的 AstrBot。</p>
-          <p><b>In-Process</b> 使用 <code>astrbot.api</code>，插件在 Core 进程内运行。</p>
-          <p>切换只影响文档，不会更改插件的运行方式。</p>
-        </template>
-        <template v-else>
-          <p><b>SDK</b> (preview) uses <code>astrbot_plugin</code> and requires an AstrBot build with the SDK Bridge.</p>
-          <p><b>In-Process</b> uses <code>astrbot.api</code> inside the Core process.</p>
-          <p>This changes the guide only. Your plugin keeps its runtime.</p>
-        </template>
+        </a>
       </div>
     </div>
   </section>
@@ -80,11 +61,11 @@ watch(page, () => {
   font-weight: 600;
 }
 
-button {
+button, .help {
   border-radius: 5px;
 }
 
-button:focus-visible {
+button:focus-visible, .help:focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }
@@ -133,7 +114,7 @@ svg {
   min-height: 44px;
 }
 
-.controls button {
+.controls button, .help {
   height: 36px;
   white-space: nowrap;
   font-weight: inherit;
@@ -184,17 +165,6 @@ svg {
 
 [aria-checked="true"] .thumb::before {
   transform: translateX(16px);
-}
-
-.explanation {
-  padding: 0 12px 12px;
-  color: var(--vp-c-text-2);
-  overflow-wrap: anywhere;
-  font-weight: 400;
-}
-
-.explanation p + p {
-  margin-top: 8px;
 }
 
 @media (prefers-reduced-motion: no-preference) {

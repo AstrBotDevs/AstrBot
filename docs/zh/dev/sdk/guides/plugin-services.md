@@ -1,8 +1,6 @@
-# 插件间服务调用
+# 插件间服务调用 <Badge type="warning" text="beta" />
 
-把价格查询放在一个插件里，另一个插件就可以在 `/price tea` 命令中调用它。下面创建两个独立的插件，各自有一份 `metadata.yaml` 和一个 `main.py`。
-
-## 发布服务
+<!--@include: ../../_shared/plugin-services.md#intro-->
 
 在 `astrbot_plugin_catalog/metadata.yaml` 中申请 `service.provide`。宿主使用小写的 `author/name` 标识提供方，本例是 `acme/astrbot_plugin_catalog`。
 
@@ -20,7 +18,7 @@ capabilities:
     - id: service.provide
 ```
 
-在 `astrbot_plugin_catalog/main.py` 中用 `@service_contract("lookup")` 指定服务 ID，并在启动时发布协议与实现。协议中声明的每个方法都需要有对应的异步实现。
+<!--@include: ../../_shared/plugin-services.md#contract-->
 
 ```python
 from typing import Protocol
@@ -30,7 +28,11 @@ from astrbot_plugin import Star, lifecycle, service_contract
 
 @service_contract("lookup")
 class Lookup(Protocol):
-    async def price(self, item: str) -> int | None: ...
+    """Look up prices in the catalog."""
+
+    async def price(self, item: str) -> int | None:
+        """Return the unit price for an item, or None for an unknown item."""
+        ...
 
 
 class Main(Star):
@@ -42,7 +44,7 @@ class Main(Star):
         return {"tea": 3, "coffee": 4}.get(item)
 ```
 
-## 从另一个插件查询
+<!--@include: ../../_shared/plugin-services.md#consume-->
 
 在 `astrbot_plugin_shop/metadata.yaml` 中申请 `service.call`。
 
@@ -79,17 +81,51 @@ class Main(Star):
         return event.plain_result("Unknown item." if value is None else str(value))
 ```
 
-加载两个插件并授权后，发送 `/price tea` 应收到 `3`。停用提供方后再试，调用方会返回 `Catalog unavailable.`。
+<!--@include: ../../_shared/plugin-services.md#test-->
 
-## 处理服务重启和依赖
+SDK 中检查状态是异步调用，使用 `await self.context.service.probe("acme/astrbot_plugin_catalog", "lookup")`。
 
-提供方重启后，旧句柄会失效。示例每次处理命令时都重新获取句柄，并且同时捕获获取和调用期间的 `ServiceUnavailableError`。如果只想检查服务是否可用，可以调用 `await self.context.service.probe("acme/astrbot_plugin_catalog", "lookup")`，结果只代表检查当时的状态。
+<!--@include: ../../_shared/plugin-services.md#dependencies-->
 
-如果没有提供方时调用方也不应启动，才需要把以下硬依赖加到调用方的 `metadata.yaml` 顶层。启动阶段的 `require` 不会等待服务上线。
+```python
+from typing import TYPE_CHECKING
 
-```yaml
-dependencies:
-  acme/astrbot_plugin_catalog: ">=1,<2"
+from astrbot_plugin import ServiceRequirement, Star, lifecycle, on, requires_services
+
+if TYPE_CHECKING:
+    from catalog_contract import Lookup  # pyright: ignore[reportMissingModuleSource]
+
+
+@requires_services([
+    ServiceRequirement("_catalog", "acme/astrbot_plugin_catalog", "lookup"),
+])
+class PriceCache:
+    _catalog: "Lookup"
+    tea: int | None = None
+
+    async def on_services_ready(self) -> None:
+        self.tea = await self._catalog.price("tea")
+
+    async def on_services_lost(self) -> None:
+        self.tea = None
+
+
+class Main(Star):
+    @lifecycle.startup
+    async def start(self) -> None:
+        self.cache = PriceCache()
+        self.context.service.attach(self.cache)
+
+    @on.command("teaprice")
+    async def tea_price(self) -> str:
+        value = self.cache.tea
+        return "Catalog unavailable." if value is None else str(value)
 ```
 
-跨进程调用时请选择 SDK 支持的参数和返回值，例如字符串、数字或消息链。需要在服务恢复后自动重新绑定时，参阅[服务订阅示例](https://astrbotdevs.github.io/astrbot-plugin-sdk/ref/service/)。
+在 `@lifecycle.startup` 中用 `attach()` 挂载组件，保留消费方的 `service.call` 权限。
+
+验证自动绑定时，先去掉前面可选的 `dependencies` 声明，确保目录插件停用时，商店插件仍能运行。重载两个插件后发送 `/teaprice`，应收到 `3`。停用目录插件，再次发送会收到 `Catalog unavailable.`。重新启用目录插件，等服务就绪后再试，就会恢复为 `3`。整个过程无需重载商店插件。
+
+<!--@include: ../../_shared/plugin-services.md#types-->
+
+跨进程调用时请选择 SDK 支持的参数和返回值，例如字符串、数字或消息链。

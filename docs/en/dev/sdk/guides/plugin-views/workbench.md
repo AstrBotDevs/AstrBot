@@ -1,27 +1,12 @@
 # Workbench page
 
-Open a **Notes** tab in the ChatUI workbench. Users can view a note sent by a plugin or open the same page from the workbench **+** menu to see the current session ID.
-
-## Register both entry points {#launcher}
-
-Add the following fields to the top level of the [minimal example](../simple.md)'s `metadata.yaml`. To allow only message-based access, change `target` to `chat_workbench`.
-
-```yaml
-views:
-  - name: notes
-    target: chat_workbench_with_launcher
-    title: Notes
-```
-
-## Open a note from a command
-
-In `main.py`, return a named view. The tab uses `title` as its label and `text` as the fallback.
+<!--@include: ../../../_shared/plugin-views/workbench.md#notes-->
 
 ```python
 from astrbot_plugin import MessageEvent, Star, on
 
 
-class Main(Star):
+class HelloPlugin(Star):
     @on.command("notes")
     async def notes(self, event: MessageEvent):
         return event.view_result(
@@ -32,39 +17,32 @@ class Main(Star):
         )
 ```
 
-## Detect how the page opened
+::: details Open a read-only preview from a tool
 
-Create `views/notes/index.html`.
+Request `llm.tool.register` to [register a tool](../ai/tools.md) and keep the `main:HelloPlugin` entry point. Check `call.event` first because a tool may run outside a message handler.
 
-```html
-<!doctype html>
-<html lang="en">
-  <head><meta charset="utf-8"><title>Notes</title></head>
-  <body>
-    <pre id="content"></pre>
-    <script type="module" src="./app.js"></script>
-  </body>
-</html>
+<!--@include: ../../../_shared/plugin-views/workbench.md#preview-->
+
+```python
+from astrbot_plugin import Star, on
+from astrbot_plugin.tools import ToolCallContext
+
+
+class HelloPlugin(Star):
+    @on.tool(name="open_preview", description="Open a preview in the workbench.")
+    async def open_preview(self, call: ToolCallContext):
+        if call.event is None:
+            return "Open this tool in a chat session."
+        return call.event.view_result(
+            name="preview",
+            title="Notes",
+            data={"content": "Notes to review."},
+            text="Opened notes in the workbench.",
+        )
 ```
 
-Save the following as `views/notes/app.js`. Both entry points use the same `target`. Check `context.view` to see whether a message snapshot is present.
+<!--@include: ../../../_shared/plugin-views/workbench.md#preview-ui-->
 
-```js
-const bridge = window.AstrBotPluginView
-const context = await bridge.ready()
-const content = document.querySelector("#content")
+:::
 
-if (context.view) {
-  bridge.view.subscribe(({ data }) => {
-    content.textContent = data.content
-  })
-} else {
-  bridge.onContext(({ sessionId }) => {
-    content.textContent = sessionId ? "Session: " + sessionId : "No active session"
-  })
-}
-```
-
-Reload the plugin and send `/notes` in ChatUI. The workbench should display `Review the draft.`. Then select **Notes** from the **+** menu to see the current session ID. With no active session, `sessionId` is `null`.
-
-Use [`view.action`](./chat-message.md) for a view created by a message. A view opened from **+** can use [Web APIs](./web-api.md). In response to a user click, it can also call `bridge.chat.fill(text)` to fill the draft or `bridge.chat.send(text)` to send directly. Before serving session data, verify ownership using the signed-in identity. A client-supplied session ID proves no ownership.
+<!--@include: ../../../_shared/plugin-views/workbench.md#frontend-->

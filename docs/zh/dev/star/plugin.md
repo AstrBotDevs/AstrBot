@@ -6,5 +6,5 @@ lastUpdated: false
 ---
 
 ::: warning 文档已迁移
-请前往 [AstrBot 插件开发指南](./plugin-new.md)。
+请前往 [AstrBot 插件开发指南](./introduction.md)。
 :::

@@ -1,10 +1,6 @@
 # AI
 
-Use `self.context.models.chat()` for a single answer based on the input you supply. Use an [agent](./ai/agent.md) to continue a conversation or to execute tools and use their results.
-
-## Build a glossary command
-
-Configure a chat model in AstrBot. Create `data/plugins/astrbot_plugin_glossary/` and add the following two files.
+<!--@include: ../../_shared/ai.md#glossary-->
 
 Declare the chat capability in `metadata.yaml`. Listing it under `required` means the plugin will only load if AstrBot grants it.
 
@@ -16,19 +12,19 @@ author: demo
 version: 1.0.0
 runtime:
   api: sdk
-  entrypoint: main:Main
+  entrypoint: main:GlossaryPlugin
 capabilities:
   required:
     - id: models.chat
 ```
 
-In `main.py`, pass the command argument to the model and return the answer as text.
+In `main.py`, pass the command argument to the model and return the answer as text. Returning a reply from a command needs no `message.send` capability.
 
 ```python
 from astrbot_plugin import Star, on
 
 
-class Main(Star):
+class GlossaryPlugin(Star):
     @on.command("glossary")
     async def explain(self, term: str) -> str:
         reply = await self.context.models.chat(
@@ -38,9 +34,7 @@ class Main(Star):
         return reply.content or "The model returned no text."
 ```
 
-Reload the plugin and send `/glossary API`. The plugin sends `API` to the chat model selected for this session and asks for a one-sentence explanation. Returning a reply from a command requires no `message.send` capability.
-
-## Choose an API by task
+<!--@include: ../../_shared/ai.md#try-it-->
 
 | Task | API or resource | Capability |
 | --- | --- | --- |
@@ -51,4 +45,4 @@ Reload the plugin and send `/glossary API`. The plugin sends `API` to the chat m
 | [Read or update conversations](./ai/conversations.md) | `conversations` | Separate grants for `conversation.read` and `conversation.write` |
 | [Look up the session persona](./ai/other.md) | `personas` | `persona.read` |
 
-Access these services through `self.context`. The following guides show only the relevant `capabilities` section. To try another example, keep the same directory and `main:Main` entry point, replace the capability declaration and `main.py`, then reload the plugin.
+Access these services through `self.context`. The following guides show only the relevant `capabilities` section. To try another example, keep the same directory and `main:GlossaryPlugin` entry point, replace the capability declaration and `main.py`, then reload the plugin.

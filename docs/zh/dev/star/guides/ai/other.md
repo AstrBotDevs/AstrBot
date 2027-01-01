@@ -1,4 +1,33 @@
-# 其他
+# 人格
+
+<!--@include: ../../../_shared/ai/other.md#intro-->
+
+用以下代码替换[术语解释插件](../ai.md)的 `main.py`，重载后发送 `/mypersona`。
+
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class GlossaryPlugin(Star):
+    @filter.command("mypersona")
+    async def my_persona(self, event: AstrMessageEvent):
+        personas = self.context.persona_manager
+        _, selected, webchat_default = await personas.resolve_selected_persona(
+            umo=event.unified_msg_origin,
+            platform_name=event.get_platform_name(),
+        )
+        if selected is not None:
+            yield event.plain_result(selected["name"])
+        elif webchat_default:
+            yield event.plain_result("正在使用 WebChat 的默认提示词。")
+        else:
+            yield event.plain_result("当前会话没有选中人格。")
+```
+
+<!--@include: ../../../_shared/ai/other.md#read-->
+
+通过 `self.context.persona_manager` 调用这些方法。
 
 ## 人格设定管理器
 
@@ -14,11 +43,11 @@ persona_mgr = self.context.persona_manager
 #### `get_persona`
 
 - __Usage__
-  获取根据人格 ID 获取人格数据。
+  根据人格 ID 读取数据。
 - __Arguments__
   - `persona_id: str` – 人格 ID
 - __Returns__
-  `Persona` – 人格数据，若不存在则返回 None
+  `Persona` – 指定的人格数据
 - __Raises__
   `ValueError` – 当不存在时抛出
 
@@ -64,7 +93,7 @@ persona_mgr = self.context.persona_manager
 - __Arguments__  
   - `persona_id: str` – 待删除的人格 ID
 - __Raises__  
-  `ValueError` – 若 `persona_id` 不存在
+  `ValueError` – 若 `persona_id` 不存在或目标为系统默认人格
 
 #### `get_default_persona_v3`
 
@@ -76,7 +105,7 @@ persona_mgr = self.context.persona_manager
 - __Returns__  
   `Personality` – v3 格式的默认人格对象
 
-::: details Persona / Personality 类型定义
+::: details Persona / Personality 主要字段
 
 ```py
 class Persona(SQLModel, table=True):
@@ -92,6 +121,7 @@ class Persona(SQLModel, table=True):
     system_prompt: str = Field(sa_type=Text, nullable=False)
     begin_dialogs: Optional[list] = Field(default=None, sa_type=JSON)
     """a list of strings, each representing a dialog to start with"""
+    skills: Optional[list] = Field(default=None, sa_type=JSON)
     tools: Optional[list] = Field(default=None, sa_type=JSON)
     """None means use ALL tools for default, empty list means no tools, otherwise a list of tool names."""
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -119,7 +149,8 @@ class Personality(TypedDict):
     begin_dialogs: list[str]
     mood_imitation_dialogs: list[str]
     """情感模拟对话预设。在 v4.0.0 版本及之后，已被废弃。"""
-    tools: list[str] | None
+    skills: list[str | dict] | None
+    tools: list[str | dict] | None
     """工具列表。None 表示使用所有工具，空列表表示不使用任何工具"""
 ```
 

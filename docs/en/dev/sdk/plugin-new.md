@@ -1,61 +1,91 @@
-# Build a plugin with the SDK
+# Getting started
 
-When someone sends `/hello`, greet them by name. This plugin needs just a Python file and a manifest.
+<!--@include: ../_shared/plugin-new.md#welcome-->
 
-::: tip Check your environment
-The SDK is in technical preview. Use **Python 3.12 or later** and an AstrBot build with the SDK Bridge. See the [test environment guide](https://astrbotdevs.github.io/astrbot-plugin-sdk/testing-guide/). If your existing plugin imports `astrbot.api`, switch to [In-Process](../star/plugin-new.md).
+You're reading the **AstrBot Plugin SDK guide**. We recommend the SDK for new plugins on AstrBot 4.31 and later. SDK plugins run in a separate process from Core. You'll use Astr CLI (`astr`) to create and test a plugin.
+
+## Create a plugin {#create}
+
+Prepare an AstrBot test instance with SDK support, Astr CLI, Python 3.12 or later and uv. If needed, install Python and uv with `astr component install python` and `astr component install uv`.
+
+Replace `zhangsan` with your author name. You can also run `astr dev plugin init` to enter the project and author names interactively and select the `command` preset.
+
+```sh
+astr dev plugin init hello --yes --preset command --author zhangsan
+cd astrbot-plugin-hello
+```
+
+::: details Other presets
+| `--preset` | Generated example | Extra permission |
+| --- | --- | --- |
+| `command` (default) | Greet the sender on `/hello` | None |
+| `tool` | Register a `roll_dice` tool | `llm.tool.register` |
+| `hook` | Log model information on a model request | `llm.observe` |
+| `minimal` | A minimal loadable `Star` subclass | None |
 :::
 
-## Create a plugin
-
-Create `data/plugins/astrbot_plugin_hello/` under your AstrBot installation and add these two files.
+The command creates a project under the current directory. During development, you can keep it outside the AstrBot installation.
 
 ```text
-astrbot_plugin_hello/
+astrbot-plugin-hello/
 ├── main.py
-└── metadata.yaml
+├── metadata.yaml
+├── pyproject.toml
+├── README.md
+└── .gitignore
 ```
 
-### Register a command
+## Fill in plugin metadata {#plugin-metadata}
 
-In `main.py`, use `@on.command("hello")` to register a command. Its handler receives a `MessageEvent` and yields a text reply.
-
-```python
-from astrbot_plugin import MessageEvent, Star, on
-
-
-class Main(Star):
-    @on.command("hello")
-    async def hello(self, event: MessageEvent):
-        yield event.plain_result(f"Hello, {event.message.sender.name}!")
-```
-
-### Declare the entry point {#plugin-metadata}
-
-Set the runtime and entry point in `metadata.yaml`. Replace `author` with your own name.
+Open the generated `metadata.yaml`. AstrBot recognizes an SDK plugin by `schema_version: 2` and `runtime.api: sdk`. The entry point `main:HelloPlugin` refers to the `HelloPlugin` class in `main.py`. Update it if you rename the file or the class.
 
 ```yaml
 schema_version: 2
 name: astrbot_plugin_hello
-author: AstrBot
-version: 1.0.0
-desc: Greet the sender by name
+desc: "An AstrBot plugin for hello"
+author: "zhangsan"
+version: "0.1.0"
+
 runtime:
   api: sdk
-  entrypoint: main:Main
+  entrypoint: main:HelloPlugin
+
+capabilities: {}
 ```
 
-AstrBot recognizes an SDK plugin by both `schema_version: 2` and `runtime.api: sdk`. The Runner reads `main:Main` and loads the `Main` class from `main.py`. Update this entry point if you rename either one.
+This command needs no extra permissions. See [Plugin metadata](./guides/plugin-metadata.md) for the full structure and permission declarations.
 
-## Check the reply
+## Register a command {#command}
 
-Reload the plugin in the WebUI or restart AstrBot. Send `/hello` in WebChat. If your nickname is Moon, you should receive `Hello, Moon!`.
+The template already registers `/hello` in `main.py`. The `event` argument carries the current message, and `plain_result` creates a text reply.
 
-If you get no reply, check that the plugin is enabled and inspect the loading logs for the entry point and Runner version. The Runner has its own Python environment. Declare third-party dependencies in the plugin's [`pyproject.toml`](https://astrbotdevs.github.io/astrbot-plugin-sdk/metadata-v2/#选择-sdk-包版本).
+<!--@include: ../_shared/plugin-new.md#hello-sdk-->
 
-## Next steps
+## Run and debug {#run}
 
-- [Minimal example](./guides/simple.md) explains the event, plugin context and permissions.
-- [Listen to events](./guides/listen-message-event.md) and [send messages](./guides/send-message.md) to handle arguments and different reply formats.
-- [Work with AI](./guides/ai.md) to generate text, register tools and manage conversations.
-- Browse the [SDK API reference](https://astrbotdevs.github.io/astrbot-plugin-sdk/ref/) for signatures, parameters and examples generated from source.
+From the plugin directory, use `check` to inspect metadata, the entry point, decorators, permissions and dependencies without executing the plugin. Once the checks pass, start the local Runner with `run`.
+
+```sh
+astr dev plugin check
+astr dev plugin run
+```
+
+1. When you see `listening at ws://127.0.0.1:6196`, keep the terminal running.
+2. In the WebUI of an AstrBot instance running on the same machine, open **Plugins**, click **+** and select **Remote Plugin**.
+3. Enter `ws://127.0.0.1:6196` under **Forward connection**, connect and confirm the requested permissions.
+
+<!--@include: ../_shared/plugin-new.md#check-->
+
+After editing code, press `Ctrl+C` to stop the Runner and run `astr dev plugin run` again. Use just one installation per plugin ID on each instance to avoid loading a local copy alongside a remote Runner.
+
+::: details Ports, authentication and managed instances
+- Use `--port 6200` to change the port and update the WebUI connection address to match.
+- For authentication, set `ASTRBOT_RUNNER_TOKEN` before starting the Runner and enter the same token in Core.
+- Find the instance ID with `astr instance list`. Pass `--instance <id>` and follow the prompts to register the plugin, grant permissions and restart the managed instance.
+:::
+
+## Python dependencies {#python-dependencies}
+
+List third-party packages in `project.dependencies` in `pyproject.toml`. The `run` command installs them in an isolated virtual environment and runs your plugin there. To build a ZIP archive, see [Publish a plugin](./plugin-publish.md#package).
+
+<!--@include: ../_shared/plugin-new.md#next-->

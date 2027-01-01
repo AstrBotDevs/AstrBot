@@ -12,7 +12,7 @@ import { useCloseSidebarOnEscape, useSidebar } from 'vitepress/dist/client/theme
 import NavigationProgress from './NavigationProgress.vue'
 import SectionTabs from './SectionTabs.vue'
 import PluginApiPreference from './PluginApiPreference.vue'
-import { pluginSidebar } from '../../pluginGuides.mjs'
+import { movedEventSections, pluginSidebar } from '../../pluginGuides.mjs'
 
 const {
   isOpen: isSidebarOpen,
@@ -42,6 +42,21 @@ onMounted(() => {
   } catch {
     // Storage can be disabled. Routing still works.
   }
+  if (guide.value && /\/plugin-new(?:\.html)?$/.test(route.path) &&
+      ['#api-preference', '#why-sdk', '#runtime-architecture'].includes(location.hash)) {
+    location.replace(`introduction.html${location.search}${location.hash}`)
+    return
+  }
+  if (guide.value && /\/guides\/listen-message-event(?:\.html)?$/.test(route.path) && location.hash) {
+    const fragment = location.hash.slice(1)
+    const target = Object.keys(movedEventSections).find(key =>
+      movedEventSections[key].some(anchor => encodeURIComponent(anchor) === fragment)
+    )
+    if (target) {
+      const [page, section] = target.split('#')
+      location.replace(`${page}.html${location.search}#${section}`)
+    }
+  }
 })
 
 provide(dataSymbol, {
@@ -62,11 +77,21 @@ async function selectApi(next) {
   if (next === guide.value) return
   const target = route.path.replace(/\/dev\/(sdk|star)\//, `/dev/${next}/`)
   const { hash, search } = location
+  // A reader scrolling through a long reference may never click an anchor.
+  const section = !hash && window.scrollY > 0
+    ? [...document.querySelectorAll('.vp-doc :is(h2,h3,h4)[id]')]
+        .findLast(heading => heading.getBoundingClientRect().top <= data.site.value.scrollOffset)
+    : null
+  const top = section?.getBoundingClientRect().top
   await router.go(target + search + hash)
+  await nextTick()
+  if (section && guide.value === next) {
+    const match = document.getElementById(section.id)
+    if (match) window.scrollBy(0, match.getBoundingClientRect().top - top)
+  }
   if (!hash || location.hash !== hash) return
 
   // Keep common sections, but don't share a fragment missing from this guide.
-  await nextTick()
   try {
     if (document.getElementById(decodeURIComponent(hash.slice(1)))) return
   } catch {

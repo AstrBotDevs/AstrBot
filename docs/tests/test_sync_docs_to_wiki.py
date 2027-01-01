@@ -410,6 +410,36 @@ class SyncDocsHelpersTest(unittest.TestCase):
                 (wiki_root / "zh-index.md").read_text(encoding="utf-8"),
             )
 
+    def test_shared_guide_sections_use_the_consuming_pages_links(self):
+        module = load_sync_module()
+        with TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "docs"
+            wiki = Path(temp_dir) / "wiki"
+            shared = source / "zh/dev/_shared"
+            shared.mkdir(parents=True)
+            (shared / "guide.md").write_text(
+                "Before\n<!-- #region intro -->\n[Next](./next.md)\n"
+                "<!-- #endregion intro -->\nAfter\n",
+                encoding="utf-8",
+            )
+            for api in ("star", "sdk"):
+                guides = shared.parent / api / "guides"
+                guides.mkdir(parents=True)
+                (guides / "start.md").write_text(
+                    "# Start\n\n<!--@include: ../../_shared/guide.md#intro-->\n",
+                    encoding="utf-8",
+                )
+                (guides / "next.md").write_text("# Next\n", encoding="utf-8")
+
+            module.sync_docs_to_wiki(source_root=source, wiki_root=wiki)
+            self.assertFalse((wiki / "zh-dev-_shared-guide.md").exists())
+            for api in ("star", "sdk"):
+                page = wiki / f"zh-dev-{api}-guides-start.md"
+                self.assertEqual(
+                    page.read_text(encoding="utf-8"),
+                    f"# Start\n\n[Next](zh-dev-{api}-guides-next)\n",
+                )
+
     def test_sync_preserves_unknown_wiki_pages(self):
         module = load_sync_module()
 

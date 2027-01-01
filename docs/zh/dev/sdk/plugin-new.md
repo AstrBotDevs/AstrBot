@@ -1,61 +1,93 @@
-# 用 SDK 开发插件
+# 开始
 
-收到 `/hello` 时，用发送者的昵称回复一声问候。这个插件只需要一个 Python 文件和一份插件清单。
+<!--@include: ../_shared/plugin-new.md#welcome-->
 
-::: tip 先确认运行环境
-SDK 仍处于技术预览阶段。请使用 **Python 3.12 或更高版本**，按[测试环境指南](https://astrbotdevs.github.io/astrbot-plugin-sdk/testing-guide/)准备支持 SDK Bridge 的 AstrBot。如果现有插件导入的是 `astrbot.api`，请切换到 [In-Process](../star/plugin-new.md)。
+你正在阅读 **AstrBot Plugin SDK 开发指南**。从 AstrBot 4.31 开始，我们推荐使用 SDK 开发新插件。SDK 插件在独立于 AstrBot Core 的进程中运行。本页会用 Astr CLI（`astr`）创建和调试插件。
+
+## 创建插件 {#create}
+
+请先准备一个支持 SDK 的 AstrBot 测试实例，并安装 Astr CLI、Python 3.12 或更高版本和 uv。如果你还没有安装 Python 或 uv，可以用 `astr component install python` 和 `astr component install uv` 安装。
+
+我们先用 `command` 预设创建一个名为 `hello` 的插件。打开终端，进入你平时存放项目的目录，运行下面的命令。记得把 `zhangsan` 换成你的名字。
+
+```sh
+astr dev plugin init hello --yes --preset command --author zhangsan
+cd astrbot-plugin-hello
+```
+
+如果你更喜欢一步步填写，也可以直接运行 `astr dev plugin init`，跟着提示选择项目名称、作者和预设。
+
+::: details 还有哪些预设可以选？
+| `--preset` | 生成的示例 | 额外权限 |
+| --- | --- | --- |
+| `command`（默认） | 发送 `/hello` 获得问候 | 无 |
+| `tool` | 注册 `roll_dice` 掷骰子工具 | `llm.tool.register` |
+| `hook` | 在模型请求时记录模型信息 | `llm.observe` |
+| `minimal` | 一个可加载的最小 `Star` 子类 | 无 |
 :::
 
-## 创建插件
-
-在 AstrBot 安装目录下创建 `data/plugins/astrbot_plugin_hello/`，将下面两个文件放进去。
+打开刚刚创建的 `astrbot-plugin-hello` 目录，你会看到下面这些文件。开发时，这个目录可以放在 AstrBot 安装目录之外。
 
 ```text
-astrbot_plugin_hello/
+astrbot-plugin-hello/
 ├── main.py
-└── metadata.yaml
+├── metadata.yaml
+├── pyproject.toml
+├── README.md
+└── .gitignore
 ```
 
-### 注册指令
+## 填写插件元数据 {#plugin-metadata}
 
-在 `main.py` 中，用 `@on.command("hello")` 注册指令。处理器收到 `MessageEvent` 后，用 `yield` 返回文本回复。
-
-```python
-from astrbot_plugin import MessageEvent, Star, on
-
-
-class Main(Star):
-    @on.command("hello")
-    async def hello(self, event: MessageEvent):
-        yield event.plain_result(f"Hello, {event.message.sender.name}!")
-```
-
-### 声明入口 {#plugin-metadata}
-
-在 `metadata.yaml` 中指定运行方式和插件入口。将 `author` 换成自己的名字。
+打开脚手架生成的 `metadata.yaml`。`schema_version: 2` 和 `runtime.api: sdk` 声明这是 SDK 插件。`main:HelloPlugin` 指向 `main.py` 中的 `HelloPlugin` 类。修改文件名或类名时，记得同步修改入口。
 
 ```yaml
 schema_version: 2
 name: astrbot_plugin_hello
-author: AstrBot
-version: 1.0.0
-desc: 按昵称向发送者问好
+desc: "An AstrBot plugin for hello"
+author: "zhangsan"
+version: "0.1.0"
+
 runtime:
   api: sdk
-  entrypoint: main:Main
+  entrypoint: main:HelloPlugin
+
+capabilities: {}
 ```
 
-AstrBot 通过 `schema_version: 2` 和 `runtime.api: sdk` 识别 SDK 插件。Runner 按照 `main:Main` 从 `main.py` 加载 `Main` 类。若改了文件名或类名，记得同步更新入口。
+这次我们只需要回复指令，保留脚手架生成的 `capabilities: {}` 就可以了。等你需要申请权限或填写其他字段时，可以查阅[插件元数据](./guides/plugin-metadata.md)。
 
-## 验证第一条回复
+## 注册指令 {#command}
 
-在 WebUI 中重载插件，或重启 AstrBot。打开 WebChat，发送 `/hello`。如果你的昵称是 Moon，就会收到 `Hello, Moon!`。
+接下来，打开 `main.py`。模板已经帮你注册了 `/hello` 指令。`event` 携带当前消息的信息，`plain_result` 生成文本回复。
 
-收不到回复时，先检查插件是否启用，再核对加载日志中的入口和 Runner 版本。插件运行环境与 Core 分开，第三方依赖需要在插件自己的 [`pyproject.toml`](https://astrbotdevs.github.io/astrbot-plugin-sdk/metadata-v2/#选择-sdk-包版本) 中声明。
+<!--@include: ../_shared/plugin-new.md#hello-sdk-->
 
-## 继续开发
+## 运行和调试 {#run}
 
-- [理解最小实例](./guides/simple.md) · 认识消息事件、插件上下文和权限。
-- [接收消息](./guides/listen-message-event.md)和[发送消息](./guides/send-message.md) · 给指令添加参数，构造不同类型的回复。
-- [调用模型与智能体](./guides/ai.md) · 生成文本、注册工具、管理对话。
-- [SDK API 参考](https://astrbotdevs.github.io/astrbot-plugin-sdk/ref/) · 查阅从源码生成的签名、参数和示例。
+在插件目录中先运行静态检查。`check` 会检查元数据、入口、装饰器、权限和依赖声明，不会执行插件代码。通过后用 `run` 启动本地 Runner。
+
+```sh
+astr dev plugin check
+astr dev plugin run
+```
+
+1. 看到 `listening at ws://127.0.0.1:6196` 后保持终端运行。
+2. 打开同一台机器上 AstrBot WebUI 的**插件**页，点击右下角的 **+**，选择**远程插件**。
+3. 在**正向连接**中填入 `ws://127.0.0.1:6196`，连接并确认申请的权限。
+
+<!--@include: ../_shared/plugin-new.md#check-->
+
+修改代码后，按 `Ctrl+C` 停止 Runner，再运行 `astr dev plugin run`。同一实例中，同一个插件 ID 只保留一份安装，避免同时加载本地插件和远程 Runner。
+
+::: details 端口、认证和托管实例
+- 使用 `--port 6200` 更换端口，同时修改 WebUI 中的连接地址。
+- 如需连接认证，在运行前设置环境变量 `ASTRBOT_RUNNER_TOKEN`，在 Core 中填写相同的令牌。
+- 使用 `astr instance list` 查找实例 ID。传入 `--instance <id>` 后，按提示完成托管实例的插件注册、授权和重启。
+:::
+
+## Python 依赖 {#python-dependencies}
+
+将第三方包写入 `pyproject.toml` 的 `project.dependencies` 列表。`run` 在独立的虚拟环境中安装依赖并启动插件。需要生成 ZIP 时，按[发布插件](./plugin-publish.md#package)中的步骤检查并打包。
+
+<!--@include: ../_shared/plugin-new.md#next-->

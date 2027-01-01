@@ -1,8 +1,6 @@
-# Inter-plugin service calls
+# Inter-plugin service calls <Badge type="warning" text="beta" />
 
-Put a price lookup in one plugin and call it from another plugin's `/price tea` command. Create two separate plugins, each with its own `metadata.yaml` and `main.py`.
-
-## Publish a service
+<!--@include: ../../_shared/plugin-services.md#intro-->
 
 Request `service.provide` in `astrbot_plugin_catalog/metadata.yaml`. The host identifies the provider by its lowercase `author/name`, here `acme/astrbot_plugin_catalog`.
 
@@ -20,7 +18,7 @@ capabilities:
     - id: service.provide
 ```
 
-In `astrbot_plugin_catalog/main.py`, set the service ID with `@service_contract("lookup")` and publish the contract and implementation at startup. Each method in the protocol needs a matching async implementation.
+<!--@include: ../../_shared/plugin-services.md#contract-->
 
 ```python
 from typing import Protocol
@@ -30,7 +28,11 @@ from astrbot_plugin import Star, lifecycle, service_contract
 
 @service_contract("lookup")
 class Lookup(Protocol):
-    async def price(self, item: str) -> int | None: ...
+    """Look up prices in the catalog."""
+
+    async def price(self, item: str) -> int | None:
+        """Return the unit price for an item, or None for an unknown item."""
+        ...
 
 
 class Main(Star):
@@ -42,7 +44,7 @@ class Main(Star):
         return {"tea": 3, "coffee": 4}.get(item)
 ```
 
-## Query from a second plugin
+<!--@include: ../../_shared/plugin-services.md#consume-->
 
 Request `service.call` in `astrbot_plugin_shop/metadata.yaml`.
 
@@ -79,17 +81,51 @@ class Main(Star):
         return event.plain_result("Unknown item." if value is None else str(value))
 ```
 
-Load both plugins and grant the permissions. Sending `/price tea` should return `3`. Disable the provider and try again to see `Catalog unavailable.`.
+<!--@include: ../../_shared/plugin-services.md#test-->
 
-## Handle restarts and dependencies
+The SDK checks availability asynchronously with `await self.context.service.probe("acme/astrbot_plugin_catalog", "lookup")`.
 
-When the provider restarts, existing handles expire. The example acquires a fresh handle for each command and catches `ServiceUnavailableError` during both acquisition and invocation. To check current availability, use `await self.context.service.probe("acme/astrbot_plugin_catalog", "lookup")`. Availability can change before your next call.
+<!--@include: ../../_shared/plugin-services.md#dependencies-->
 
-If the consumer must not start without the provider, add this required dependency at the top level of the consumer's `metadata.yaml`. During startup, `require` does not wait for a service to appear.
+```python
+from typing import TYPE_CHECKING
 
-```yaml
-dependencies:
-  acme/astrbot_plugin_catalog: ">=1,<2"
+from astrbot_plugin import ServiceRequirement, Star, lifecycle, on, requires_services
+
+if TYPE_CHECKING:
+    from catalog_contract import Lookup  # pyright: ignore[reportMissingModuleSource]
+
+
+@requires_services([
+    ServiceRequirement("_catalog", "acme/astrbot_plugin_catalog", "lookup"),
+])
+class PriceCache:
+    _catalog: "Lookup"
+    tea: int | None = None
+
+    async def on_services_ready(self) -> None:
+        self.tea = await self._catalog.price("tea")
+
+    async def on_services_lost(self) -> None:
+        self.tea = None
+
+
+class Main(Star):
+    @lifecycle.startup
+    async def start(self) -> None:
+        self.cache = PriceCache()
+        self.context.service.attach(self.cache)
+
+    @on.command("teaprice")
+    async def tea_price(self) -> str:
+        value = self.cache.tea
+        return "Catalog unavailable." if value is None else str(value)
 ```
 
-Use SDK-supported values such as strings, numbers or message chains for arguments and return values that cross process boundaries. For automatic rebinding, see the [service subscription example](https://astrbotdevs.github.io/astrbot-plugin-sdk/ref/service/).
+Call `attach()` inside `@lifecycle.startup` and keep the consumer’s `service.call` capability.
+
+To test automatic rebinding, omit the optional `dependencies` entry so the shop can keep running while the catalog is disabled. Reload both plugins and send `/teaprice` to get `3`. Disable the catalog and try again to see `Catalog unavailable.`. Once the catalog is back online and ready, the same command returns `3` without reloading the shop.
+
+<!--@include: ../../_shared/plugin-services.md#types-->
+
+Use SDK-supported values such as strings, numbers, or message chains for arguments and results that cross process boundaries.
