@@ -556,42 +556,31 @@ class TestAstrBotImporter:
         assert importer.main_db is mock_main_db
         assert importer.kb_manager is mock_kb_manager
 
-    def test_validate_version_match(self):
-        """测试版本匹配验证"""
+    @pytest.mark.parametrize(
+        ("manifest", "error_match"),
+        [
+            ({"astrbot_version": VERSION}, None),
+            ({"astrbot_version": "0.0.1"}, "主版本不兼容"),
+            ({"astrbot_version": f"{_get_major_version(VERSION)}.999"}, None),
+            ({}, "缺少版本信息"),
+        ],
+        ids=[
+            "version-match",
+            "major-diff-rejected",
+            "minor-diff-allowed",
+            "missing-version",
+        ],
+    )
+    def test_validate_version(self, manifest, error_match):
+        """测试版本匹配、主版本不兼容、小版本不同与缺少版本信息。"""
         importer = AstrBotImporter(main_db=MagicMock())
 
-        manifest = {"astrbot_version": VERSION}
-        # 不应该抛出异常
-        importer._validate_version(manifest)
-
-    def test_validate_version_major_diff_rejected(self):
-        """测试主版本不同被拒绝"""
-        importer = AstrBotImporter(main_db=MagicMock())
-
-        # 使用一个明显不同的主版本
-        manifest = {"astrbot_version": "0.0.1"}
-        with pytest.raises(ValueError, match="主版本不兼容"):
+        if error_match is None:
+            # 不应该抛出异常；小版本不同仅警告
             importer._validate_version(manifest)
-
-    def test_validate_version_minor_diff_allowed(self):
-        """测试小版本不同被允许（仅警告）"""
-        importer = AstrBotImporter(main_db=MagicMock())
-
-        # 获取当前主版本
-        major_version = _get_major_version(VERSION)
-        # 构造一个同主版本但小版本不同的版本
-        minor_diff_version = f"{major_version}.999"
-        manifest = {"astrbot_version": minor_diff_version}
-        # 不应该抛出异常
-        importer._validate_version(manifest)
-
-    def test_validate_version_missing(self):
-        """测试缺少版本信息"""
-        importer = AstrBotImporter(main_db=MagicMock())
-
-        manifest = {}
-        with pytest.raises(ValueError, match="缺少版本信息"):
-            importer._validate_version(manifest)
+        else:
+            with pytest.raises(ValueError, match=error_match):
+                importer._validate_version(manifest)
 
     def test_convert_datetime_fields(self):
         """测试 datetime 字段转换"""
@@ -1414,10 +1403,6 @@ class TestVersionCompatibility:
 class TestModelMappings:
     """测试模型映射配置"""
 
-    def test_main_db_models_not_empty(self):
-        """测试主数据库模型映射非空"""
-        assert len(MAIN_DB_MODELS) > 0
-
     def test_all_main_db_models_have_a_backup_policy(self):
         """Require each main database table to be backed up or explicitly excluded."""
         models = {
@@ -1449,10 +1434,6 @@ class TestModelMappings:
         ]
         for table in expected_tables:
             assert table in MAIN_DB_MODELS, f"Missing table: {table}"
-
-    def test_kb_metadata_models_not_empty(self):
-        """测试知识库元数据模型映射非空"""
-        assert len(KB_METADATA_MODELS) > 0
 
     def test_kb_metadata_models_contain_expected_tables(self):
         """测试知识库元数据模型映射包含预期的表"""

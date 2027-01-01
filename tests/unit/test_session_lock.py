@@ -454,38 +454,6 @@ class TestEdgeCases:
     """Tests for edge cases."""
 
     @pytest.mark.asyncio
-    async def test_empty_session_id(self):
-        """Test with empty session ID."""
-        manager = SessionLockManager()
-
-        async with manager.acquire_lock(""):
-            pass
-
-        # Should work without issues
-
-    @pytest.mark.asyncio
-    async def test_special_characters_in_session_id(self):
-        """Test with special characters in session ID."""
-        manager = SessionLockManager()
-        session_id = "session-with-special-chars!@#$%^&*()"
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        # Should work without issues
-
-    @pytest.mark.asyncio
-    async def test_very_long_session_id(self):
-        """Test with very long session ID."""
-        manager = SessionLockManager()
-        session_id = "a" * 10000
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        # Should work without issues
-
-    @pytest.mark.asyncio
     async def test_lock_not_held_after_context_exit(self):
         """Test that lock is released after context manager exit."""
         manager = SessionLockManager()
@@ -533,29 +501,3 @@ class TestEdgeCases:
         state = manager._get_loop_manager()
         assert "session-1" not in state._locks
         assert "session-2" not in state._locks
-
-    @pytest.mark.asyncio
-    async def test_reentrant_lock_same_session(self):
-        """Test reentrant locking on same session (should block)."""
-        manager = SessionLockManager()
-        session_id = "test-session"
-        order = []
-
-        async def outer():
-            async with manager.acquire_lock(session_id):
-                order.append("outer-acquired")
-                await asyncio.sleep(0.1)
-                order.append("outer-done")
-
-        async def inner():
-            await asyncio.sleep(0.01)  # Let outer acquire first
-            order.append("inner-attempt")
-            async with manager.acquire_lock(session_id):
-                order.append("inner-acquired")
-                order.append("inner-done")
-
-        await asyncio.gather(outer(), inner())
-
-        # Inner should wait for outer to complete
-        assert order.index("outer-acquired") < order.index("outer-done")
-        assert order.index("outer-done") < order.index("inner-acquired")

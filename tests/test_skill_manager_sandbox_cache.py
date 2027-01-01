@@ -32,7 +32,38 @@ def _isolate_plugin_skills(monkeypatch, tmp_path: Path) -> None:
     )
 
 
-def test_list_skills_merges_local_and_sandbox_cache(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize(
+    (
+        "show_sandbox_path",
+        "local_cache_path",
+        "local_cache_description",
+        "sandbox_entry_first",
+    ),
+    [
+        pytest.param(
+            None,
+            "skills/custom-local/SKILL.md",
+            "should be ignored by local override",
+            True,
+            id="default",
+        ),
+        pytest.param(
+            False,
+            "/app/skills/custom-local/SKILL.md",
+            "cached description should be overridden",
+            False,
+            id="hide_sandbox_path",
+        ),
+    ],
+)
+def test_list_skills_merges_local_and_sandbox_cache(
+    monkeypatch,
+    tmp_path: Path,
+    show_sandbox_path,
+    local_cache_path,
+    local_cache_description,
+    sandbox_entry_first,
+):
     data_dir = tmp_path / "data"
     temp_dir = tmp_path / "temp"
     skills_root = tmp_path / "skills"
@@ -52,27 +83,36 @@ def test_list_skills_merges_local_and_sandbox_cache(monkeypatch, tmp_path: Path)
     mgr = SkillManager(skills_root=str(skills_root))
     _write_skill(skills_root, "custom-local", "local description")
 
+    sandbox_entry = {
+        "name": "python-sandbox",
+        "description": "ship built-in",
+        "path": "/app/skills/python-sandbox/SKILL.md",
+    }
+    local_entry = {
+        "name": "custom-local",
+        "description": local_cache_description,
+        "path": local_cache_path,
+    }
     mgr.set_sandbox_skills_cache(
-        [
-            {
-                "name": "python-sandbox",
-                "description": "ship built-in",
-                "path": "/app/skills/python-sandbox/SKILL.md",
-            },
-            {
-                "name": "custom-local",
-                "description": "should be ignored by local override",
-                "path": "skills/custom-local/SKILL.md",
-            },
-        ]
+        [sandbox_entry, local_entry]
+        if sandbox_entry_first
+        else [local_entry, sandbox_entry]
     )
 
-    skills = mgr.list_skills(runtime="sandbox")
+    list_kwargs = {"runtime": "sandbox"}
+    if show_sandbox_path is not None:
+        list_kwargs["show_sandbox_path"] = show_sandbox_path
+    skills = mgr.list_skills(**list_kwargs)
     by_name = {item.name: item for item in skills}
 
     assert sorted(by_name) == ["custom-local", "python-sandbox"]
     assert by_name["custom-local"].description == "local description"
-    assert by_name["custom-local"].path == "skills/custom-local/SKILL.md"
+    if show_sandbox_path is None:
+        assert by_name["custom-local"].path == "skills/custom-local/SKILL.md"
+    else:
+        local_skill_path = Path(by_name["custom-local"].path)
+        assert local_skill_path.is_relative_to(skills_root)
+        assert local_skill_path == skills_root / "custom-local" / "SKILL.md"
     assert by_name["python-sandbox"].description == "ship built-in"
     assert by_name["python-sandbox"].path == "/app/skills/python-sandbox/SKILL.md"
 
@@ -122,54 +162,6 @@ def test_sandbox_cached_skill_respects_active_and_display_path(
     active_skills = mgr.list_skills(runtime="sandbox", active_only=True)
     assert len(active_skills) == 1
     assert active_skills[0].name == "browser-automation"
-
-
-def test_sandbox_and_local_path_resolution_with_show_sandbox_path_false(
-    monkeypatch,
-    tmp_path: Path,
-):
-    data_dir = tmp_path / "data"
-    temp_dir = tmp_path / "temp"
-    skills_root = tmp_path / "skills"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    skills_root.mkdir(parents=True, exist_ok=True)
-
-    monkeypatch.setattr(
-        "astrbot.core.skills.skill_manager.get_astrbot_data_path",
-        lambda: str(data_dir),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.skills.skill_manager.get_astrbot_temp_path",
-        lambda: str(temp_dir),
-    )
-
-    mgr = SkillManager(skills_root=str(skills_root))
-    _write_skill(skills_root, "custom-local", "local description")
-    mgr.set_sandbox_skills_cache(
-        [
-            {
-                "name": "custom-local",
-                "description": "cached description should be overridden",
-                "path": "/app/skills/custom-local/SKILL.md",
-            },
-            {
-                "name": "python-sandbox",
-                "description": "ship built-in",
-                "path": "/app/skills/python-sandbox/SKILL.md",
-            },
-        ]
-    )
-
-    skills = mgr.list_skills(runtime="sandbox", show_sandbox_path=False)
-    by_name = {item.name: item for item in skills}
-
-    assert sorted(by_name) == ["custom-local", "python-sandbox"]
-    assert by_name["custom-local"].description == "local description"
-    local_skill_path = Path(by_name["custom-local"].path)
-    assert local_skill_path.is_relative_to(skills_root)
-    assert local_skill_path == skills_root / "custom-local" / "SKILL.md"
-    assert by_name["python-sandbox"].path == "/app/skills/python-sandbox/SKILL.md"
 
 
 def test_delete_skill_rejects_traversal(monkeypatch, tmp_path: Path):
