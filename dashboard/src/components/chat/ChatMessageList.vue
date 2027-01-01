@@ -2,8 +2,23 @@
   <div
     ref="listRoot"
     class="chat-message-list"
-    :class="[`variant-${variant}`, { 'is-dark': isDark }]"
+    :class="[
+      `variant-${variant}`,
+      { 'is-dark': isDark, 'has-work-details': hasOpenWorkDetails },
+    ]"
   >
+    <aside
+      v-if="workDetailsLayout === 'sidebar'"
+      v-show="hasOpenWorkDetails"
+      ref="workDetailsSidebar"
+      class="work-details-sidebar"
+      :aria-hidden="!hasOpenWorkDetails"
+      :aria-label="tm('settings.workDetailsLayout')"
+      tabindex="-1"
+      @keydown.esc.prevent.stop="closeSelectedWorkDetails"
+    >
+      <div :id="workDetailsTargetId" class="work-details-target" />
+    </aside>
     <div class="messages-list">
       <div
         v-for="(msg, msgIndex) in messages"
@@ -152,9 +167,23 @@
                 :blocks="renderBlocks(msg)"
                 :is-user="isUserMessage(msg)"
                 :is-streaming="isMessageStreaming(msg, msgIndex)"
+                :layout="workDetailsLayout"
+                :is-details-open="
+                  selectedWorkDetailsId === workDetailsMessageId(msg, msgIndex)
+                "
+                :details-target="`#${workDetailsTargetId}`"
                 :stats="messageContent(msg).agentStats"
                 :created-at="msg.created_at"
-                v-slot="{ blocks, offset }"
+                @toggle-details="
+                  toggleWorkDetails(workDetailsMessageId(msg, msgIndex), $event)
+                "
+                @select-details="
+                  selectWorkDetails(workDetailsMessageId(msg, msgIndex))
+                "
+                @close-details="
+                  closeWorkDetails(workDetailsMessageId(msg, msgIndex))
+                "
+                v-slot="{ blocks, offset, detailsLayout }"
               >
                 <template
                   v-for="(block, blockIndex) in blocks"
@@ -164,7 +193,7 @@
                     v-if="block.kind === 'thinking'"
                     :parts="block.parts"
                     :is-dark="isDark"
-                    :initial-expanded="false"
+                    :initial-expanded="detailsLayout === 'sidebar'"
                     :is-streaming="isMessageStreaming(msg, msgIndex)"
                     :has-non-reasoning-content="
                       hasFollowingContentBlock(msg, blockIndex + offset)
@@ -538,7 +567,7 @@
 import ChatErrorCard from "@/components/chat/message_list_comps/ChatErrorCard.vue";
 import PluginViewMessage from "@/components/chat/message_list_comps/PluginViewMessage.vue";
 import MessageContentTransition from "@/components/chat/MessageContentTransition.vue";
-import { computed, nextTick, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { Copy, Info, SquarePen, CodeXml } from "@lucide/vue";
 import axios from "axios";
 import { fileApi } from "@/api/v1";
@@ -577,6 +606,9 @@ import type {
 } from "@/composables/useMessages";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { copyToClipboard } from "@/utils/clipboard";
+import type { WorkDetailsLayout } from "@/utils/chatPreferences";
+
+let chatMessageListInstanceId = 0;
 
 const props = withDefaults(
   defineProps<{
@@ -584,6 +616,7 @@ const props = withDefaults(
     isDark?: boolean;
     isMessageStreaming?: (message: ChatRecord, index: number) => boolean;
     variant?: "main" | "thread";
+    workDetailsLayout?: WorkDetailsLayout;
     enableEdit?: boolean;
     enableRegenerate?: boolean;
     enableThreadSelection?: boolean;
@@ -596,6 +629,7 @@ const props = withDefaults(
   {
     isDark: false,
     variant: "main",
+    workDetailsLayout: "inline",
     enableEdit: false,
     enableRegenerate: false,
     enableThreadSelection: false,
@@ -622,6 +656,7 @@ const emit = defineEmits<{
   openThread: [thread: ChatThread];
   openRefs: [refs: unknown];
   buttonClick: [payload: { message: ChatRecord; callbackData: string }];
+  workDetailsOpen: [open: boolean];
 }>();
 
 registerChatMarkdownComponents();
@@ -634,7 +669,88 @@ const imagePreview = reactive({ visible: false, url: "" });
 const refsSidebarOpen = ref(false);
 const selectedRefs = ref<Record<string, unknown> | null>(null);
 const listRoot = ref<HTMLElement | null>(null);
+const selectedWorkDetailsId = ref<string | null>(null);
+const selectedWorkDetailsOpener = ref<HTMLButtonElement | null>(null);
+const workDetailsSidebar = ref<HTMLElement | null>(null);
+const workDetailsTargetId = `chat-work-details-${++chatMessageListInstanceId}`;
 const avatarSize = computed(() => (props.variant === "thread" ? 36 : 56));
+const hasOpenWorkDetails = computed(
+  () =>
+    props.workDetailsLayout === "sidebar" &&
+    selectedWorkDetailsId.value !== null,
+);
+
+function workDetailsMessageId(message: ChatRecord, messageIndex: number) {
+  return String(message.id ?? `${messageIndex}-${message.created_at || ""}`);
+}
+
+function setSelectedWorkDetails(messageId: string | null) {
+  selectedWorkDetailsId.value = messageId;
+  emit("workDetailsOpen", messageId !== null);
+}
+
+function closeSelectedWorkDetails() {
+  if (selectedWorkDetailsId.value === null) return;
+  const opener = selectedWorkDetailsOpener.value;
+  setSelectedWorkDetails(null);
+  nextTick(() => {
+    if (opener?.isConnected) opener.focus();
+    if (selectedWorkDetailsOpener.value === opener) {
+      selectedWorkDetailsOpener.value = null;
+    }
+  });
+}
+
+function toggleWorkDetails(messageId: string, event: MouseEvent) {
+  if (selectedWorkDetailsId.value === messageId) {
+    closeSelectedWorkDetails();
+    return;
+  }
+  setSelectedWorkDetails(messageId);
+  selectedWorkDetailsOpener.value = event.currentTarget as HTMLButtonElement;
+  nextTick(() => {
+    workDetailsSidebar.value
+      ?.querySelector<HTMLButtonElement>(".work-details-panel-close")
+      ?.focus();
+  });
+}
+
+function selectWorkDetails(messageId: string) {
+  setSelectedWorkDetails(messageId);
+}
+
+function closeWorkDetails(messageId: string) {
+  if (selectedWorkDetailsId.value === messageId) closeSelectedWorkDetails();
+}
+
+watch(
+  () => props.workDetailsLayout,
+  (layout) => {
+    if (layout !== "sidebar") {
+      setSelectedWorkDetails(null);
+      selectedWorkDetailsOpener.value = null;
+    }
+  },
+);
+onBeforeUnmount(() => emit("workDetailsOpen", false));
+
+watch(
+  () =>
+    Boolean(
+      selectedWorkDetailsId.value !== null &&
+        !props.messages.some(
+          (message, index) =>
+            workDetailsMessageId(message, index) ===
+            selectedWorkDetailsId.value,
+        ),
+    ),
+  (messageWasRemoved) => {
+    if (messageWasRemoved) {
+      setSelectedWorkDetails(null);
+      selectedWorkDetailsOpener.value = null;
+    }
+  },
+);
 
 function isUserMessage(message: ChatRecord) {
   return messageContent(message).type === "user";
@@ -990,6 +1106,43 @@ function formatDuration(seconds: number) {
 
 .chat-message-list.is-dark {
   --chat-border: rgba(255, 255, 255, 0.1);
+}
+
+.chat-message-list.has-work-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
+  align-items: start;
+  gap: 20px;
+}
+
+.chat-message-list.has-work-details .messages-list {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.work-details-sidebar {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  top: 12px;
+  height: min(70dvh, 640px);
+  min-height: 200px;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  border: 1px solid var(--chat-border);
+  border-radius: 14px;
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+
+.work-details-target {
+  height: 100%;
+  min-height: 0;
+}
+
+.work-details-sidebar[aria-hidden="true"] {
+  display: none;
 }
 
 .messages-list {
@@ -1526,6 +1679,23 @@ function formatDuration(seconds: number) {
 }
 
 @media (max-width: 760px) {
+  .chat-message-list.has-work-details {
+    display: block;
+  }
+
+  .work-details-sidebar {
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+
   .messages-list {
     gap: 18px;
   }

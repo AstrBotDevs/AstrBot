@@ -272,6 +272,8 @@
       v-model:enable-reasoning="enableReasoning"
       v-model:send-shortcut="sendShortcut"
       v-model:transport-mode="transportMode"
+      v-model:work-details-layout="workDetailsLayout"
+      show-work-details-layout
       v-model:stt-provider="selectedSttProvider"
       :stt-providers="sttProviders"
       @configure-stt="openProviderWorkspace('speech_to_text')"
@@ -433,6 +435,7 @@
             v-if="!loadingMessages && activeMessages.length"
             ref="messagesContent"
             class="messages-list-shell"
+            :class="{ 'has-work-details': workDetailsOpen }"
           >
             <ChatLoadError
               v-if="activeSessionPagination?.error"
@@ -445,6 +448,7 @@
               v-model:edit-draft="messageEditDraft"
               :messages="activeMessages"
               :is-dark="isDark"
+              :work-details-layout="workDetailsLayout"
               :is-message-streaming="isMessageStreaming"
               :enable-edit="
                 !Boolean(currSessionId && isSessionRunning(currSessionId))
@@ -464,6 +468,7 @@
               @open-refs="openRefsSidebar"
               @button-click="handleButtonClick"
               @configure-models="openProviderWorkspace()"
+              @work-details-open="workDetailsOpen = $event"
             />
           </div>
         </section>
@@ -698,7 +703,11 @@ import ChatLoadError from "@/components/chat/ChatLoadError.vue";
 import ThreadPanel from "@/components/chat/ThreadPanel.vue";
 import ChatWorkbench from "@/components/chat/ChatWorkbench.vue";
 import { workbenchChatKey } from "@/utils/chatViews";
-import { chatPreferences } from "@/utils/chatPreferences";
+import {
+  chatPreferences,
+  resolveWorkDetailsLayout,
+  type WorkDetailsLayout,
+} from "@/utils/chatPreferences";
 import { useChatWorkbench } from "@/composables/useChatWorkbench";
 import WorkspaceFilesPanel from "@/components/chat/WorkspaceFilesPanel.vue";
 import RefsSidebar from "@/components/chat/message_list_comps/RefsSidebar.vue";
@@ -886,6 +895,7 @@ const threadSelection = reactive<{
   selectedText: "",
 });
 const settingsOpen = ref(false);
+const workDetailsOpen = ref(false);
 const enableStreaming = ref(true);
 const enableReasoning = ref(true);
 const sendShortcut = ref<"enter" | "shift_enter">("enter");
@@ -1041,6 +1051,16 @@ const transportMode = ref<TransportMode>(
     ? "websocket"
     : "sse",
 );
+
+const workDetailsLayout = ref<WorkDetailsLayout>(
+  resolveWorkDetailsLayout(chatPreferences().global.workDetailsLayout),
+);
+
+watch(workDetailsLayout, (layout) => {
+  chatPreferences((preferences) => {
+    preferences.global.workDetailsLayout = layout;
+  });
+});
 
 watch(transportMode, (mode) => {
   chatPreferences((preferences) => { preferences.global.transportMode = mode; });
@@ -3035,6 +3055,11 @@ async function stopCurrentSession() {
   width: var(--chat-content-width);
   max-width: var(--chat-content-max-width);
   margin: 0 auto;
+}
+
+.messages-list-shell.has-work-details {
+  width: min(96%, 1180px);
+  max-width: 1180px;
 }
 
 .center-state,

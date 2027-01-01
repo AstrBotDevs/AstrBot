@@ -16,7 +16,8 @@ vm.runInContext(
   }),
   context,
 );
-const { chatPreferences, CHAT_PREFERENCES_KEY } = context.exports;
+const { chatPreferences, CHAT_PREFERENCES_KEY, resolveWorkDetailsLayout } =
+  context.exports;
 function storage(initial = {}) {
   const values = new Map(Object.entries({ user: "alice", ...initial }));
   return {
@@ -90,6 +91,47 @@ test("workbench updates preserve models and drafts and isolate users", () => {
   assert.equal(prefs.sessions.one.draft, "keep");
   assert.equal(prefs.sessions.one.workbench.seen[0], "closed");
   assert.equal(prefs.global.transportMode, undefined);
+});
+
+test("work details layout defaults to inline and persists per user", () => {
+  const target = storage();
+  const alice = chatPreferences(undefined, target);
+  assert.equal(
+    resolveWorkDetailsLayout(alice.global.workDetailsLayout),
+    "inline",
+  );
+
+  chatPreferences((prefs) => {
+    prefs.global.workDetailsLayout = resolveWorkDetailsLayout("sidebar");
+  }, target);
+  assert.equal(
+    resolveWorkDetailsLayout(
+      chatPreferences(undefined, target).global.workDetailsLayout,
+    ),
+    "sidebar",
+  );
+
+  target.setItem("user", "bob");
+  assert.equal(
+    resolveWorkDetailsLayout(
+      chatPreferences(undefined, target).global.workDetailsLayout,
+    ),
+    "inline",
+  );
+  target.setItem("user", "alice");
+  assert.equal(
+    resolveWorkDetailsLayout(
+      chatPreferences(undefined, target).global.workDetailsLayout,
+    ),
+    "sidebar",
+  );
+});
+
+test("unknown work details layouts fall back to inline", () => {
+  for (const value of [undefined, null, "drawer", "INLINE"]) {
+    assert.equal(resolveWorkDetailsLayout(value), "inline");
+  }
+  assert.equal(resolveWorkDetailsLayout("sidebar"), "sidebar");
 });
 
 test("failed consolidated writes retain old entries for a later migration", () => {

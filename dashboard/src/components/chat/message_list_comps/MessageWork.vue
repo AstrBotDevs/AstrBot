@@ -3,11 +3,9 @@
     <button
       type="button"
       class="process-toggle"
-      :aria-expanded="expanded"
-      @click="
-        expanded = !expanded;
-        visited = true;
-      "
+      :class="{ 'is-open': detailsOpen }"
+      :aria-expanded="detailsOpen"
+      @click="toggleDetails"
     >
       <ThinkingIndicator v-if="isStreaming">{{ title }}</ThinkingIndicator>
       <span v-else>{{ title }}</span>
@@ -15,11 +13,12 @@
         :size="18"
         :stroke-width="1.75"
         class="process-chevron"
-        :class="{ 'is-expanded': expanded }"
+        :class="{ 'is-expanded': detailsOpen }"
         aria-hidden="true"
       />
     </button>
     <div
+      v-if="layout === 'inline'"
       class="process-collapse"
       :class="{ 'is-expanded': expanded }"
       :aria-hidden="!expanded"
@@ -27,32 +26,73 @@
     >
       <div class="process-collapse-inner">
         <div v-if="visited" class="message-work-content">
-          <slot :blocks="processBlocks" :offset="0" />
+          <slot :blocks="processBlocks" :offset="0" :details-layout="layout" />
         </div>
       </div>
     </div>
+    <Teleport
+      v-if="layout === 'sidebar' && isDetailsOpen && detailsTarget"
+      :to="detailsTarget"
+    >
+      <div class="work-details-panel-content">
+        <header class="work-details-panel-header">
+          <span class="work-details-panel-title">{{ title }}</span>
+          <button
+            type="button"
+            class="work-details-panel-close"
+            :aria-label="t('core.common.close')"
+            @click="emit('closeDetails')"
+          >
+            <X :size="18" :stroke-width="1.75" aria-hidden="true" />
+          </button>
+        </header>
+        <div class="work-details-panel-body">
+          <div class="message-work-content">
+            <slot
+              :blocks="processBlocks"
+              :offset="0"
+              :details-layout="layout"
+            />
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
-  <slot :blocks="finalBlocks" :offset="processBlocks.length" />
+  <slot
+    :blocks="finalBlocks"
+    :offset="processBlocks.length"
+    :details-layout="layout"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { ChevronRight } from "@lucide/vue";
+import { ChevronRight, X } from "@lucide/vue";
 import ThinkingIndicator from "@/components/chat/ThinkingIndicator.vue";
 import type { MessageDisplayBlock } from "@/composables/useMessages";
-import { useModuleI18n } from "@/i18n/composables";
+import { useI18n, useModuleI18n } from "@/i18n/composables";
 import "@/components/chat/message_list_comps/processCollapse.css";
 
 const props = defineProps<{
   blocks: MessageDisplayBlock[];
   isUser: boolean;
   isStreaming: boolean;
+  layout?: "inline" | "sidebar";
+  isDetailsOpen?: boolean;
+  detailsTarget?: string;
   stats?: Record<string, unknown>;
   createdAt?: string;
 }>();
+const emit = defineEmits<{
+  toggleDetails: [event: MouseEvent];
+  selectDetails: [];
+  closeDetails: [];
+}>();
+const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const expanded = ref(false);
 const visited = ref(false);
+const streamDetailsOpened = ref(false);
 const now = ref(Date.now());
 const liveStart = ref<number | null>(null);
 const liveEnd = ref<number | null>(null);
@@ -85,14 +125,28 @@ const workBlocks = computed(() => {
 });
 const processBlocks = computed(() => workBlocks.value.process);
 const finalBlocks = computed(() => workBlocks.value.response);
+const layout = computed(() => props.layout ?? "inline");
+const detailsOpen = computed(() =>
+  layout.value === "sidebar" ? props.isDetailsOpen === true : expanded.value,
+);
+
+function toggleDetails(event: MouseEvent) {
+  visited.value = true;
+  if (layout.value === "sidebar") emit("toggleDetails", event);
+  else expanded.value = !expanded.value;
+}
 
 watch(
   () => props.isStreaming,
   (streaming) => {
     clearInterval(timer);
     if (streaming) {
-      expanded.value = true;
       visited.value = true;
+      streamDetailsOpened.value = false;
+      if (layout.value === "sidebar" && processBlocks.value.length) {
+        streamDetailsOpened.value = true;
+        emit("selectDetails");
+      } else expanded.value = true;
       now.value = Date.now();
       const created = Date.parse(props.createdAt || "");
       liveStart.value = Number.isFinite(created) ? created : now.value;
@@ -101,11 +155,46 @@ watch(
         now.value = Date.now();
       }, 1000);
     } else if (liveStart.value !== null) {
+      streamDetailsOpened.value = false;
       expanded.value = false;
       liveEnd.value = Date.now();
     }
   },
   { immediate: true },
+);
+watch(
+  () => layout.value,
+  (value) => {
+    if (value !== "sidebar") {
+      streamDetailsOpened.value = false;
+      if (props.isStreaming) {
+        expanded.value = true;
+        visited.value = true;
+      }
+    } else if (
+      props.isStreaming &&
+      processBlocks.value.length &&
+      !streamDetailsOpened.value
+    ) {
+      streamDetailsOpened.value = true;
+      emit("selectDetails");
+    }
+  },
+);
+watch(
+  () => processBlocks.value.length,
+  (count) => {
+    if (!count && props.isDetailsOpen) emit("closeDetails");
+    if (
+      count &&
+      layout.value === "sidebar" &&
+      props.isStreaming &&
+      !streamDetailsOpened.value
+    ) {
+      streamDetailsOpened.value = true;
+      emit("selectDetails");
+    }
+  },
 );
 onBeforeUnmount(() => clearInterval(timer));
 
@@ -152,11 +241,56 @@ const title = computed(() => {
 .message-work {
   margin: 6px 0 12px;
 }
+.process-toggle.is-open {
+  color: rgb(var(--v-theme-primary));
+}
 .message-work-content {
   padding: 0 0 4px;
   margin-top: 2px;
 }
 .message-work-content > :deep(*) + :deep(*) {
   margin-top: 12px;
+}
+.work-details-panel-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+.work-details-panel-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+}
+.work-details-panel-title {
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+.work-details-panel-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: inherit;
+}
+.work-details-panel-close:hover {
+  background: rgba(var(--v-theme-on-surface), 0.07);
+}
+.work-details-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 14px;
+  overscroll-behavior: contain;
+  overflow: auto;
 }
 </style>

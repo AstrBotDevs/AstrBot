@@ -162,6 +162,25 @@
                 @update:model-value="emit('update:transportMode', $event)"
               />
             </div>
+            <div v-if="props.showWorkDetailsLayout" class="settings-item">
+              <div>
+                <div class="settings-item-title">
+                  {{ tm("settings.workDetailsLayout") }}
+                </div>
+                <div class="settings-item-subtitle">
+                  {{ tm("settings.workDetailsLayoutHint") }}
+                </div>
+              </div>
+              <v-select
+                :model-value="props.workDetailsLayout"
+                :items="workDetailsLayoutOptions"
+                :aria-label="tm('settings.workDetailsLayout')"
+                variant="outlined"
+                density="compact"
+                hide-details
+                @update:model-value="emit('update:workDetailsLayout', $event)"
+              />
+            </div>
           </div>
         </v-card-text>
       </div>
@@ -178,16 +197,25 @@ import {
 } from "@/i18n/composables";
 import { useCustomizerStore } from "@/stores/customizer";
 import type { TransportMode } from "@/composables/useMessages";
+import type { WorkDetailsLayout } from "@/utils/chatPreferences";
 
-defineProps<{
-  modelValue: boolean;
-  enableStreaming: boolean;
-  enableReasoning: boolean;
-  sendShortcut: "enter" | "shift_enter";
-  transportMode: TransportMode;
-  sttProvider: string;
-  sttProviders: { title: string; value: string }[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: boolean;
+    enableStreaming: boolean;
+    enableReasoning: boolean;
+    sendShortcut: "enter" | "shift_enter";
+    transportMode: TransportMode;
+    sttProvider: string;
+    sttProviders: { title: string; value: string }[];
+    showWorkDetailsLayout?: boolean;
+    workDetailsLayout?: WorkDetailsLayout;
+  }>(),
+  {
+    showWorkDetailsLayout: false,
+    workDetailsLayout: "inline",
+  },
+);
 
 const emit = defineEmits<{
   "update:modelValue": [value: boolean];
@@ -197,6 +225,7 @@ const emit = defineEmits<{
   "update:enableReasoning": [value: boolean];
   "update:sendShortcut": [value: "enter" | "shift_enter"];
   "update:transportMode": [value: TransportMode];
+  "update:workDetailsLayout": [value: WorkDetailsLayout];
 }>();
 
 const { t } = useI18n();
@@ -220,6 +249,10 @@ const shortcutOptions = computed(() => [
 const transportOptions = computed(() => [
   { title: tm("transport.sse"), value: "sse" },
   { title: tm("transport.websocket"), value: "websocket" },
+]);
+const workDetailsLayoutOptions = computed(() => [
+  { title: tm("settings.workDetailsInline"), value: "inline" },
+  { title: tm("settings.workDetailsSidebar"), value: "sidebar" },
 ]);
 </script>
 
