@@ -64,8 +64,8 @@ class WecomAIBotLongConnectionClient:
             async with session.ws_connect(
                 self.ws_url, heartbeat=None, autoping=True
             ) as ws:
+                await self._subscribe(ws)
                 self._ws = ws
-                await self._subscribe()
                 logger.info("[WecomAI][LongConn] 订阅成功，已建立长连接")
 
                 heartbeat_task = asyncio.create_task(self._heartbeat_loop())
@@ -88,7 +88,7 @@ class WecomAIBotLongConnectionClient:
                         pass
                     self._ws = None
 
-    async def _subscribe(self) -> None:
+    async def _subscribe(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         """发送 aibot_subscribe，并等待响应。"""
         req_id = self.gen_req_id()
         payload = {
@@ -96,16 +96,14 @@ class WecomAIBotLongConnectionClient:
             "headers": {"req_id": req_id},
             "body": {"bot_id": self.bot_id, "secret": self.secret},
         }
-        await self._send_json(payload)
-
-        if not self._ws:
-            raise RuntimeError("WebSocket 未建立")
-
-        reply = await self._ws.receive(timeout=10)
+        await ws.send_json(payload)
+        reply = await ws.receive(timeout=10)
         if reply.type != aiohttp.WSMsgType.TEXT:
             raise RuntimeError(f"订阅失败: 非文本响应 {reply.type}")
 
         data = json.loads(reply.data)
+        if (data.get("headers") or {}).get("req_id") != req_id:
+            raise RuntimeError("订阅响应 request ID 不匹配")
         if data.get("errcode") != 0:
             raise RuntimeError(
                 f"订阅失败 errcode={data.get('errcode')} errmsg={data.get('errmsg')}"
@@ -181,6 +179,8 @@ class WecomAIBotLongConnectionClient:
             for attempt in range(max_retries + 1):
                 response = await self._send_and_wait_response(req_id, payload)
                 if not response:
+                    if cmd == "aibot_send_msg":
+                        return False
                     if attempt < max_retries:
                         await asyncio.sleep(min(0.2 * (2**attempt), 2.0))
                         continue
@@ -222,11 +222,12 @@ class WecomAIBotLongConnectionClient:
         waiter: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._response_waiters[req_id] = waiter
         try:
-            await self._send_json(payload)
-            return await asyncio.wait_for(waiter, timeout=timeout)
+            async with asyncio.timeout(timeout):
+                await self._send_json(payload)
+                return await waiter
         except TimeoutError:
             logger.warning(
-                "[WecomAI][LongConn] 等待命令响应超时: cmd=%s req_id=%s",
+                "[WecomAI][LongConn] 发送或等待命令响应超时: cmd=%s req_id=%s",
                 payload.get("cmd"),
                 req_id,
             )

@@ -7,6 +7,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -14,7 +15,13 @@ from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import At, ButtonInteraction, Image, Plain
+from astrbot.api.message_components import (
+    ActionRow,
+    At,
+    ButtonInteraction,
+    Image,
+    Plain,
+)
 from astrbot.api.platform import (
     AstrBotMessage,
     MessageMember,
@@ -22,7 +29,11 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.platform.astr_message_event import (
+    MessageSesion,
+    current_message_event,
+)
 from astrbot.core.platform.button_interaction import decode_button_callback_async
 from astrbot.core.utils.webhook_utils import log_webhook_info
 
@@ -32,6 +43,7 @@ from .wecomai_api import (
     WecomAIBotMessageParser,
     WecomAIBotStreamMessageBuilder,
 )
+from .wecomai_buttons import build_wecom_button_card
 from .wecomai_event import WecomAIBotMessageEvent
 from .wecomai_long_connection import WecomAIBotLongConnectionClient
 from .wecomai_queue_mgr import WecomAIQueueMgr
@@ -40,9 +52,124 @@ from .wecomai_utils import (
     WecomAIBotConstants,
     format_session_id,
     generate_random_string,
+    parse_session_id,
     process_encrypted_image,
 )
 from .wecomai_webhook import WecomAIBotWebhookClient, WecomAIBotWebhookError
+
+_WECOM_MARKDOWN_MAX_BYTES = 4096
+_FENCE_OPEN_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^( {0,3})(`{3,}|~{3,})[ \t]*$")
+
+
+def _opening_fence(line: str) -> tuple[str, int, str, str] | None:
+    match = _FENCE_OPEN_RE.match(line.rstrip("\r\n"))
+    if match is None:
+        return None
+    indent, marker, info = match.groups()
+    if marker[0] == "`" and "`" in info:
+        return None
+    open_line = line if line.endswith("\n") else line + "\n"
+    close_line = f"{indent}{marker[0] * len(marker)}\n"
+    return marker[0], len(marker), open_line, close_line
+
+
+def _closes_fence(line: str, fence: tuple[str, int, str, str]) -> bool:
+    match = _FENCE_CLOSE_RE.match(line.rstrip("\r\n"))
+    return bool(
+        match and match.group(2)[0] == fence[0] and len(match.group(2)) >= fence[1]
+    )
+
+
+def _take_markdown_prefix(text: str, max_bytes: int) -> str:
+    size = 0
+    end = 0
+    for index, char in enumerate(text):
+        char_size = len(char.encode("utf-8"))
+        if size + char_size > max_bytes:
+            break
+        size += char_size
+        end = index + 1
+    if end == len(text):
+        return text
+    if end == 0:
+        return text[:1]
+    whitespace = max(
+        text.rfind(" ", 0, end),
+        text.rfind("\t", 0, end),
+        text.rfind("\n", 0, end),
+    )
+    if whitespace >= end // 2:
+        end = whitespace + 1
+    return text[:end]
+
+
+def _split_markdown_messages(
+    text: str,
+    limit: int = _WECOM_MARKDOWN_MAX_BYTES,
+) -> list[str]:
+    if not text:
+        return []
+    chunks: list[str] = []
+    current = ""
+    current_bytes = 0
+    fence: tuple[str, int, str, str] | None = None
+
+    def flush_chunk() -> None:
+        nonlocal current, current_bytes
+        if not current:
+            return
+        emitted = current
+        if fence is not None:
+            if not emitted.endswith("\n"):
+                emitted += "\n"
+            emitted += fence[3]
+        chunks.append(emitted)
+        if fence is not None:
+            current = fence[2]
+            current_bytes = len(current.encode("utf-8"))
+        else:
+            current = ""
+            current_bytes = 0
+
+    for line in text.splitlines(keepends=True):
+        while line:
+            opening = _opening_fence(line) if fence is None else None
+            line_bytes = len(line.encode("utf-8"))
+            if opening is not None:
+                reserve = len(opening[3].encode("utf-8")) + 1
+                if line_bytes + reserve > limit:
+                    opening = None
+                elif current and current_bytes + line_bytes + reserve > limit:
+                    flush_chunk()
+                    continue
+            closing = fence is not None and _closes_fence(line, fence)
+            reserve = 0
+            if fence is not None and not closing:
+                reserve = len(fence[3].encode("utf-8")) + 1
+            available = limit - current_bytes - reserve
+            if available <= 0:
+                flush_chunk()
+                continue
+            if line_bytes <= available:
+                current += line
+                current_bytes += line_bytes
+                if opening is not None:
+                    fence = opening
+                elif closing:
+                    fence = None
+                line = ""
+                break
+            prefix = _take_markdown_prefix(line, available)
+            if not prefix:
+                flush_chunk()
+                continue
+            current += prefix
+            current_bytes += len(prefix.encode("utf-8"))
+            line = line[len(prefix) :]
+            flush_chunk()
+    flush_chunk()
+    return chunks
 
 
 class WecomAIQueueListener:
@@ -721,20 +848,110 @@ class WecomAIBotAdapter(Platform):
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        """通过消息推送 webhook 发送消息。"""
-        if not self.webhook_client:
-            raise RuntimeError(
-                "主动消息发送失败: 未配置企业微信消息推送 Webhook URL，请前往配置添加。"
-                "详见文档: https://docs.astrbot.app/platform/wecom_ai_bot.html#%E9%85%8D%E7%BD%AE-astrbot。"
-                f"session_id={session.session_id}"
+        """Send a message through the webhook or the selected WeCom conversation.
+
+        Args:
+            session: Target session.
+            message_chain: Message components to send in order.
+
+        Raises:
+            ValueError: The target session or message component cannot be sent over the long connection.
+            RuntimeError: The configured transport cannot deliver to the selected conversation, or delivery was not confirmed.
+        """
+        event = current_message_event.get()
+        if not isinstance(event, AgentWakeupEvent):
+            if not self.webhook_client:
+                raise RuntimeError(
+                    "主动消息发送失败: 未配置企业微信消息推送 Webhook URL，请前往配置添加。"
+                    "详见文档: https://docs.astrbot.app/platform/wecom_ai_bot.html#%E9%85%8D%E7%BD%AE-astrbot。"
+                    f"session_id={session.session_id}"
+                )
+
+            try:
+                await self.webhook_client.send_message_chain(message_chain)
+            except Exception as e:
+                raise RuntimeError(
+                    f"企业微信消息推送失败: session_id={session.session_id}, error={e}"
+                ) from e
+            await super().send_by_session(session, message_chain)
+            return
+
+        session_type, chat_id = parse_session_id(session.session_id)
+        if (
+            session_type != "wecomai"
+            or not chat_id
+            or chat_id in {"default_group", "default_user"}
+            or session.message_type
+            not in (MessageType.FRIEND_MESSAGE, MessageType.GROUP_MESSAGE)
+        ):
+            raise ValueError(
+                "企业微信会话投递需要选择已有会话作为投递目标，不能使用当前会话 ID。"
             )
 
-        try:
-            await self.webhook_client.send_message_chain(message_chain)
-        except Exception as e:
+        client = self.long_connection_client
+        if (
+            self.connection_mode != "long_connection"
+            or self.only_use_webhook_url_to_send
+            or client is None
+        ):
+            logger.warning(
+                "WeCom AI Bot wakeup message skipped: long connection mode with "
+                "Webhook-only sending disabled is required for a selected conversation."
+            )
             raise RuntimeError(
-                f"企业微信消息推送失败: session_id={session.session_id}, error={e}"
-            ) from e
+                "企业微信会话投递到所选会话需要长连接模式并关闭「仅使用 Webhook 发送消息」。"
+            )
+
+        payloads: list[dict[str, Any]] = []
+        text_parts: list[str] = []
+
+        def flush_text() -> None:
+            content = "".join(text_parts)
+            text_parts.clear()
+            for chunk_text in _split_markdown_messages(content):
+                payloads.append(
+                    {"msgtype": "markdown", "markdown": {"content": chunk_text}}
+                )
+
+        for part in message_chain.chain:
+            if isinstance(part, Plain):
+                text_parts.append(part.text)
+            elif isinstance(part, At):
+                text_parts.append(f" @{part.name or part.qq} ")
+            elif isinstance(part, ActionRow):
+                flush_text()
+                card = await asyncio.to_thread(build_wecom_button_card, [part])
+                if not card:
+                    raise ValueError("企业微信按钮卡片为空。")
+                payloads.append({"msgtype": "template_card", "template_card": card})
+            else:
+                raise ValueError(
+                    "企业微信会话暂不支持通过长连接发送该消息组件: "
+                    f"{type(part).__name__}"
+                )
+        flush_text()
+        if not payloads:
+            raise ValueError("企业微信会话消息为空。")
+
+        is_group = session.message_type == MessageType.GROUP_MESSAGE
+        for part_number, payload in enumerate(payloads, start=1):
+            payload.update(chatid=chat_id, chat_type=2 if is_group else 1)
+            confirmed = part_number - 1
+            try:
+                sent = await client.send_command(
+                    "aibot_send_msg", client.gen_req_id(), payload
+                )
+            except Exception as e:
+                raise RuntimeError(
+                    f"企业微信会话发送失败: session_id={session.session_id}, "
+                    f"第 {part_number}/{len(payloads)} 段, 已确认 {confirmed} 段, "
+                    f"error={e}"
+                ) from e
+            if not sent:
+                raise RuntimeError(
+                    f"企业微信未确认会话消息（第 {part_number}/{len(payloads)} 段，"
+                    f"已确认 {confirmed} 段）"
+                )
         await super().send_by_session(session, message_chain)
 
     def run(self) -> Awaitable[Any]:

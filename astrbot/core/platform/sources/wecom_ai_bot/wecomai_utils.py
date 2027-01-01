@@ -94,6 +94,24 @@ def format_session_id(session_type: str, session_id: str) -> str:
     return f"wecom_ai_bot_{session_type}_{session_id}"
 
 
+def parse_session_id(formatted_session_id: str) -> tuple[str, str]:
+    """解析格式化的会话 ID
+
+    Args:
+        formatted_session_id: 格式化的会话 ID
+
+    Returns:
+        (会话类型, 原始会话ID)
+
+    """
+    prefix = "wecom_ai_bot_"
+    if formatted_session_id.startswith(prefix):
+        session_type, _, raw_id = formatted_session_id[len(prefix) :].partition("_")
+        if session_type and raw_id:
+            return session_type, raw_id
+    return "user", formatted_session_id
+
+
 def format_error_response(error_code: int, error_msg: str) -> str:
     """格式化错误响应
 
