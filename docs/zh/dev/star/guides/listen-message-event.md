@@ -537,6 +537,12 @@ async def after_message_sent(self, event: AstrMessageEvent):
 
 > 这里不能使用 yield 来发送消息。如需发送，请直接使用 `event.send()` 方法。
 
+在 OneBot v11（aiocqhttp）上，可在这个钩子中用 `ids = event.get_extra("_sent_message_ids", [])` 读取回复 ID。列表按顺序累积同一事件中协议端返回的整数 ID。需要保存当前结果时，用 `ids.copy()` 复制列表。
+
+直接调用 `await event.send(...)` 后也能读取列表，但调用本身不会触发钩子。`self.context.send_message()` 主动发送的消息不计入列表。
+
+如果后续分段发送失败，之前取得的 ID 仍会保留。若本轮回复中没有一次 `event.send()` 正常返回，框架不会触发这个钩子。
+
 ### 优先级
 
 指令、事件监听器、事件钩子可以设置优先级，先于其他指令、监听器、钩子执行。默认优先级是 `0`。

@@ -16,12 +16,14 @@ import pytest
 
 import astrbot.core.message.components as Comp
 from astrbot.core.message.message_event_result import MessageChain
-from astrbot.core.pipeline.respond.stage import (
-    RespondStage,  # noqa: F401 — 预加载避免循环导入
-)
+from astrbot.core.pipeline.respond.stage import RespondStage
+from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
     AiocqhttpMessageEvent,
 )
+from astrbot.core.star.star_handler import EventType
 
 # ============================================================
 # Reply.toDict() 输出格式测试
@@ -113,3 +115,67 @@ def test_reply_to_dict_matches_onebot_v11_format():
     assert actual == expected, (
         f"Reply.toDict() 输出不符合 OneBot V11 标准。\n期望: {expected}\n实际: {actual}"
     )
+
+
+@pytest.fixture
+def event(monkeypatch) -> AiocqhttpMessageEvent:
+    monkeypatch.setattr(
+        "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
+    )
+    message = AstrBotMessage()
+    message.sender = MessageMember("123", "Alice")
+    message.type = MessageType.FRIEND_MESSAGE
+    message.message = [Comp.Plain("/help")]
+    meta = PlatformMetadata("aiocqhttp", "test", "bot")
+    return AiocqhttpMessageEvent("/help", message, meta, "123", AsyncMock())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group_id", [None, "456"], ids=["private", "group"])
+async def test_sent_ids_accumulate_across_replies(event, group_id):
+    event.message_obj.group_id = group_id
+    send = event.bot.send_group_msg if group_id else event.bot.send_private_msg
+    send.side_effect = [{"message_id": -42}, None, {}, {"message_id": 87}]
+    event.bot.call_action.return_value = {"message_id": 36, "forward_id": "other"}
+
+    for text in ("hello", "no response", "missing ID"):
+        assert await event.send(event.plain_result(text)) is None
+    node = Comp.Node([Comp.Plain("details")])
+    file = Comp.File.fromURL("https://example.org/menu.txt")
+    await event.send(MessageChain([node, file]))
+
+    assert event.get_extra("_sent_message_ids") == [-42, 36, 87]
+
+
+@pytest.mark.asyncio
+async def test_sent_ids_preserve_partial_success(event):
+    event.bot.call_action.side_effect = [{"message_id": 15}, RuntimeError("failed")]
+    node = Comp.Node([Comp.Plain("details")])
+
+    with pytest.raises(RuntimeError, match="failed"):
+        await event.send(MessageChain([node, node]))
+
+    assert event.get_extra("_sent_message_ids") == [15]
+
+
+@pytest.mark.asyncio
+async def test_after_message_sent_sees_all_segment_ids(event, monkeypatch):
+    event.bot.send_private_msg.side_effect = [{"message_id": 101}, {"message_id": 102}]
+    event.set_result(event.chain_result([Comp.Plain("first"), Comp.Plain("second")]))
+    stage = RespondStage()
+    stage.platform_settings = {}
+    stage.enable_seg = True
+    stage.only_llm_result = False
+    monkeypatch.setattr(stage, "_calc_comp_interval", AsyncMock(return_value=0))
+    snapshots = []
+
+    async def capture(event, hook_type):
+        if hook_type == EventType.OnAfterMessageSentEvent:
+            # Later sends must not change what the hook saw at dispatch time.
+            snapshots.append(event.get_extra("_sent_message_ids", []).copy())
+        return False
+
+    monkeypatch.setattr("astrbot.core.pipeline.respond.stage.call_event_hook", capture)
+    await stage.process(event)
+
+    assert snapshots == [[101, 102]]

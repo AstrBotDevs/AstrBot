@@ -133,7 +133,7 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
         is_group: bool,
         session_id: str | None,
         messages: list[dict],
-    ) -> None:
+    ) -> dict | None:
         # session_id 必须是纯数字字符串
         session_id_int = (
             int(session_id) if session_id and session_id.isdigit() else None
@@ -143,19 +143,19 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
             routing_params["self_id"] = event["self_id"]
 
         if is_group and isinstance(session_id_int, int):
-            await bot.send_group_msg(
+            return await bot.send_group_msg(
                 group_id=session_id_int,
                 message=messages,
                 **routing_params,
             )
         elif not is_group and isinstance(session_id_int, int):
-            await bot.send_private_msg(
+            return await bot.send_private_msg(
                 user_id=session_id_int,
                 message=messages,
                 **routing_params,
             )
         elif isinstance(event, Event):  # 最后兜底
-            await bot.send(event=event, message=messages)
+            return await bot.send(event=event, message=messages)
         else:
             raise ValueError(
                 f"无法发送消息：缺少有效的数字 session_id({session_id}) 或 event({event})",
@@ -169,17 +169,28 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
         event: Event | None = None,
         is_group: bool = False,
         session_id: str | None = None,
+        *,
+        sent_message_ids: list[int] | None = None,
     ) -> None:
-        """发送消息至 QQ 协议端（aiocqhttp）。
+        """Send a chain, recording each confirmed ID even if a later part fails.
 
         Args:
-            bot (CQHttp): aiocqhttp 机器人实例
-            message_chain (MessageChain): 要发送的消息链
-            event (Event | None, optional): aiocqhttp 事件对象.
-            is_group (bool, optional): 是否为群消息.
-            session_id (str | None, optional): 会话 ID（群号或 QQ 号
-
+            bot: OneBot client.
+            message_chain: Components to send.
+            event: Incoming OneBot event for routing and fallback.
+            is_group: Whether to target a group.
+            session_id: Group or user ID.
+            sent_message_ids: Optional event-owned list to append message IDs to.
         """
+
+        def record_id(response: object) -> None:
+            if sent_message_ids is None or not isinstance(response, dict):
+                return
+            message_id = response.get("message_id")
+            # OneBot IDs are signed integers. Forward IDs identify a resource.
+            if isinstance(message_id, int) and not isinstance(message_id, bool):
+                sent_message_ids.append(message_id)
+
         # 转发消息、文件消息不能和普通消息混在一起发送
         send_one_by_one = any(
             isinstance(seg, Node | Nodes | File) for seg in message_chain.chain
@@ -188,7 +199,7 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
             ret = await cls._parse_onebot_json(message_chain)
             if not ret:
                 return
-            await cls._dispatch_send(bot, event, is_group, session_id, ret)
+            record_id(await cls._dispatch_send(bot, event, is_group, session_id, ret))
             return
         for seg in message_chain.chain:
             if isinstance(seg, Node | Nodes):
@@ -204,20 +215,23 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                     payload["group_id"] = session_id
                     if isinstance(event, Event) and event.get("self_id"):
                         payload["self_id"] = event["self_id"]
-                    await bot.call_action("send_group_forward_msg", **payload)
+                    resp = await bot.call_action("send_group_forward_msg", **payload)
                 else:
                     payload["user_id"] = session_id
                     if isinstance(event, Event) and event.get("self_id"):
                         payload["self_id"] = event["self_id"]
-                    await bot.call_action("send_private_forward_msg", **payload)
+                    resp = await bot.call_action("send_private_forward_msg", **payload)
+                record_id(resp)
             elif isinstance(seg, File):
                 d = await cls._from_segment_to_dict(seg)
-                await cls._dispatch_send(bot, event, is_group, session_id, [d])
+                resp = await cls._dispatch_send(bot, event, is_group, session_id, [d])
+                record_id(resp)
             else:
-                messages = await cls._parse_onebot_json(MessageChain([seg]))
-                if not messages:
+                msgs = await cls._parse_onebot_json(MessageChain([seg]))
+                if not msgs:
                     continue
-                await cls._dispatch_send(bot, event, is_group, session_id, messages)
+                resp = await cls._dispatch_send(bot, event, is_group, session_id, msgs)
+                record_id(resp)
                 await asyncio.sleep(0.5)
 
     async def send(self, message: MessageChain) -> None:
@@ -227,12 +241,15 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
         is_group = bool(self.get_group_id())
         session_id = self.get_group_id() if is_group else self.get_sender_id()
 
+        # A segmented reply can call send() several times before the plugin hook.
+        sent_ids = self._extras.setdefault("_sent_message_ids", [])
         await self.send_message(
             bot=self.bot,
             message_chain=message,
             event=event,  # 不强制要求一定是 Event
             is_group=is_group,
             session_id=session_id,
+            sent_message_ids=sent_ids,
         )
         await super().send(message)
 

@@ -539,6 +539,12 @@ async def after_message_sent(self, event: AstrMessageEvent):
 
 > You cannot use yield to send messages here. If you need to send, please use the `event.send()` method directly.
 
+On OneBot v11 (aiocqhttp), use `ids = event.get_extra("_sent_message_ids", [])` in this hook to read reply IDs. The list accumulates integer IDs returned by OneBot for the same event, in order. Use `ids.copy()` to keep a snapshot.
+
+You can also read the list after `await event.send(...)`. That call alone does not trigger the hook. The list excludes proactive messages sent via `self.context.send_message()`.
+
+If a later segment fails, the list retains earlier IDs. The response stage skips this hook if none of its `event.send()` calls return normally.
+
 ### Priority
 
 Commands, event listeners, and event hooks can have priority set to execute before other commands, listeners, or hooks. The default priority is `0`.
