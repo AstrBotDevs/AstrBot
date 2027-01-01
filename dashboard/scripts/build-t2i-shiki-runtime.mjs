@@ -169,6 +169,58 @@ function ensureLanguage(lang) {
   missing.forEach((name) => loadedLanguages.add(name));
 }
 
+function preloadMarkdownFences(text) {
+  for (const line of text.split(/\\r\\n|\\r|\\n/)) {
+    let index = 0;
+    const length = line.length;
+    // Consume leading container markers: nested blockquotes and list items.
+    while (index < length) {
+      const ch = line[index];
+      if (ch === " " || ch === "\\t" || ch === ">") {
+        index += 1;
+        continue;
+      }
+      let markerEnd;
+      if (ch === "-" || ch === "+" || ch === "*") {
+        markerEnd = index + 1;
+      } else if (ch >= "0" && ch <= "9") {
+        markerEnd = index;
+        while (
+          markerEnd < length &&
+          line[markerEnd] >= "0" &&
+          line[markerEnd] <= "9"
+        ) {
+          markerEnd += 1;
+        }
+        if (line[markerEnd] !== "." && line[markerEnd] !== ")") {
+          break;
+        }
+        markerEnd += 1;
+      } else {
+        break;
+      }
+      // List markers must be followed by whitespace; blockquotes may be adjacent.
+      let next = markerEnd;
+      while (next < length && (line[next] === " " || line[next] === "\\t")) {
+        next += 1;
+      }
+      if (next === markerEnd) {
+        break;
+      }
+      index = next;
+    }
+    const ch = line[index];
+    if (ch === "\`" || ch === "~") {
+      const match = line
+        .slice(index)
+        .match(/^(?:\`{3,}|~{3,})[ \\t]*([^\\s\`~]+)/);
+      if (match) {
+        ensureLanguage(normalizeLanguage(match[1]));
+      }
+    }
+  }
+}
+
 function renderCodeToHtml(code, language, theme) {
   const text = String(code || "");
   const lang = normalizeLanguage(language);
@@ -187,11 +239,7 @@ function renderCodeToHtml(code, language, theme) {
   try {
     ensureLanguage(lang);
     if (lang === "markdown") {
-      const fenceRe = /^[ \\t]*(?:\`{3,}|~{3,})[ \\t]*([^\\s\`~]+)/gm;
-      let match;
-      while ((match = fenceRe.exec(text)) !== null) {
-        ensureLanguage(normalizeLanguage(match[1]));
-      }
+      preloadMarkdownFences(text);
     }
     return highlighter.codeToHtml(text, {
       lang,
