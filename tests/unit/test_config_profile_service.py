@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -32,12 +33,15 @@ def test_get_system_config_includes_effective_server_time() -> None:
 async def test_profile_mutations_await_config_manager() -> None:
     """Verify profile mutations use the config manager's async methods."""
     config_manager = SimpleNamespace(
+        confs={"default": {}},
         create_conf=AsyncMock(return_value="profile-id"),
         update_conf_info=AsyncMock(return_value=True),
         delete_conf=AsyncMock(return_value=True),
     )
     lifecycle = SimpleNamespace(
         astrbot_config_mgr=config_manager,
+        agent_configs=SimpleNamespace(lock=asyncio.Lock()),
+        agent_runtimes={},
         reload_pipeline_scheduler=AsyncMock(),
         pipeline_scheduler_mapping={"profile-id": object()},
     )
@@ -45,20 +49,20 @@ async def test_profile_mutations_await_config_manager() -> None:
         lifecycle, runtime={"os": "windows", "sandbox": {"status": "unsupported"}}
     )
 
-    with pytest.raises(ValueError, match="Local permission member:") as exc:
+    with pytest.raises(ValueError, match="Invalid local filesystem scope for member") as exc:
         await service.create_profile(
             "Invalid",
             {
                 "provider_settings": {
                     "computer_use_runtime": "local",
                     "computer_use_local_permissions": {
-                        role: {"filesystem_scope": "workspace"}
+                        role: {"filesystem_scope": "invalid"}
                         for role in ("member", "admin")
                     },
                 }
             },
         )
-    assert "Local permission admin:" in str(exc.value)
+    assert "Invalid local filesystem scope for admin" in str(exc.value)
     config_manager.create_conf.assert_not_awaited()
     lifecycle.reload_pipeline_scheduler.assert_not_awaited()
 
@@ -80,3 +84,17 @@ async def test_profile_mutations_await_config_manager() -> None:
     )
     config_manager.delete_conf.assert_awaited_once_with("profile-id")
     assert "profile-id" not in lifecycle.pipeline_scheduler_mapping
+
+
+def test_restart_hint_compares_saved_settings_with_service_startup() -> None:
+    config = {"dashboard": {"ssl": {"enable": False}}, "timezone": "UTC"}
+    host = SimpleNamespace(astrbot_config_mgr=SimpleNamespace(confs={"default": config}))
+    service = ConfigProfileService(host, runtime={})
+    assert not service.get_system_config()["restart_required"]
+    config["dashboard"]["ssl"]["enable"] = True
+    config["timezone"] = "Asia/Shanghai"
+    assert service.get_system_config()["restart_required"]
+    restarted = ConfigProfileService(host, runtime={})
+    assert not restarted.get_system_config()["restart_required"]
+    config["dashboard"]["ssl"]["enable"] = False
+    assert not service.get_system_config()["restart_required"]

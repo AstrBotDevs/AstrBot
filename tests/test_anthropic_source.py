@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from anthropic import BadRequestError
 from anthropic import _base_client as anthropic_base_client
-from anthropic.types import Message, MessageDeltaUsage, TextBlock, Usage
+from anthropic.types import Message, MessageDeltaUsage, TextBlock, ThinkingBlock, Usage
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.provider.entities import TokenUsage
@@ -18,6 +18,59 @@ sdk_httpx = getattr(
 
 def _provider() -> ProviderAnthropic:
     return ProviderAnthropic.__new__(ProviderAnthropic)
+
+
+@pytest.mark.parametrize("keys", [None, [], [""], [" \t\n"]])
+def test_anthropic_rejects_missing_key_before_creating_client(monkeypatch, keys):
+    def unexpected_client(**kwargs):
+        pytest.fail("The SDK client must not be created without an API key")
+
+    monkeypatch.setattr(
+        "astrbot.core.provider.sources.anthropic_source.AsyncAnthropic",
+        unexpected_client,
+    )
+    config = {} if keys is None else {"key": keys}
+    with pytest.raises(ValueError, match="Anthropic API Key is required"):
+        ProviderAnthropic(config, {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("custom_headers", "expected_key"),
+    [({}, "test-key"), ({"x-api-key": "override-key"}, "override-key")],
+)
+async def test_anthropic_request_sends_single_api_key_header(
+    monkeypatch, custom_headers, expected_key
+):
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
+
+    def handle(request):
+        assert request.headers.get_list("x-api-key") == [expected_key]
+        return sdk_httpx.Response(200, json={})
+
+    async with sdk_httpx.AsyncClient(
+        transport=sdk_httpx.MockTransport(handle)
+    ) as http_client:
+        monkeypatch.setattr(
+            ProviderAnthropic,
+            "_create_http_client",
+            lambda self, config: http_client,
+        )
+        provider = ProviderAnthropic(
+            provider_config={
+                "key": ["test-key"],
+                "api_base": "https://opencode.ai/zen/go",
+                "custom_headers": custom_headers,
+            },
+            provider_settings={},
+        )
+        provider.client.max_retries = 0
+        await provider.client.messages.with_raw_response.create(
+            model="claude-test",
+            max_tokens=16,
+            messages=[{"role": "user", "content": "hi"}],
+        )
 
 
 def test_anthropic_extract_usage_counts_cache_creation_input():
@@ -286,10 +339,12 @@ async def test_query_null_custom_extra_body_does_not_break_request():
     assert captured["extra_body"] == {}
 
 
-def _tool_use_stream(
-    partial_json_chunks: list[str], start_input: dict | None = None
+def _build_anthropic_tool_sse(
+    blocks: list[tuple[str | None, bool, dict | None, str, str]],
+    stop_reasons: tuple[str | None, ...],
+    include_stop: bool,
 ) -> bytes:
-    events = [
+    events: list[dict] = [
         {
             "type": "message_start",
             "message": {
@@ -302,36 +357,76 @@ def _tool_use_stream(
                 "stop_sequence": None,
                 "usage": {"input_tokens": 10, "output_tokens": 1},
             },
-        },
-        {
-            "type": "content_block_start",
-            "index": 0,
-            "content_block": {
-                "type": "tool_use",
-                "id": "toolu_01",
-                "name": "get_time",
-                "input": start_input or {},
-            },
-        },
-        *(
-            {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "input_json_delta", "partial_json": chunk},
-            }
-            for chunk in partial_json_chunks
-        ),
-        {"type": "content_block_stop", "index": 0},
-        {
-            "type": "message_delta",
-            "delta": {"stop_reason": "tool_use", "stop_sequence": None},
-            "usage": {"output_tokens": 5},
-        },
-        {"type": "message_stop"},
+        }
     ]
+    for i, (partial_json, closed, start_input, tool_id, tool_name) in enumerate(blocks):
+        events.append(
+            {
+                "type": "content_block_start",
+                "index": i,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": tool_id,
+                    "name": tool_name,
+                    "input": start_input or {},
+                },
+            }
+        )
+        if partial_json is not None:
+            json_chunks = (
+                partial_json if isinstance(partial_json, list) else [partial_json]
+            )
+            for chunk in json_chunks:
+                events.append(
+                    {
+                        "type": "content_block_delta",
+                        "index": i,
+                        "delta": {
+                            "type": "input_json_delta",
+                            "partial_json": chunk,
+                        },
+                    }
+                )
+        if closed:
+            events.append({"type": "content_block_stop", "index": i})
+    for i, reason in enumerate(stop_reasons, start=1):
+        events.append(
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": reason, "stop_sequence": None},
+                "usage": {"output_tokens": i},
+            }
+        )
+    if include_stop:
+        events.append({"type": "message_stop"})
     return "".join(
-        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
+        f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n" for ev in events
     ).encode()
+
+
+def _make_sse_anthropic_provider(monkeypatch, body: bytes) -> ProviderAnthropic:
+    assert sdk_httpx is not None
+    httpx_mod = sdk_httpx
+    transport = httpx_mod.MockTransport(
+        lambda request: httpx_mod.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body
+        )
+    )
+    monkeypatch.setattr(
+        ProviderAnthropic,
+        "_create_http_client",
+        lambda self, provider_config: httpx_mod.AsyncClient(transport=transport),
+    )
+    return ProviderAnthropic(
+        {
+            "id": "test",
+            "type": "anthropic_chat_completion",
+            "key": ["sk-test"],
+            "model": "claude-test",
+            "api_base": "https://api.anthropic.test",
+        },
+        {},
+    )
 
 
 @pytest.mark.asyncio
@@ -347,27 +442,20 @@ def _tool_use_stream(
 async def test_anthropic_stream_keeps_tool_call_with_empty_input(
     monkeypatch, chunks, start_input, expected_args
 ):
-    body = _tool_use_stream(chunks, start_input)
-    transport = sdk_httpx.MockTransport(
-        lambda request: sdk_httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=body
-        )
+    body = _build_anthropic_tool_sse(
+        [
+            (
+                chunks or None,
+                True,
+                start_input,
+                "toolu_01",
+                "get_time",
+            )
+        ],
+        ("tool_use",),
+        True,
     )
-    monkeypatch.setattr(
-        ProviderAnthropic,
-        "_create_http_client",
-        lambda self, provider_config: sdk_httpx.AsyncClient(transport=transport),
-    )
-    provider = ProviderAnthropic(
-        {
-            "id": "test",
-            "type": "anthropic_chat_completion",
-            "key": ["sk-test"],
-            "model": "claude-test",
-            "api_base": "https://api.anthropic.test",
-        },
-        {},
-    )
+    provider = _make_sse_anthropic_provider(monkeypatch, body)
     tools = ToolSet(
         [
             FunctionTool(
@@ -463,6 +551,415 @@ async def test_malformed_custom_tools_reach_api_validation(
 
     assert len(captured) == 2
     assert captured[0] == captured[1]
+
+    # !Important! Claude requests must include max_tokens.
+    assert captured[0]["max_tokens"] == 64 * 1024
+
     assert captured[0]["tools"][0]["name"] == "get_time"
     assert captured[0]["tools"][1:] == custom_tools
     assert provider.provider_config["custom_extra_body"]["tools"] == custom_tools
+
+
+@pytest.mark.asyncio
+async def test_query_concatenates_multiple_text_blocks():
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+        },
+        provider_settings={},
+    )
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            return Message(
+                id="msg_1",
+                content=[
+                    TextBlock(text="Let me search. ", type="text"),
+                    TextBlock(text="The answer is ", type="text"),
+                    TextBlock(text="42.", type="text"),
+                ],
+                model="claude-test",
+                role="assistant",
+                stop_reason="end_turn",
+                stop_sequence=None,
+                type="message",
+                usage=Usage(input_tokens=1, output_tokens=1),
+            )
+
+    provider.client = SimpleNamespace(messages=FakeMessages())
+
+    response = await provider._query({"model": "claude-test", "messages": []}, None)
+
+    assert response.completion_text == "Let me search. The answer is 42."
+
+
+def test_anthropic_replay_origin_isolates_thinking_blocks():
+    from astrbot.core.provider.sources.kimi_code_source import ProviderKimiCode
+
+    claude = ProviderAnthropic.__new__(ProviderAnthropic)
+    claude.provider_config = {
+        "id": "claude-main",
+        "type": "anthropic_chat_completion",
+    }
+    claude.base_url = "https://api.anthropic.com"
+    claude.model_name = "claude-sonnet-4-5"
+
+    kimi = ProviderKimiCode.__new__(ProviderKimiCode)
+    kimi.provider_config = {
+        "id": "kimi-main",
+        "type": "kimi_code_chat_completion",
+    }
+    kimi.base_url = "https://api.kimi.com/coding"
+    kimi.model_name = "claude-sonnet-4-5"
+
+    claude_origin = claude.get_replay_origin()
+    kimi_origin = kimi.get_replay_origin()
+    assert claude_origin != kimi_origin
+    assert claude_origin != claude.get_replay_origin(model="claude-opus-4-5")
+
+    text_block = {"type": "text", "text": "answer"}
+    history = [
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "  exact whitespace  ",
+                    "encrypted": "sig-claude",
+                    "replay_origin": claude_origin,
+                },
+                text_block,
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "kimi thought",
+                    "encrypted": "sig-kimi",
+                    "replay_origin": kimi_origin,
+                },
+                text_block,
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "legacy thought",
+                    "encrypted": "sig-legacy",
+                },
+                text_block,
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "",
+                    "encrypted": "sig-omitted",
+                    "replay_origin": claude_origin,
+                },
+                text_block,
+            ],
+        },
+    ]
+
+    _, messages = claude._prepare_payload(history, replay_origin=claude_origin)
+
+    assert messages[0]["content"] == [
+        {
+            "type": "thinking",
+            "thinking": "  exact whitespace  ",
+            "signature": "sig-claude",
+        },
+        text_block,
+    ]
+    assert messages[1]["content"] == [text_block]
+    assert messages[2]["content"] == [text_block]
+    assert messages[3]["content"] == [
+        {
+            "type": "thinking",
+            "thinking": "",
+            "signature": "sig-omitted",
+        },
+        text_block,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_anthropic_query_preserves_thinking_whitespace_and_extra_body_model():
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-base",
+            "key": ["test-key"],
+            "custom_extra_body": {"model": "claude-override"},
+        },
+        provider_settings={},
+    )
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            return Message(
+                id="msg_think",
+                content=[
+                    ThinkingBlock(
+                        type="thinking",
+                        thinking="\n  step 1  \n",
+                        signature="sig_123",
+                    ),
+                    TextBlock(text="ok", type="text"),
+                ],
+                model="claude-override",
+                role="assistant",
+                stop_reason="end_turn",
+                stop_sequence=None,
+                type="message",
+                usage=Usage(input_tokens=1, output_tokens=1),
+            )
+
+    provider.client = SimpleNamespace(messages=FakeMessages())
+
+    response = await provider._query({"model": "claude-base", "messages": []}, None)
+
+    from astrbot.core.provider.provider import build_replay_origin
+
+    assert response.reasoning_content == "\n  step 1  \n"
+    assert response.reasoning_signature == "sig_123"
+    assert response.replay_origin == build_replay_origin(
+        "anthropic_chat_completion",
+        "anthropic-test",
+        "https://api.anthropic.com",
+        "claude-override",
+    )
+    assert response.replay_origin != build_replay_origin(
+        "anthropic_chat_completion",
+        "anthropic-test",
+        "https://api.anthropic.com",
+        "claude-base",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stop_reason", "tool_input", "expected_finish", "error_match"),
+    [
+        ("max_tokens", {"a": 1}, "length", None),
+        ("tool_use", ["bad"], "tool_use", "JSON object"),
+        ("tool_use", None, "tool_use", None),
+        ("max_tokens", "thinking", "length", None),
+    ],
+)
+async def test_anthropic_query_surfaces_max_tokens_and_invalid_tool_use(
+    monkeypatch, stop_reason, tool_input, expected_finish, error_match
+):
+    from anthropic.types import ToolUseBlock
+
+    block = (
+        ThinkingBlock(type="thinking", thinking="still thinking", signature="s1")
+        if tool_input == "thinking"
+        else ToolUseBlock.model_construct(
+            type="tool_use", id="t1", name="fn", input=tool_input
+        )
+    )
+    msg = Message.model_construct(
+        id="msg_case",
+        content=[block],
+        model="claude-test",
+        role="assistant",
+        stop_reason=stop_reason,
+        stop_sequence=None,
+        type="message",
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+    provider = ProviderAnthropic(
+        {
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["sk-test"],
+        },
+        {},
+    )
+
+    async def fake_create(**kwargs):
+        return msg
+
+    monkeypatch.setattr(provider.client.messages, "create", fake_create)
+    try:
+        res = await provider._query({"model": "claude-test", "messages": []}, None)
+        assert res.finish_reason == expected_finish
+        if tool_input == "thinking":
+            assert res.reasoning_content == "still thinking"
+            assert res.completion_text == ""
+        elif error_match is None:
+            expected_args = tool_input if isinstance(tool_input, dict) else {}
+            assert res.tools_call_args == [expected_args]
+            assert res.tools_call_errors == {}
+        else:
+            assert res.tools_call_args == [{}]
+            assert error_match in res.tools_call_errors["t1"]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "blocks",
+        "stop_reasons",
+        "include_stop",
+        "expected_finish",
+        "expected_errors",
+        "expected_tool_ids",
+    ),
+    [
+        (
+            [('{"k":', True, None, "t1", "fn_1")],
+            ("tool_use",),
+            True,
+            "tool_use",
+            {"t1": "Invalid JSON arguments"},
+            [],
+        ),
+        (
+            [("[1, 2]", True, None, "t1", "fn_1")],
+            ("tool_use",),
+            True,
+            "tool_use",
+            {"t1": "JSON object"},
+            [],
+        ),
+        (
+            [("null", True, None, "t1", "fn_1")],
+            ("tool_use",),
+            True,
+            "tool_use",
+            {},
+            ["t1"],
+        ),
+        (
+            [
+                ('{"ok": true}', True, None, "t1", "fn_1"),
+                ('{"bad":', True, None, "t2", "fn_2"),
+            ],
+            ("tool_use",),
+            True,
+            "tool_use",
+            {"t2": "Invalid JSON arguments"},
+            ["t1"],
+        ),
+        (
+            [('{"k": 1}', True, None, "t1", "fn_1")],
+            ("max_tokens", None),
+            True,
+            "length",
+            {},
+            [],
+        ),
+        (
+            [('{"k":', False, None, "t1", "fn_1")],
+            ("max_tokens",),
+            True,
+            "length",
+            {"t1": "Invalid JSON arguments"},
+            [],
+        ),
+        (
+            [('{"k": 1}', True, None, "t1", "fn_1")],
+            ("tool_use",),
+            False,
+            "tool_use",
+            {},
+            ["t1"],
+        ),
+    ],
+)
+async def test_anthropic_stream_surfaces_truncated_and_malformed_tool_calls(
+    monkeypatch,
+    blocks,
+    stop_reasons,
+    include_stop,
+    expected_finish,
+    expected_errors,
+    expected_tool_ids,
+):
+    body = _build_anthropic_tool_sse(blocks, stop_reasons, include_stop)
+    provider = _make_sse_anthropic_provider(monkeypatch, body)
+    try:
+        chunks = [
+            chunk
+            async for chunk in provider._query_stream(
+                {
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "model": "claude-test",
+                },
+                None,
+            )
+        ]
+    finally:
+        await provider.terminate()
+
+    tool_chunks = [c for c in chunks if c.role == "tool"]
+    assert [c.tools_call_ids[0] for c in tool_chunks] == expected_tool_ids
+    final = chunks[-1]
+    assert final.finish_reason == expected_finish
+    assert set(final.tools_call_errors) == set(expected_errors)
+    for call_id, fragment in expected_errors.items():
+        assert fragment in final.tools_call_errors[call_id]
+        assert "raw=" not in final.tools_call_errors[call_id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("blocks", "stop_reasons", "include_stop", "error_match"),
+    [
+        ([('{"k": 1}', False, None, "t1", "fn_1")], (), False, "incomplete tool call"),
+        (
+            [(None, True, None, "t1", "fn_1")],
+            (),
+            False,
+            "without message_stop or stop_reason",
+        ),
+        (
+            [
+                ('{"ok": true}', True, None, "t1", "fn_1"),
+                ('{"bad":', True, None, "t1", "fn_2"),
+            ],
+            ("tool_use",),
+            True,
+            "empty or duplicate",
+        ),
+    ],
+)
+async def test_anthropic_stream_rejects_dropped_tool_stream(
+    monkeypatch, blocks, stop_reasons, include_stop, error_match
+):
+    from astrbot.core.exceptions import ToolCallArgumentError
+
+    body = _build_anthropic_tool_sse(blocks, stop_reasons, include_stop)
+    provider = _make_sse_anthropic_provider(monkeypatch, body)
+    emitted_tools = []
+    try:
+        with pytest.raises(ToolCallArgumentError, match=error_match):
+            async for chunk in provider._query_stream(
+                {
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "model": "claude-test",
+                },
+                None,
+            ):
+                if chunk.role == "tool":
+                    emitted_tools.append(chunk)
+    finally:
+        await provider.terminate()
+
+    assert emitted_tools == []

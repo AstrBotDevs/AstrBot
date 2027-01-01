@@ -2,51 +2,21 @@ import asyncio
 import inspect
 import json
 import os
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock
 
 import pytest
 
-from astrbot.core import sp
-from astrbot.core.computer.booters.local import LocalShellComponent
-from astrbot.core.provider import func_tool_manager as ftm
-from astrbot.core.provider.func_tool_manager import FunctionToolManager
-from astrbot.core.tools.computer_tools.shell import (
+from astrbot.core.agent.runtime import AgentPermissions, Principal, PrincipalType
+from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
+from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
     ExecuteShellTool,
     LocalExecuteShellTool,
     ShellSessionTool,
 )
-from astrbot.core.tools.message_tools import SendMessageToUserTool
-from astrbot.core.tools.web_search_tools import (
-    FirecrawlExtractWebPageTool,
-    FirecrawlWebSearchTool,
-)
-
-
-def test_get_builtin_tool_by_class_returns_cached_instance():
-    manager = FunctionToolManager()
-
-    tool_by_class = manager.get_builtin_tool(SendMessageToUserTool)
-    tool_by_name = manager.get_builtin_tool("send_message_to_user")
-
-    assert tool_by_class is tool_by_name
-    assert manager.get_func("send_message_to_user") is tool_by_class
-    assert tool_by_class.name == "send_message_to_user"
-
-
-def test_builtin_tool_ignores_inactivated_llm_tools():
-    manager = FunctionToolManager()
-    sp.put(
-        "inactivated_llm_tools",
-        ["send_message_to_user"],
-        scope="global",
-        scope_id="global",
-    )
-
-    try:
-        tool = manager.get_builtin_tool(SendMessageToUserTool)
-        assert tool.active is True
-    finally:
-        sp.put("inactivated_llm_tools", [], scope="global", scope_id="global")
+from astrbot.core.config.default import DEFAULT_SHELL_BLOCKLIST
+from astrbot.core.provider import func_tool_manager as ftm
+from astrbot.core.provider.func_tool_manager import FunctionToolManager
 
 
 @pytest.mark.asyncio
@@ -57,7 +27,7 @@ async def test_async_tool_toggle_waits_for_preference_persistence(monkeypatch):
         return None
 
     manager.add_func("custom_tool", [], "Custom tool", handler)
-    get_async = AsyncMock(return_value=[])
+    get_async = AsyncMock(return_value={"permission": "admin"})
     put_async = AsyncMock()
     monkeypatch.setattr(ftm.sp, "get_async", get_async)
     monkeypatch.setattr(ftm.sp, "put_async", put_async)
@@ -65,34 +35,30 @@ async def test_async_tool_toggle_waits_for_preference_persistence(monkeypatch):
     assert await manager.deactivate_llm_tool_async("custom_tool") is True
     assert manager.get_func("custom_tool").active is False
     put_async.assert_awaited_once_with(
+        "global_resource_settings",
         "global",
-        "global",
-        "inactivated_llm_tools",
-        ["custom_tool"],
+        "astrbot/tools/custom_tool",
+        {"enabled": False, "permission": "admin"},
     )
 
-    get_async.return_value = ["custom_tool"]
+    get_async.return_value = {"enabled": False, "permission": "admin"}
     put_async.reset_mock()
 
     assert await manager.activate_llm_tool_async("custom_tool", {}) is True
     assert manager.get_func("custom_tool").active is True
     put_async.assert_awaited_once_with(
+        "global_resource_settings",
         "global",
-        "global",
-        "inactivated_llm_tools",
-        [],
+        "astrbot/tools/custom_tool",
+        {"enabled": True, "permission": "admin"},
     )
 
 
-def test_computer_tools_are_registered_as_builtin_tools():
-    manager = FunctionToolManager()
-
-    tool = manager.get_builtin_tool(ExecuteShellTool)
+def test_sandbox_execute_shell_schema_supports_background():
+    tool = ExecuteShellTool()
 
     assert tool.name == "astrbot_execute_shell"
     assert tool.parameters["properties"]["background"]["default"] is False
-    assert manager.is_builtin_tool("astrbot_execute_shell") is True
-    assert manager.is_builtin_tool("astrbot_shell_session") is True
 
 
 def test_local_execute_shell_schema_replaces_background_with_yield():
@@ -123,7 +89,9 @@ async def test_local_execute_shell_manages_running_and_closed_results(
     tmp_path,
     allow_network,
 ):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     shell = LocalShellComponent()
     shell.exec_managed = AsyncMock(
@@ -148,7 +116,7 @@ async def test_local_execute_shell_manages_running_and_closed_results(
                 "provider_settings": {
                     "computer_use_runtime": "local",
                     "computer_use_local_permissions": {
-                        "admin": {"allow_network": allow_network}
+                        "admin": {"allow_network": allow_network, "filesystem_scope": "workspace"}
                     },
                 }
             }
@@ -194,6 +162,8 @@ async def test_local_execute_shell_manages_running_and_closed_results(
         creator_id="admin-user",
         creator_is_admin=True,
         sandboxed=True,
+        command_mode="blocklist",
+        commands=tuple(DEFAULT_SHELL_BLOCKLIST),
         permission_check=ANY,
         allow_network=allow_network,
         filesystem_scope="workspace",
@@ -225,15 +195,23 @@ async def test_local_execute_shell_manages_running_and_closed_results(
             command="echo done",
         )
 
+        expected_notice = (
+            f"\n{shell_tools.LOCAL_NETWORK_POLICY_NOTICE}"
+            if not allow_network and exit_code != 0
+            else ""
+        )
         assert result == (
             f"Command completed with exit code {exit_code} "
-            f"(wall time: {wall_time}s).\nOutput:\ndone\n"
+            f"(wall time: {wall_time}s).{expected_notice}\nOutput:\ndone\n"
         )
 
     monkeypatch.setattr(shell_tools, "monotonic", lambda: 0)
     shell.exec_managed.side_effect = RuntimeError("execution failed")
     result = await LocalExecuteShellTool().call(FakeWrapper(), command="echo done")
-    assert result == "Error executing command: execution failed"
+    expected_err_suffix = (
+        f"\n{shell_tools.LOCAL_NETWORK_POLICY_NOTICE}" if not allow_network else ""
+    )
+    assert result == f"Error executing command: execution failed{expected_err_suffix}"
 
 
 @pytest.mark.asyncio
@@ -242,7 +220,9 @@ async def test_local_shell_tools_fail_closed_without_sender_identity(
     monkeypatch,
     tmp_path,
 ):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     shell = LocalShellComponent()
     shell.exec_managed = AsyncMock()
@@ -300,12 +280,20 @@ async def test_local_shell_tools_fail_closed_without_sender_identity(
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.name == "nt", reason="Restricted execution needs POSIX.")
+@pytest.mark.parametrize(
+    "principal", [None, Principal(PrincipalType.PLUGIN, "test/weather")]
+)
 async def test_local_member_shell_uses_sandbox_backend(
+    principal,
     monkeypatch,
     tmp_path,
 ):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
-    from astrbot.core.tools.computer_tools import util as computer_util
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        util as computer_util,
+    )
 
     shell = LocalShellComponent()
     shell.exec_managed = AsyncMock(
@@ -349,7 +337,10 @@ async def test_local_member_shell_uses_sandbox_backend(
     async def fake_get_booter(context, session_id):
         return booter
 
-    monkeypatch.setattr(computer_util, "create_process_sandbox", object)
+    wrapper.context.permissions = AgentPermissions(principal=principal)
+    monkeypatch.setattr(
+        computer_util, "get_process_sandbox_status", lambda: {"status": "detected"}
+    )
     monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
     monkeypatch.setattr(
         shell_tools,
@@ -367,13 +358,15 @@ async def test_local_member_shell_uses_sandbox_backend(
     shell.exec_managed.assert_awaited_once_with(
         "python server.py",
         owner_id="umo",
-        creator_id="member-user",
+        creator_id=principal or "member-user",
         creator_is_admin=False,
         cwd=str(tmp_path),
         env={},
         timeout=300,
         yield_time_ms=250,
         sandboxed=True,
+        command_mode="blocklist",
+        commands=tuple(DEFAULT_SHELL_BLOCKLIST),
         permission_check=ANY,
         allow_network=False,
         filesystem_scope="workspace",
@@ -384,7 +377,9 @@ async def test_local_member_shell_uses_sandbox_backend(
 
 @pytest.mark.asyncio
 async def test_local_member_shell_is_denied_without_supported_sandbox(monkeypatch):
-    from astrbot.core.tools.computer_tools import util as computer_util
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        util as computer_util,
+    )
 
     class FakeConfig:
         def get_config(self, umo):
@@ -414,20 +409,64 @@ async def test_local_member_shell_is_denied_without_supported_sandbox(monkeypatc
         },
     )()
 
-    def unavailable_sandbox():
-        raise RuntimeError("No Local process sandbox backend is available.")
-
-    monkeypatch.setattr(computer_util, "create_process_sandbox", unavailable_sandbox)
+    monkeypatch.setattr(
+        computer_util, "get_process_sandbox_status", lambda: {"status": "unsupported"}
+    )
 
     result = await LocalExecuteShellTool().call(wrapper, command="pwd")
 
-    assert "No Local process sandbox backend" in result
+    assert "Local isolation unavailable" in result
+    assert "not supported on this platform" in result
+    assert "Shell execution was blocked" in result
+    assert "1. Keep the configured restrictions:" in result
+    assert "2. Allow execution without Local isolation:" in result
+    assert "Local Permission Policies" in result
+    assert "Do not bypass" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="Restricted execution needs POSIX.")
+async def test_plugin_shell_cannot_control_sender_or_other_plugin_sessions(monkeypatch):
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import shell as tools
+
+    shell = LocalShellComponent()
+    plugin = Principal(PrincipalType.PLUGIN, "test/weather")
+    ctx = SimpleNamespace(
+        context=SimpleNamespace(
+            event=SimpleNamespace(
+                unified_msg_origin="umo", get_sender_id=lambda: plugin.id
+            ),
+            permissions=AgentPermissions(principal=plugin),
+        )
+    )
+    monkeypatch.setattr(tools, "get_local_booter", lambda: SimpleNamespace(shell=shell))
+    monkeypatch.setattr(
+        tools, "check_local_execution_permission", lambda *_: (None, None)
+    )
+    monkeypatch.setattr(tools, "is_local_runtime", lambda _: True)
+    for owner in (plugin.id, Principal(PrincipalType.PLUGIN, "test/other")):
+        shell._sessions["session"] = SimpleNamespace(
+            owner_id="umo",
+            creator_id=owner,
+            creator_is_admin=False,
+            permission_check=lambda: True,
+        )
+        assert (
+            json.loads(await ShellSessionTool().call(ctx, action="list"))["sessions"]
+            == []
+        )
+        result = await ShellSessionTool().call(
+            ctx, action="terminate", session_id="session"
+        )
+        assert "not found" in result
 
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.name == "nt", reason="Restricted execution needs POSIX.")
 async def test_shell_session_tool_lists_sessions_for_current_owner(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     shell = LocalShellComponent()
     shell.list_sessions = AsyncMock(
@@ -490,7 +529,9 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
     component_action,
     yield_time_ms,
 ):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     shell = LocalShellComponent()
     operation = AsyncMock(return_value={"session_id": "sh_test", "status": "running"})
@@ -545,7 +586,9 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
         max_output_chars=42,
     )
 
-    assert json.loads(result)["session_id"] == "sh_test"
+    payload = json.loads(result)
+    assert payload["session_id"] == "sh_test"
+    assert "policy_notice" not in payload
     assert operation.await_args.kwargs["owner_id"] == "group-umo"
     assert operation.await_args.kwargs["requester_id"] == "member-user"
     assert operation.await_args.kwargs["requester_is_admin"] is False
@@ -564,6 +607,10 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
             yield_time_ms=yield_time_ms,
             max_output_chars=42,
         )
+    if component_action == "poll" and yield_time_ms == 0:
+        shell.poll_session.return_value = {"session_id": "sh_test", "status": "failed", "exit_code": 1}
+        failed = await ShellSessionTool().call(FakeWrapper(), action="poll", session_id="sh_test", yield_time_ms=0)
+        assert json.loads(failed)["policy_notice"] == shell_tools.LOCAL_NETWORK_POLICY_NOTICE
 
     if component_action == "write":
         operation.reset_mock()
@@ -585,8 +632,28 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_defaults_to_foreground(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+@pytest.mark.parametrize(
+    ("command", "background"),
+    [
+        pytest.param("chromium https://example.com", None, id="default_foreground"),
+        pytest.param(
+            "nohup firefox >/tmp/astrbot-firefox.log 2>&1 &",
+            True,
+            id="shell_background_suffix",
+        ),
+        pytest.param(
+            "firefox & # already detached",
+            True,
+            id="commented_background_suffix",
+        ),
+    ],
+)
+async def test_execute_shell_handles_detached_background_commands(
+    monkeypatch, command, background
+):
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -620,17 +687,20 @@ async def test_execute_shell_defaults_to_foreground(monkeypatch):
 
     monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
 
-    result = await ExecuteShellTool().call(
-        FakeWrapper(), command="chromium https://example.com"
-    )
+    call_kwargs = {"command": command}
+    if background is not None:
+        call_kwargs["background"] = background
+    result = await ExecuteShellTool().call(FakeWrapper(), **call_kwargs)
 
     assert json.loads(result)["success"] is True
-    assert calls == [{"command": "chromium https://example.com", "background": False}]
+    assert calls == [{"command": command, "background": False}]
 
 
 @pytest.mark.asyncio
 async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -676,7 +746,9 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -718,98 +790,6 @@ async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
     assert calls == [{"FOO": "bar", "MUTATED_BY_FAKE_SHELL": "first"}]
 
 
-@pytest.mark.asyncio
-async def test_execute_shell_avoids_double_background_for_detached_commands(
-    monkeypatch,
-):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
-
-    calls = []
-
-    class FakeShell:
-        async def exec(
-            self, command, cwd=None, background=False, env=None, timeout=None
-        ):
-            calls.append({"command": command, "background": background})
-            return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
-
-    class FakeBooter:
-        shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
-    async def fake_get_booter(context, session_id):
-        return FakeBooter()
-
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
-
-    command = "nohup firefox >/tmp/astrbot-firefox.log 2>&1 &"
-    result = await ExecuteShellTool().call(
-        FakeWrapper(), command=command, background=True
-    )
-
-    assert json.loads(result)["success"] is True
-    assert calls == [{"command": command, "background": False}]
-
-
-@pytest.mark.asyncio
-async def test_execute_shell_recognizes_commented_background_command(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
-
-    calls = []
-
-    class FakeShell:
-        async def exec(
-            self, command, cwd=None, background=False, env=None, timeout=None
-        ):
-            calls.append({"command": command, "background": background})
-            return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
-
-    class FakeBooter:
-        shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
-    async def fake_get_booter(context, session_id):
-        return FakeBooter()
-
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
-
-    command = "firefox & # already detached"
-    result = await ExecuteShellTool().call(
-        FakeWrapper(), command=command, background=True
-    )
-
-    assert json.loads(result)["success"] is True
-    assert calls == [{"command": command, "background": False}]
-
-
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
@@ -823,14 +803,18 @@ async def test_execute_shell_recognizes_commented_background_command(monkeypatch
     ],
 )
 def test_is_self_detached_command_handles_quotes_and_comments(command, expected):
-    from astrbot.core.tools.computer_tools.shell import _is_self_detached_command
+    from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
+        _is_self_detached_command,
+    )
 
     assert _is_self_detached_command(command) is expected
 
 
 @pytest.mark.asyncio
 async def test_execute_shell_reports_blank_exception_type(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     class BlankError(Exception):
         def __str__(self):
@@ -870,18 +854,6 @@ async def test_execute_shell_reports_blank_exception_type(monkeypatch):
     assert result == "Error executing command: BlankError"
 
 
-def test_firecrawl_tools_are_registered_as_builtin_tools():
-    manager = FunctionToolManager()
-
-    search_tool = manager.get_builtin_tool(FirecrawlWebSearchTool)
-    extract_tool = manager.get_builtin_tool(FirecrawlExtractWebPageTool)
-
-    assert search_tool.name == "web_search_firecrawl"
-    assert extract_tool.name == "firecrawl_extract_web_page"
-    assert manager.is_builtin_tool("web_search_firecrawl") is True
-    assert manager.is_builtin_tool("firecrawl_extract_web_page") is True
-
-
 @pytest.mark.asyncio
 async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
     """Disabling an MCP server must clean up in the task that connected.
@@ -914,6 +886,33 @@ async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
+    manager = FunctionToolManager()
+
+    async def fake_list_tools(self):
+        self.tools = [SimpleNamespace(name="search", description="", inputSchema={})]
+
+    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", AsyncMock())
+    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
+    monkeypatch.setattr(ftm.MCPClient, "cleanup", AsyncMock())
+    server = "知识库"
+    namespace = ftm.MCPTool.server_namespace(server)
+    monkeypatch.setattr(
+        ftm, "legacy_setting", AsyncMock(return_value=[f"mcp__{namespace}__search"])
+    )
+    monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value={}))
+    config = {"command": "python"}
+    await manager.enable_mcp_server(server, config, timeout=5)
+    try:
+        tool = manager.get_func(f"mcp__{namespace}__search")
+        assert tool is not None and not tool.active
+        with pytest.raises(ftm.MCPInitError, match="share tool namespace"):
+            await manager.enable_mcp_server(namespace, config, timeout=5)
+    finally:
+        await manager.disable_mcp_server(server, timeout=5)
+
+
+@pytest.mark.asyncio
 async def test_mcp_shutdown_cleanup_survives_late_cancellation(monkeypatch):
     """A cancellation arriving mid-cleanup must not abort the cleanup."""
     manager = FunctionToolManager()
@@ -939,6 +938,50 @@ async def test_mcp_shutdown_cleanup_survives_late_cancellation(monkeypatch):
 
     assert len(cleanup_calls) == 2
     assert "dummy" not in manager.mcp_client_dict
+
+
+@pytest.mark.asyncio
+async def test_mcp_registration_error_surfaces_instead_of_timeout(monkeypatch):
+    """A tool that cannot be registered must fail fast with the real error.
+
+    Registration happens after the handshake succeeded, so an exception raised
+    there used to kill the lifecycle task silently and resurface as an
+    initialization timeout long after the connection was actually usable.
+    """
+    manager = FunctionToolManager()
+    cleanup_calls = []
+    previous_tool = ftm.MCPTool(
+        mcp_tool=SimpleNamespace(name="previous_tool", description="", inputSchema={}),
+        mcp_client=SimpleNamespace(),
+        mcp_server_name="dummy",
+    )
+    manager.func_list.append(previous_tool)
+
+    async def fake_connect(self, config, name):
+        pass
+
+    async def fake_list_tools(self):
+        # Tool names must be strings to be sanitized for the LLM API.
+        self.tools = [SimpleNamespace(name=123, description="", inputSchema={})]
+
+    async def fake_cleanup(self):
+        cleanup_calls.append(self)
+
+    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
+    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
+    monkeypatch.setattr(ftm.MCPClient, "cleanup", fake_cleanup)
+
+    start = asyncio.get_running_loop().time()
+    with pytest.raises(TypeError):
+        await manager.enable_mcp_server("dummy", {"command": "python"}, timeout=5)
+    elapsed = asyncio.get_running_loop().time() - start
+
+    assert elapsed < 2, "registration errors must not wait for the timeout"
+    assert len(cleanup_calls) == 1
+    assert "dummy" not in manager.mcp_client_dict
+    assert manager.func_list == [previous_tool], (
+        "failed registration must not touch func_list"
+    )
 
 
 @pytest.mark.asyncio

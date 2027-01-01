@@ -256,3 +256,30 @@ async def test_rank_fusion_does_not_promote_a_single_low_scoring_kb_result():
         "weak",
     ]
     assert results[-1].score == pytest.approx(0.1)
+
+
+@pytest.mark.asyncio
+async def test_rank_fusion_dense_weight_override_and_validation():
+    dense = [
+        make_dense_result("dense-best", 0.99),
+        make_dense_result("sparse-best", 0.50),
+    ]
+    sparse = [
+        make_sparse_result("sparse-best", "kb", 10.0, 1),
+        make_sparse_result("dense-best", "kb", 1.0, 2),
+    ]
+    fusion = RankFusion(kb_db=None)
+
+    default = await fusion.fuse(dense_results=dense, sparse_results=sparse)
+    tuned = await fusion.fuse(
+        dense_results=dense, sparse_results=sparse, dense_weight=0.2
+    )
+    assert [r.chunk_id for r in default] == ["dense-best", "sparse-best"]
+    assert [r.chunk_id for r in tuned] == ["sparse-best", "dense-best"]
+    assert tuned[0].score == pytest.approx(0.8)
+
+    for invalid in (-0.1, 1.1):
+        with pytest.raises(ValueError, match="dense_weight"):
+            await fusion.fuse(
+                dense_results=dense, sparse_results=sparse, dense_weight=invalid
+            )

@@ -4,6 +4,8 @@ import {
 } from './routeConstants.mjs';
 import type { RouteLocationNormalized } from 'vue-router';
 
+const ChatPage = () => import('@/views/ChatPage.vue');
+
 const redirectToDataTab = (name: string) => (to: RouteLocationNormalized) => ({
   name,
   query: to.query,
@@ -164,7 +166,7 @@ const MainRoutes = {
     {
       name: 'SessionManagement',
       path: '/session-management',
-      component: () => import('@/views/SessionManagementPage.vue')
+      redirect: '/config?scope=sessions'
     },
     {
       name: 'Persona',
@@ -270,43 +272,33 @@ const MainRoutes = {
       ]
     },
 
-    // 旧版本的知识库路由
+    // Legacy Alkaid routes were retired in favor of the native knowledge base.
     {
-      name: 'KnowledgeBase',
-      path: '/alkaid/knowledge-base',
-      component: () => import('@/views/alkaid/KnowledgeBase.vue'),
+      path: '/alkaid/:pathMatch(.*)*',
+      redirect: '/knowledge-base'
     },
-    // {
-    //   name: 'Alkaid',
-    //   path: '/alkaid',
-    //   component: () => import('@/views/AlkaidPage.vue'),
-    //   children: [
-    //     {
-    //       path: 'knowledge-base',
-    //       name: 'KnowledgeBase',
-    //       component: () => import('@/views/alkaid/KnowledgeBase.vue')
-    //     },
-    //     {
-    //       path: 'long-term-memory',
-    //       name: 'LongTermMemory',
-    //       component: () => import('@/views/alkaid/LongTermMemory.vue')
-    //     },
-    //     {
-    //       path: 'other',
-    //       name: 'OtherFeatures',
-    //       component: () => import('@/views/alkaid/Other.vue')
-    //     }
-    //   ]
-    // },
     {
       name: 'Chat',
       path: '/chat',
-      component: () => import('@/views/ChatPage.vue'),
+      component: ChatPage,
+      meta: { chatWorkspace: 'chat' as const },
       children: [
+        {
+          path: 'models',
+          name: 'ChatModels',
+          component: ChatPage,
+          meta: { chatWorkspace: 'providers' as const }
+        },
+        {
+          path: 'onboarding',
+          name: 'ChatOnboarding',
+          component: ChatPage,
+          meta: { chatWorkspace: 'onboarding' as const }
+        },
         {
           path: ':conversationId',
           name: 'ChatDetail',
-          component: () => import('@/views/ChatPage.vue'),
+          component: ChatPage,
           props: true
         }
       ]
