@@ -1,6 +1,7 @@
 """Adapter cleanup must respect selections and exact ownership boundaries."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -23,6 +24,11 @@ from astrbot.core.umop_config_router import UmopConfigRouter
 from astrbot.core.utils.shared_preferences import SharedPreferences
 from astrbot.dashboard.services import bot_cleanup_service, config_service
 from astrbot.dashboard.services.bot_cleanup_service import delete_bot_data
+
+
+@asynccontextmanager
+async def _null_lifecycle():
+    yield
 
 
 @pytest.mark.asyncio
@@ -198,7 +204,9 @@ async def test_delete_bot_keeps_config_on_cleanup_failure(monkeypatch):
         astrbot_config={"platform": [bot]},
         event_bus=bus,
         platform_manager=SimpleNamespace(
-            terminate_platform=AsyncMock(), load_platform=AsyncMock()
+            terminate_platform=AsyncMock(),
+            load_platform=AsyncMock(),
+            platform_lifecycle=lambda bot_id: _null_lifecycle(),
         ),
     )
     cleanup = AsyncMock(side_effect=RuntimeError("storage unavailable"))

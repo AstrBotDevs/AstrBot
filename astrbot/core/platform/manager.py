@@ -1,7 +1,8 @@
 import asyncio
 import traceback
 from asyncio import Queue
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 
@@ -33,6 +34,7 @@ class PlatformManager:
 
         self._inst_map: dict[str, Platform] = {}
         self._bot_locks: dict[str, asyncio.Lock] = {}
+        self._bot_lock_owners: dict[str, tuple[asyncio.Task, int]] = {}
         self._platform_tasks: dict[str, PlatformTasks] = {}
         self._terminating: set[asyncio.Task[None]] = set()
         self._shutting_down = False
@@ -142,7 +144,9 @@ class PlatformManager:
         config.update(state)
         return await self.astrbot_config.save_config_async()
 
-    async def load_platform(self, platform_config: dict) -> None:
+    async def load_platform(
+        self, platform_config: dict, *, dispatch_loaded_handlers: bool = True
+    ) -> None:
         """实例化一个平台"""
         # A reload may have been awaiting the old adapter when shutdown began.
         if self._shutting_down:
@@ -277,6 +281,10 @@ class PlatformManager:
             f"platform_{platform_config['type']}_{platform_config['id']}",
             inst,
         )
+        if dispatch_loaded_handlers:
+            await self._dispatch_platform_loaded_handlers()
+
+    async def _dispatch_platform_loaded_handlers(self) -> None:
         handlers = star_handlers_registry.get_handlers_by_event_type(
             EventType.OnPlatformLoadedEvent,
         )
@@ -319,39 +327,75 @@ class PlatformManager:
                 if platform:
                     platform.record_error(error_msg, tb_str)
 
-    def _bot_lock(self, platform_id: str) -> asyncio.Lock:
-        return self._bot_locks.setdefault(platform_id, asyncio.Lock())
+    @asynccontextmanager
+    async def platform_lifecycle(self, platform_id: str) -> AsyncIterator[None]:
+        """Serialize lifecycle operations for one bot.
+
+        Re-entrant for the owning task so a caller holding the lock across a
+        wider operation (e.g. deleting a bot, including config removal and
+        rollback) can still call terminate_platform()/reload() inside it,
+        while other tasks wait for the whole operation to finish.
+        """
+        task = asyncio.current_task()
+        owner = self._bot_lock_owners.get(platform_id)
+        if owner is not None and owner[0] is task:
+            self._bot_lock_owners[platform_id] = (task, owner[1] + 1)
+            try:
+                yield
+            finally:
+                self._bot_lock_owners[platform_id] = (task, owner[1])
+            return
+        lock = self._bot_locks.setdefault(platform_id, asyncio.Lock())
+        await lock.acquire()
+        self._bot_lock_owners[platform_id] = (task, 1)
+        try:
+            yield
+        finally:
+            del self._bot_lock_owners[platform_id]
+            lock.release()
+            # Drop idle entries so create/delete cycles with distinct bot
+            # IDs do not grow the registry forever. No await between
+            # release() and this check, so no new holder can slip in; a
+            # queued waiter keeps the entry alive.
+            waiters = getattr(lock, "_waiters", None)
+            if not lock.locked() and not waiters:
+                if self._bot_locks.get(platform_id) is lock:
+                    del self._bot_locks[platform_id]
 
     async def reload(self, platform_config: dict) -> None:
         # Serialize reloads per bot: _terminate_platform() drops the map entry
         # before the old adapter finishes shutting down, so an overlapping
         # reload of the same bot would load a second adapter and orphan one
         # of them. Other bots keep their own lock and are not blocked.
-        async with self._bot_lock(platform_config["id"]):
+        platform_id = platform_config["id"]
+        loaded = False
+        async with self.platform_lifecycle(platform_id):
             if self._shutting_down:
                 return
-            await self._terminate_platform(platform_config["id"])
+            await self._terminate_platform(platform_id)
             if platform_config["enable"]:
-                await self.load_platform(platform_config)
-
-            # 和配置文件保持同步
-            config_ids = [provider["id"] for provider in self.platforms_config]
-            for key in list(self._inst_map.keys()):
-                if key in config_ids:
-                    continue
-                lock = self._bot_locks.get(key)
-                if lock is not None and lock.locked():
-                    # That bot is mid-reload; taking its lock here while
-                    # holding this bot's lock could deadlock. Its own reload
-                    # leaves exactly one adapter, cleaned up by a later
-                    # reload or delete.
-                    continue
-                await self._terminate_platform(key)
+                await self.load_platform(
+                    platform_config, dispatch_loaded_handlers=False
+                )
+                loaded = platform_id in self._inst_map
+        # Dispatch OnPlatformLoaded handlers without holding the bot lock:
+        # a handler may itself call a lifecycle operation for this bot.
+        if loaded and not self._shutting_down:
+            await self._dispatch_platform_loaded_handlers()
+        # 和配置文件保持同步: terminate adapters whose config is gone,
+        # taking each stale bot's own lock so cleanup cannot race its reload.
+        config_ids = [provider["id"] for provider in self.platforms_config]
+        for key in sorted(self._inst_map):
+            if key in config_ids:
+                continue
+            async with self.platform_lifecycle(key):
+                if key not in config_ids:
+                    await self._terminate_platform(key)
 
     async def terminate_platform(self, platform_id: str) -> None:
         # Take the same per-bot lock as reload() so deleting or disabling a
         # bot cannot interleave with an in-flight reload of that bot.
-        async with self._bot_lock(platform_id):
+        async with self.platform_lifecycle(platform_id):
             await self._terminate_platform(platform_id)
 
     async def _terminate_platform(self, platform_id: str) -> None:
