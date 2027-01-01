@@ -937,6 +937,15 @@ class ConfigProfileService:
             for key in ("provider_sources", "provider", "platform"):
                 config[key] = default_conf.get(key, [])
 
+        if config_id == "default":
+            from astrbot.core.agent.mcp_oauth import (
+                sync_default_mcp_oauth_callback_base,
+            )
+
+            sync_default_mcp_oauth_callback_base(
+                config, previous_config=self.acm.confs[config_id]
+            )
+
         from astrbot.dashboard.services.agent_config_service import AgentConfigService
 
         host = self.core_lifecycle
