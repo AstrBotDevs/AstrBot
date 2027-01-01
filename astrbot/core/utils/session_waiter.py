@@ -10,6 +10,7 @@ from typing import Any
 
 import astrbot.core.message.components as Comp
 from astrbot.core.platform import AstrMessageEvent
+from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 
 USER_SESSIONS: dict[str, "SessionWaiter"] = {}  # 存储 SessionWaiter 实例
 FILTERS: list["SessionFilter"] = []  # 存储 SessionFilter 实例
@@ -31,6 +32,8 @@ class SessionController:
 
     def stop(self, error: Exception | None = None) -> None:
         """立即结束这个会话"""
+        if self.current_event and not self.current_event.is_set():
+            self.current_event.set()
         if not self.future.done():
             if error:
                 self.future.set_exception(error)
@@ -46,6 +49,9 @@ class SessionController:
             当 reset_timeout 设置为 False 时, 代表继续维持原来的超时时间, 新 timeout = 原来剩余的timeout + timeout (可以 < 0)
 
         """
+        if self.future.done():
+            return
+
         new_ts = time.time()
 
         if reset_timeout:
@@ -75,7 +81,7 @@ class SessionController:
         """等待事件结束或超时"""
         try:
             await asyncio.wait_for(event.wait(), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             if not self.future.done():
                 self.future.set_exception(TimeoutError("等待超时"))
         except asyncio.CancelledError:
@@ -116,10 +122,36 @@ class SessionWaiter:
 
         self.session_controller = SessionController()
         self.record_history_chains = record_history_chains
+        self._plugin_id: str | None = None
+        self._registered = False
         """是否记录历史消息链"""
 
         self._lock = asyncio.Lock()
         """需要保证一个 session 同时只有一个 trigger"""
+
+    def start_wait(
+        self,
+        handler: Callable[[SessionController, AstrMessageEvent], Awaitable[Any]],
+        timeout: int = 30,
+    ) -> asyncio.Future[None]:
+        """Register immediately; the caller must close the waiter on exit.
+
+        Args:
+            handler: Callback for an eligible message.
+            timeout: Number of seconds to wait for a message.
+
+        Returns:
+            The completion future, which can be awaited after asynchronous setup.
+        """
+        self.handler = handler
+        # The next message may arrive in an unrelated task.
+        self._plugin_id = current_plugin_id.get()
+        FILTERS.append(self.session_filter)
+        self._registered = True
+        USER_SESSIONS[self.session_id] = self
+
+        self.session_controller.keep(timeout, reset_timeout=True)
+        return self.session_controller.future
 
     async def register_wait(
         self,
@@ -127,27 +159,27 @@ class SessionWaiter:
         timeout: int = 30,
     ) -> Any:
         """等待外部输入并处理"""
-        self.handler = handler
-        USER_SESSIONS[self.session_id] = self
-
-        # 开始一个会话保持事件
-        self.session_controller.keep(timeout, reset_timeout=True)
-
         try:
-            return await self.session_controller.future
+            return await self.start_wait(handler, timeout)
         finally:
-            # Clean up once on success, failure, or cancellation. A shared filter
-            # can have another registration that must not be removed twice.
-            self._cleanup()
+            self.close()
 
-    def _cleanup(self, error: Exception | None = None) -> None:
-        """清理会话"""
-        USER_SESSIONS.pop(self.session_id, None)
+    def close(self) -> None:
+        """Release this registration and finish its timeout task."""
+        if not self._registered:
+            return
+        self._registered = False
+        if USER_SESSIONS.get(self.session_id) is self:
+            USER_SESSIONS.pop(self.session_id)
         try:
             FILTERS.remove(self.session_filter)
         except ValueError:
             pass
-        self.session_controller.stop(error)
+        self.session_controller.stop()
+        # A timeout can fire before the caller reaches its await.
+        future = self.session_controller.future
+        if not future.cancelled():
+            future.exception()
 
     @classmethod
     async def trigger(cls, session_id: str, event: AstrMessageEvent) -> None:
@@ -165,7 +197,8 @@ class SessionWaiter:
                 try:
                     # TODO: 这里使用 create_task，跟踪 task，防止超时后这里 handler 仍然在执行
                     assert session.handler is not None
-                    await session.handler(session.session_controller, event)
+                    with plugin_scope(session._plugin_id):
+                        await session.handler(session.session_controller, event)
                 except Exception as e:
                     session.session_controller.stop(e)
 
@@ -193,8 +226,6 @@ def session_waiter(timeout: int = 30, record_history_chains: bool = False):
                 raise ValueError("session_filter 必须是 SessionFilter")
 
             session_id = session_filter.filter(event)
-            FILTERS.append(session_filter)
-
             waiter = SessionWaiter(session_filter, session_id, record_history_chains)
             return await waiter.register_wait(func, timeout)
 

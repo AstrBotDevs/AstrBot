@@ -1,9 +1,7 @@
-from astrbot.core.log import LogManager
+from astrbot import logger
 
 from .local_strategy import LocalRenderStrategy
 from .network_strategy import NetworkRenderStrategy
-
-logger = LogManager.GetLogger(log_name="astrbot")
 
 
 class HtmlRenderer:
@@ -13,6 +11,10 @@ class HtmlRenderer:
 
     async def initialize(self) -> None:
         await self.network_strategy.initialize()
+
+    async def close(self) -> None:
+        """Close underlying network rendering resources."""
+        await self.network_strategy.close()
 
     async def render_custom_template(
         self,

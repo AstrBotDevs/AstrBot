@@ -124,7 +124,7 @@
           <div v-else class="skills-list">
             <OutlinedActionListItem
               v-for="skill in filteredSkills"
-              :key="skill.name"
+              :key="skill.resource?.key || skill.name"
               :title="skill.name"
               class="skill-list-item"
               :class="{
@@ -202,7 +202,7 @@
                       size="small"
                       class="list-action-icon-btn"
                       :disabled="
-                        itemLoading[skill.name] || isReadOnlySourceSkill(skill)
+                        itemLoading[skill.resource?.key || skill.name] || isReadOnlySourceSkill(skill)
                       "
                       @click.stop="downloadSkill(skill)"
                     />
@@ -221,7 +221,7 @@
                       size="small"
                       class="list-action-icon-btn"
                       :disabled="
-                        itemLoading[skill.name] || isReadOnlySourceSkill(skill)
+                        itemLoading[skill.resource?.key || skill.name] || isReadOnlySourceSkill(skill)
                       "
                       @click.stop="confirmDelete(skill)"
                     />
@@ -229,7 +229,7 @@
                 </v-tooltip>
               </template>
 
-              <template v-if="!batchSelectionEnabled" #control>
+              <template v-if="!batchSelectionEnabled && !isSandboxPresetSkill(skill)" #control>
                 <v-tooltip location="top">
                   <template #activator="{ props }">
                     <v-switch
@@ -248,10 +248,9 @@
                           ? tm('skills.disable')
                           : tm('skills.enable')
                       "
-                      :loading="itemLoading[skill.name] || false"
+                      :loading="itemLoading[skill.resource?.key || skill.name] || false"
                       :disabled="
-                        itemLoading[skill.name] ||
-                        isSandboxPresetSkill(skill) ||
+                        itemLoading[skill.resource?.key || skill.name] ||
                         isInactivePluginSkill(skill)
                       "
                       @click.stop
@@ -790,10 +789,11 @@
     </v-dialog>
 
     <v-dialog
-      v-model="editorDialog.show"
+      :model-value="editorDialog.show"
       max-width="1180px"
       :fullscreen="$vuetify.display.mdAndDown"
       :persistent="editorDialog.saving"
+      @update:model-value="!$event && closeSkillEditor()"
     >
       <v-card class="skill-editor-dialog">
         <v-card-title
@@ -959,7 +959,7 @@
 
 <script>
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
-import { VueMonacoEditor } from "@guolao/vue-monaco-editor";
+import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { skillApi, systemConfigApi } from "@/api/v1";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import OutlinedActionListItem from "@/components/shared/OutlinedActionListItem.vue";
@@ -1021,6 +1021,7 @@ export default {
     const editorDialog = reactive({
       show: false,
       skillName: "",
+      resourceKey: undefined,
       currentDir: "",
       entries: [],
       filePath: "",
@@ -1032,6 +1033,7 @@ export default {
       saving: false,
       error: "",
     });
+    let editorSession = 0;
 
     const neoEnabled = ref(false);
     const neoUnavailableMessage = ref("");
@@ -1600,9 +1602,9 @@ export default {
         return;
       }
       const nextActive = !skill.active;
-      itemLoading[skill.name] = true;
+      itemLoading[skill.resource?.key || skill.name] = true;
       try {
-        const res = await skillApi.setEnabled(skill.name, nextActive);
+        const res = await skillApi.setEnabled(skill.name, nextActive, skill.resource?.key);
         handleApiResponse(
           res,
           tm("skills.updateSuccess"),
@@ -1614,7 +1616,7 @@ export default {
       } catch (_err) {
         showMessage(tm("skills.updateFailed"), "error");
       } finally {
-        itemLoading[skill.name] = false;
+        itemLoading[skill.resource?.key || skill.name] = false;
       }
     };
 
@@ -1661,7 +1663,7 @@ export default {
         showMessage(tm("skills.pluginReadonly"), "warning");
         return;
       }
-      itemLoading[skill.name] = true;
+      itemLoading[skill.resource?.key || skill.name] = true;
       try {
         const res = await skillApi.download(skill.name);
         const blob = new Blob([res.data], { type: "application/zip" });
@@ -1677,12 +1679,14 @@ export default {
       } catch (_err) {
         showMessage(tm("skills.downloadFailed"), "error");
       } finally {
-        itemLoading[skill.name] = false;
+        itemLoading[skill.resource?.key || skill.name] = false;
       }
     };
 
     const resetEditorDialog = () => {
+      editorSession++;
       editorDialog.skillName = "";
+      editorDialog.resourceKey = undefined;
       editorDialog.currentDir = "";
       editorDialog.entries = [];
       editorDialog.filePath = "";
@@ -1697,10 +1701,16 @@ export default {
 
     const loadSkillDir = async (path = "") => {
       if (!editorDialog.skillName) return [];
+      const session = editorSession;
       editorDialog.loadingFiles = true;
       editorDialog.error = "";
       try {
-        const res = await skillApi.listFiles(editorDialog.skillName, path);
+        const res = await skillApi.listFiles(
+          editorDialog.skillName,
+          path,
+          editorDialog.resourceKey,
+        );
+        if (session !== editorSession) return [];
         if (res?.data?.status !== "ok") {
           editorDialog.error =
             res?.data?.message || tm("skills.editorLoadFailed");
@@ -1713,10 +1723,11 @@ export default {
           : [];
         return editorDialog.entries;
       } catch (_err) {
-        editorDialog.error = tm("skills.editorLoadFailed");
+        if (session === editorSession)
+          editorDialog.error = tm("skills.editorLoadFailed");
         return [];
       } finally {
-        editorDialog.loadingFiles = false;
+        if (session === editorSession) editorDialog.loadingFiles = false;
       }
     };
 
@@ -1728,10 +1739,16 @@ export default {
       ) {
         return;
       }
+      const session = editorSession;
       editorDialog.loadingFile = true;
       editorDialog.error = "";
       try {
-        const res = await skillApi.getFile(editorDialog.skillName, path);
+        const res = await skillApi.getFile(
+          editorDialog.skillName,
+          path,
+          editorDialog.resourceKey,
+        );
+        if (session !== editorSession) return;
         if (res?.data?.status !== "ok") {
           editorDialog.error =
             res?.data?.message || tm("skills.editorLoadFailed");
@@ -1742,11 +1759,12 @@ export default {
         editorDialog.content = payload.content || "";
         editorDialog.fileEditable = payload.editable !== false;
         await nextTick();
-        editorDialog.fileDirty = false;
+        if (session === editorSession) editorDialog.fileDirty = false;
       } catch (_err) {
-        editorDialog.error = tm("skills.editorLoadFailed");
+        if (session === editorSession)
+          editorDialog.error = tm("skills.editorLoadFailed");
       } finally {
-        editorDialog.loadingFile = false;
+        if (session === editorSession) editorDialog.loadingFile = false;
       }
     };
 
@@ -1757,8 +1775,11 @@ export default {
       }
       resetEditorDialog();
       editorDialog.skillName = skill.name;
+      editorDialog.resourceKey = skill.resource?.key;
       editorDialog.show = true;
+      const session = editorSession;
       const entries = await loadSkillDir("");
+      if (session !== editorSession) return;
       const skillMd = entries.find((entry) => entry.path === "SKILL.md");
       if (skillMd?.editable) {
         await loadSkillFile(skillMd.path);
@@ -1815,27 +1836,38 @@ export default {
       }
       editorDialog.saving = true;
       editorDialog.error = "";
+      const { filePath, content } = editorDialog;
+      let saveError;
       try {
         const res = await skillApi.updateFile(
           editorDialog.skillName,
-          editorDialog.filePath,
-          editorDialog.content,
+          filePath,
+          content,
+          editorDialog.resourceKey,
         );
-        if (res?.data?.status !== "ok") {
-          editorDialog.error =
-            res?.data?.message || tm("skills.editorSaveFailed");
-          showMessage(editorDialog.error, "error");
+        if (res?.data?.status === "ok") {
+          if (
+            editorDialog.filePath === filePath &&
+            editorDialog.content === content
+          ) {
+            editorDialog.fileDirty = false;
+            showMessage(tm("skills.editorSaveSuccess"), "success");
+          }
+          await fetchSkills();
           return;
         }
-        editorDialog.fileDirty = false;
-        showMessage(tm("skills.editorSaveSuccess"), "success");
-        await fetchSkills();
+        saveError = res?.data?.message || tm("skills.editorSaveFailed");
       } catch (_err) {
-        editorDialog.error = tm("skills.editorSaveFailed");
-        showMessage(tm("skills.editorSaveFailed"), "error");
+        saveError = tm("skills.editorSaveFailed");
       } finally {
         editorDialog.saving = false;
       }
+      if (editorDialog.filePath === filePath && !editorDialog.loadingFile) {
+        editorDialog.error = saveError;
+      } else {
+        saveError = `${filePath}: ${saveError}`;
+      }
+      showMessage(saveError, "error");
     };
 
     const fetchNeoCandidates = async () => {

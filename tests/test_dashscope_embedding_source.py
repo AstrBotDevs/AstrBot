@@ -51,16 +51,17 @@ def test_requires_api_key():
         DashScopeEmbeddingProvider({"embedding_api_key": ""}, {})
 
 
-def test_env_var_fallback(monkeypatch):
+@pytest.mark.parametrize(
+    ("config_api_key", "expected_api_key"),
+    [
+        pytest.param("", "sk-from-env", id="env_var_fallback"),
+        pytest.param("sk-config", "sk-config", id="config_takes_precedence"),
+    ],
+)
+def test_api_key_resolution(monkeypatch, config_api_key, expected_api_key):
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-from-env")
-    provider = DashScopeEmbeddingProvider({"embedding_api_key": ""}, {})
-    assert provider.api_key == "sk-from-env"
-
-
-def test_api_key_takes_precedence_over_env(monkeypatch):
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-from-env")
-    provider = DashScopeEmbeddingProvider({"embedding_api_key": "sk-config"}, {})
-    assert provider.api_key == "sk-config"
+    provider = DashScopeEmbeddingProvider({"embedding_api_key": config_api_key}, {})
+    assert provider.api_key == expected_api_key
 
 
 def test_defaults():
@@ -210,27 +211,16 @@ async def test_empty_input_returns_early(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_zero_embedding_dimension_omitted(monkeypatch):
-    """A zero dimension is invalid and must be omitted from the SDK call."""
-    provider = _make_provider({"embedding_dimensions": 0})
-    captured: dict = {}
-
-    def fake_call(**kwargs):
-        captured["kwargs"] = kwargs
-        return _FakeResponse(
-            output={"embeddings": [{"embedding": [0.1], "text_index": 0}]}
-        )
-
-    _patch_sdk(monkeypatch, text=fake_call)
-
-    await provider.get_embeddings(["hi"])
-    assert "dimension" not in captured["kwargs"]
-
-
-@pytest.mark.asyncio
-async def test_non_int_embedding_dimension_omitted(monkeypatch):
-    """A non-integer dimension is invalid and must be omitted from the SDK call."""
-    provider = _make_provider({"embedding_dimensions": "abc"})
+@pytest.mark.parametrize(
+    "embedding_dimensions",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param("abc", id="non_int"),
+    ],
+)
+async def test_invalid_embedding_dimension_omitted(monkeypatch, embedding_dimensions):
+    """An invalid dimension must be omitted from the SDK call."""
+    provider = _make_provider({"embedding_dimensions": embedding_dimensions})
     captured: dict = {}
 
     def fake_call(**kwargs):
@@ -319,16 +309,20 @@ async def test_no_embeddings_raises(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_get_dim_returns_configured():
-    provider = _make_provider({"embedding_dimensions": 768})
-    assert provider.get_dim() == 768
+@pytest.mark.parametrize(
+    ("embedding_dimensions", "expected_dim"),
+    [
+        pytest.param(768, 768, id="configured"),
+        pytest.param("abc", 0, id="invalid"),
+    ],
+)
+def test_get_dim_returns_configured_or_zero_when_invalid(
+    embedding_dimensions, expected_dim
+):
+    provider = _make_provider({"embedding_dimensions": embedding_dimensions})
+    assert provider.get_dim() == expected_dim
 
 
 def test_get_dim_returns_zero_when_not_set():
     provider = _make_provider()
-    assert provider.get_dim() == 0
-
-
-def test_get_dim_returns_zero_when_invalid():
-    provider = _make_provider({"embedding_dimensions": "abc"})
     assert provider.get_dim() == 0

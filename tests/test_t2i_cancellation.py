@@ -41,10 +41,12 @@ async def render_service(tmp_path, monkeypatch, response_status):
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
     endpoint = f"http://127.0.0.1:{runner.addresses[0][1]}/text2img"
+    renderer = HtmlRenderer(endpoint)
     try:
-        yield HtmlRenderer(endpoint), started, release, tmp_path
+        yield renderer, started, release, tmp_path
     finally:
         release.set()
+        await renderer.close()
         await runner.cleanup()
 
 
@@ -54,7 +56,7 @@ def response_status():
 
 
 @pytest_asyncio.fixture
-async def decorated_reply(render_service, monkeypatch):
+async def decorated_reply(render_service):
     renderer, _, _, _ = render_service
     config = deepcopy(DEFAULT_CONFIG)
     config["t2i"] = True
@@ -68,15 +70,14 @@ async def decorated_reply(render_service, monkeypatch):
         astrbot_config=config,
         plugin_manager=SimpleNamespace(
             context=SimpleNamespace(
-                get_using_tts_provider_async=AsyncMock(return_value=None)
+                html_renderer=renderer,
+                get_config=lambda **_kwargs: config,
+                get_using_tts_provider_async=AsyncMock(return_value=None),
             )
         ),
     )
     stage = ResultDecorateStage()
     await stage.initialize(context)
-    monkeypatch.setattr(
-        "astrbot.core.pipeline.result_decorate.stage.html_renderer", renderer
-    )
 
     message = AstrBotMessage()
     message.type = MessageType.FRIEND_MESSAGE

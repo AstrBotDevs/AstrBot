@@ -55,13 +55,18 @@ ADAPTER_NAME_2_TYPE = {
 
 
 class PlatformAdapterTypeFilter(HandlerFilter):
-    def __init__(self, platform_adapter_type_or_str: PlatformAdapterType | str) -> None:
+    def __init__(
+        self, platform_adapter_type_or_str: PlatformAdapterType | str | frozenset[str]
+    ) -> None:
         if isinstance(platform_adapter_type_or_str, str):
             self.platform_type = ADAPTER_NAME_2_TYPE.get(platform_adapter_type_or_str)
         else:
             self.platform_type = platform_adapter_type_or_str
 
     def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        if isinstance(self.platform_type, frozenset):
+            # Named platform sets also support third-party adapters without enum flags.
+            return event.get_platform_name() in self.platform_type
         if (
             self.platform_type is not None
             and self.platform_type & PlatformAdapterType.ALL

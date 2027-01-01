@@ -21,44 +21,37 @@ const runtimeOutputFile = path.resolve(
 );
 const shikiRequire = createRequire(require.resolve("shiki/package.json"));
 
-const languageSpecs = [
-  ["bash", "bash"],
-  ["c", "c"],
-  ["css", "css"],
-  ["cpp", "cpp"],
-  ["csharp", "csharp"],
-  ["dart", "dart"],
-  ["go", "go"],
-  ["html", "html"],
-  ["javascript", "javascript"],
-  ["json", "json"],
-  ["jsx", "jsx"],
-  ["kotlin", "kotlin"],
-  ["lua", "lua"],
-  ["markdown", "markdown"],
-  ["php", "php"],
-  ["powershell", "powershell"],
-  ["python", "python"],
-  ["r", "r"],
-  ["ruby", "ruby"],
-  ["rust", "rust"],
-  ["scala", "scala"],
-  ["sql", "sql"],
-  ["swift", "swift"],
-  ["tsx", "tsx"],
-  ["typescript", "typescript"],
-  ["xml", "xml"],
-  ["yaml", "yaml"],
+const languageNames = [
+  "bash",
+  "c",
+  "css",
+  "cpp",
+  "csharp",
+  "dart",
+  "go",
+  "html",
+  "javascript",
+  "json",
+  "jsx",
+  "kotlin",
+  "lua",
+  "markdown",
+  "php",
+  "powershell",
+  "python",
+  "r",
+  "ruby",
+  "rust",
+  "scala",
+  "sql",
+  "swift",
+  "tsx",
+  "typescript",
+  "xml",
+  "yaml",
 ];
 
-const themeSpecs = [
-  ["github-light", "github-light"],
-  ["github-dark", "github-dark"],
-];
-
-// Shiki exposes plain text as a built-in special language, so we keep it
-// in the supported language list without importing a package for it.
-const builtInLanguageSpecs = ["text"];
+const themeNames = ["github-light", "github-dark"];
 
 const languageAliases = {
   bat: "powershell",
@@ -107,59 +100,56 @@ function resolveShikiModule(specifier) {
   return pathToFileURL(shikiRequire.resolve(specifier)).href;
 }
 
-function buildVirtualSource() {
+async function buildVirtualSource() {
   const shikiImport = JSON.stringify(
     pathToFileURL(require.resolve("shiki")).href,
   );
-  const languageImports = languageSpecs
-    .map(
-      ([, packageName], index) =>
-        `import lang${index} from ${JSON.stringify(resolveShikiModule(`@shikijs/langs/${packageName}`))};`,
-    )
-    .join("\n");
+  // Keep shared grammars in the bundle once and parse them only on first use.
+  const grammars = {};
+  const languages = { text: [] }; // Shiki handles plain text without a grammar.
+  for (const name of languageNames) {
+    const { default: langModule } = await import(
+      resolveShikiModule(`@shikijs/langs/${name}`)
+    );
+    languages[name] = [...new Set(langModule.map((grammar) => grammar.name))];
+    for (const grammar of langModule) {
+      grammars[grammar.name] ??= JSON.stringify(grammar);
+    }
+  }
 
-  const themeImports = themeSpecs
-    .map(
-      ([, packageName], index) =>
-        `import theme${index} from ${JSON.stringify(resolveShikiModule(`@shikijs/themes/${packageName}`))};`,
-    )
-    .join("\n");
-
-  const supportedLanguages = [
-    ...builtInLanguageSpecs,
-    ...languageSpecs.map(([runtimeName]) => runtimeName),
-  ];
+  const themes = {};
+  for (const name of themeNames) {
+    const { default: theme } = await import(
+      resolveShikiModule(`@shikijs/themes/${name}`)
+    );
+    themes[name] = JSON.stringify(theme);
+  }
 
   return `import { createHighlighterCoreSync, createJavaScriptRegexEngine } from ${shikiImport};
-${languageImports}
-${themeImports}
 
-const highlighter = createHighlighterCoreSync({
-  engine: createJavaScriptRegexEngine(),
-  langs: [${languageSpecs.map((_, index) => `...lang${index}`).join(", ")}],
-  themes: [${themeSpecs.map((_, index) => `theme${index}`).join(", ")}],
-});
-
-const supportedLanguages = new Set(${JSON.stringify(supportedLanguages)});
+const grammars = ${JSON.stringify(grammars)};
+const languages = ${JSON.stringify(languages)};
+const themes = ${JSON.stringify(themes)};
 const languageAliases = ${JSON.stringify(languageAliases)};
-const supportedThemes = new Set(${JSON.stringify(themeSpecs.map(([theme]) => theme))});
+const loadedLanguages = new Set();
+const loadedThemes = new Set();
+let highlighter;
+
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
 
 function normalizeLanguage(language) {
   const normalized = String(language || "").trim().toLowerCase();
-  if (!normalized) {
-    return "text";
-  }
-
-  if (normalized in languageAliases) {
+  if (hasOwn(languageAliases, normalized)) {
     return languageAliases[normalized];
   }
-
-  return supportedLanguages.has(normalized) ? normalized : "text";
+  return hasOwn(languages, normalized) ? normalized : "text";
 }
 
 function normalizeTheme(theme) {
   const normalized = String(theme || "").trim();
-  return supportedThemes.has(normalized) ? normalized : "github-light";
+  return hasOwn(themes, normalized) ? normalized : "github-light";
 }
 
 function extractLanguage(codeElement) {
@@ -168,17 +158,48 @@ function extractLanguage(codeElement) {
   return match ? match[1] : "";
 }
 
+function ensureLanguage(lang) {
+  const missing = languages[lang].filter((name) => !loadedLanguages.has(name));
+  if (!missing.length) {
+    return;
+  }
+  highlighter.loadLanguageSync(
+    ...missing.map((name) => JSON.parse(grammars[name])),
+  );
+  missing.forEach((name) => loadedLanguages.add(name));
+}
+
 function renderCodeToHtml(code, language, theme) {
+  const text = String(code || "");
+  const lang = normalizeLanguage(language);
   const normalizedTheme = normalizeTheme(theme);
+  highlighter ??= createHighlighterCoreSync({
+    engine: createJavaScriptRegexEngine(),
+    langs: [],
+    themes: [],
+  });
+
+  if (!loadedThemes.has(normalizedTheme)) {
+    highlighter.loadThemeSync(JSON.parse(themes[normalizedTheme]));
+    loadedThemes.add(normalizedTheme);
+  }
 
   try {
-    return highlighter.codeToHtml(String(code || ""), {
-      lang: normalizeLanguage(language),
+    ensureLanguage(lang);
+    if (lang === "markdown") {
+      const fenceRe = /^[ \\t]*(?:\`{3,}|~{3,})[ \\t]*([^\\s\`~]+)/gm;
+      let match;
+      while ((match = fenceRe.exec(text)) !== null) {
+        ensureLanguage(normalizeLanguage(match[1]));
+      }
+    }
+    return highlighter.codeToHtml(text, {
+      lang,
       theme: normalizedTheme,
     });
   } catch (error) {
     console.warn("Failed to render T2I code block with Shiki.", error);
-    return highlighter.codeToHtml(String(code || ""), {
+    return highlighter.codeToHtml(text, {
       lang: "text",
       theme: normalizedTheme,
     });
@@ -213,14 +234,20 @@ window.AstrBotT2IShiki = Object.freeze({
 }
 
 async function main() {
-  const tempDir = mkdtempSync(path.join(tmpdir(), "astrbot-t2i-shiki-runtime-"));
+  const tempDir = mkdtempSync(
+    path.join(tmpdir(), "astrbot-t2i-shiki-runtime-"),
+  );
   const entryPath = path.join(tempDir, "entry.mjs");
 
-  writeFileSync(entryPath, buildVirtualSource(), "utf-8");
-
   try {
+    writeFileSync(entryPath, await buildVirtualSource(), "utf-8");
     await build({
       configFile: false,
+      esbuild: {
+        charset: "ascii",
+        // Keep embedded tab-newline pairs from becoming trailing whitespace.
+        supported: { "template-literal": false },
+      },
       logLevel: "info",
       publicDir: false,
       build: {
