@@ -345,7 +345,7 @@ const selectableDocuments = computed(() => documents.value.map(doc => ({
 const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
-const searchQuery = ref('')
+const searchQuery = ref<string | null>('')
 const showUploadDialog = ref(false)
 const showDeleteDialog = ref(false)
 const selectedFiles = ref<File[]>([])
@@ -437,7 +437,7 @@ const loadDocuments = async () => {
     const response = await knowledgeApi.documents(props.kbId, {
       page: page.value,
       page_size: pageSize.value,
-      search: searchQuery.value.trim() || undefined,
+      search: searchQuery.value?.trim() || undefined,
     })
     if (requestId !== documentsRequestId) return
     if (response.data.status === 'ok') {

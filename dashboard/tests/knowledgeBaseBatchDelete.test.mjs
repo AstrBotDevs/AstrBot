@@ -128,6 +128,21 @@ test('changing knowledge bases clears confirmation and selection', async () => {
 });
 
 
+test('clearing the search field reloads the first page without stale selection', async () => {
+  const { state, notifications } = setup();
+  state.searchQuery.value = 'A';
+  await nextTick();
+  state.page.value = 2;
+  state.selectedDocumentIds.value = ['a'];
+  state.searchQuery.value = null;
+  await nextTick();
+  await state.loadDocuments();
+  assert.equal(state.page.value, 1);
+  assert.equal(state.selectedDocumentIds.value.length, 0);
+  assert.equal(state.documents.value.length, 2);
+  assert.equal(notifications.length, 0);
+});
+
 test('search debounce cannot select or confirm stale rows', async () => {
   const { state, calls } = setup();
   state.documents.value = [{ doc_id: 'old', doc_name: 'Old' }];
