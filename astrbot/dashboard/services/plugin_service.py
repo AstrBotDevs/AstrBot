@@ -1358,7 +1358,7 @@ class PluginService:
     @staticmethod
     def save_plugin_cache(cache_file: str, data, md5: str | None = None) -> None:
         try:
-            os.makedirs(os.path.dirname(cache_file), exist_ok=True)
+            Path(cache_file).parent.mkdir(parents=True, exist_ok=True)
 
             cache_data = {
                 "timestamp": datetime.now().isoformat(),

@@ -151,3 +151,12 @@ async def test_online_plugins_stale_cache_fallback_reloads_latest_cache(
     assert data == newer
     assert warning is not None
     fetch_md5.assert_awaited_once()
+
+
+def test_save_plugin_cache_with_bare_filename(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    PluginService.save_plugin_cache("plugins.json", {"plugin": "test"}, "abc123")
+
+    cache = json.loads((tmp_path / "plugins.json").read_text(encoding="utf-8"))
+    assert cache["data"] == {"plugin": "test"}
+    assert cache["md5"] == "abc123"
