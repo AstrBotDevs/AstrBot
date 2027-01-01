@@ -1383,6 +1383,45 @@ async def test_same_tool_consecutive_results_include_escalating_guidance(
 
 
 @pytest.mark.asyncio
+async def test_tool_streak_counts_omitted_and_empty_optional_strings_together(
+    runner, mock_tool_executor, mock_hooks
+):
+    tool = FunctionTool(
+        name="lookup",
+        description="Look up a target.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "alias": {"allOf": [{"$ref": "#/$defs/text"}]},
+                "mode": {"type": "string", "enum": ["", "auto"]},
+            },
+            "$defs": {"text": {"type": "string"}},
+        },
+    )
+    threshold = runner.REPEATED_TOOL_NOTICE_L1_THRESHOLD
+    calls = [{"alias": ""} if i % 2 == 0 else {} for i in range(threshold)]
+    # An explicit empty mode changes the call and must reset the streak.
+    calls.append({"mode": ""})
+    await runner.reset(
+        provider=SequentialToolProvider([tool.name] * len(calls), calls),
+        request=ProviderRequest(prompt="lookup", func_tool=ToolSet([tool])),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+    )
+
+    events = await collect_events(runner.step_until_done(len(calls) + 1))
+
+    started = [event.arguments for event in events if event.type == "tool.started"]
+    assert started == [{}] * threshold + [{"mode": ""}]
+    results = [m for m in runner.run_context.messages if m.role == "tool"]
+    assert len(results) == len(calls)
+    assert [
+        i for i, m in enumerate(results, 1) if "[SYSTEM NOTICE]" in str(m.content)
+    ] == [threshold]
+
+
+@pytest.mark.asyncio
 async def test_same_tool_with_different_args_does_not_include_repeated_guidance(
     runner, mock_tool_executor, mock_hooks
 ):
@@ -1423,8 +1462,9 @@ async def test_same_tool_with_different_args_does_not_include_repeated_guidance(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("other_active", [True, False])
 async def test_same_tool_streak_resets_after_switching_tools(
-    runner, mock_tool_executor, mock_hooks
+    runner, mock_tool_executor, mock_hooks, other_active
 ):
     runner_cls = type(runner)
     repeated_after_reset = runner_cls.REPEATED_TOOL_NOTICE_L1_THRESHOLD
@@ -1443,6 +1483,7 @@ async def test_same_tool_streak_resets_after_switching_tools(
         description="测试工具 B",
         parameters={"type": "object", "properties": {"query": {"type": "string"}}},
         handler=AsyncMock(),
+        active=other_active,
     )
     request = ProviderRequest(
         prompt="切换工具后再重复",
@@ -3867,11 +3908,11 @@ class HandlerToolExecutor:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutate_in", ["tool", "start_hook"])
+@pytest.mark.parametrize("mutate_in", ["tool", "start_hook", "end_hook"])
 async def test_nested_argument_mutation_leaves_the_recorded_tool_call_alone(
     runner, mutate_in
 ):
-    """Editing nested arguments in the tool or a start hook must not rewrite the call."""
+    """Editing nested arguments in the tool or either hook must not rewrite the call."""
     rows = [{"reference": "PO-1042", "sku": "PAPER-A4"}]
     original = {"lines": [{"reference": "PO-1042", "sku": "PAPER-A4"}]}
     executed, ended = [], []
@@ -3889,6 +3930,8 @@ async def test_nested_argument_mutation_leaves_the_recorded_tool_call_alone(
 
         async def on_tool_end(self, run_context, tool, tool_args, tool_result):
             ended.append(copy.deepcopy(tool_args))
+            if mutate_in == "end_hook":
+                tool_args["lines"].clear()
 
     tool = FunctionTool(
         name="archive_order",
@@ -3969,13 +4012,71 @@ async def test_only_empty_optional_strings_fall_back_to_handler_defaults(
     started = next(e for e in events if e.type == "tool.started")
     assert started.arguments == {"target": ""}
     assert calls[0] == {"target": "", "alias_id": ""}
+    recorded = _recorded_tool_turn(runner).tool_calls[0]
+    assert json.loads(recorded.function.arguments) == calls[0]
 
 
 @pytest.mark.asyncio
-async def test_mcp_omits_only_declared_optional_empty_strings(runner, mock_hooks):
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        {"allOf": [{"required": ["target"]}]},
+        {"dependentRequired": {"mode": ["target"]}},
+        {"dependentSchemas": {"mode": {"required": ["target"]}}},
+        {
+            "if": {"properties": {"mode": {"const": "direct"}}},
+            "then": {"required": ["target"]},
+            "else": {"required": ["alias_id"]},
+        },
+    ],
+    ids=["allOf", "dependentRequired", "dependentSchemas", "conditional"],
+)
+async def test_empty_strings_required_by_object_schema_reach_handler(
+    runner, mock_hooks, constraint
+):
+    received = []
+
+    async def lookup(event, **kwargs):
+        received.append(kwargs)
+        return "ok"
+
+    tool = FunctionTool(
+        name="lookup",
+        description="Look up a target.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string"},
+                "target": {"type": "string"},
+                "alias_id": {"type": "string"},
+            },
+            **constraint,
+        },
+        handler=lookup,
+    )
+    args = {"mode": "direct", "target": "", "alias_id": ""}
+    await runner.reset(
+        provider=MockToolCallProvider(tool.name, args),
+        request=ProviderRequest(prompt="lookup", func_tool=ToolSet([tool])),
+        run_context=ContextWrapper(context=SimpleNamespace(event=object())),
+        tool_executor=FunctionToolExecutor(),
+        agent_hooks=mock_hooks,
+    )
+
+    await collect_events(runner.step())
+
+    assert received == [{"mode": "direct", "target": ""}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guarded", [False, True])
+async def test_mcp_omits_only_declared_optional_empty_strings(
+    runner, mock_hooks, guarded
+):
     from mcp.types import CallToolResult, Tool
 
     from astrbot.core.agent.mcp_client import MCPTool
+    from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
 
     client = SimpleNamespace(
         call_tool_with_reconnect=AsyncMock(return_value=CallToolResult(content=[]))
@@ -4002,6 +4103,9 @@ async def test_mcp_omits_only_declared_optional_empty_strings(runner, mock_hooks
         client,
         "test",
     )
+    if guarded:
+        manager = SimpleNamespace(_check_tool_permission=AsyncMock(return_value=None))
+        tool = _PermissionGuardedTool(tool, manager)
     kept = {
         "target": "",
         "label": " ",
@@ -4015,7 +4119,7 @@ async def test_mcp_omits_only_declared_optional_empty_strings(runner, mock_hooks
     await runner.reset(
         provider=SequentialToolProvider([tool.name], [args]),
         request=ProviderRequest(prompt="lookup", func_tool=ToolSet([tool])),
-        run_context=ContextWrapper(context=None),
+        run_context=ContextWrapper(context=SimpleNamespace(event=object())),
         tool_executor=FunctionToolExecutor(),
         agent_hooks=mock_hooks,
     )
@@ -4023,13 +4127,33 @@ async def test_mcp_omits_only_declared_optional_empty_strings(runner, mock_hooks
     await collect_events(runner.step())
 
     assert client.call_tool_with_reconnect.await_args.kwargs["arguments"] == kept
+    if guarded:
+        manager._check_tool_permission.assert_awaited_once()
     assert args["alias_id"] == ""
 
 
+async def _started_args_for_empty_strings(runner, properties, constraints=None):
+    """Run one call with every declared property set to an empty string."""
+    tool = FunctionTool(
+        name="configure",
+        description="Configure a lookup.",
+        parameters={"type": "object", "properties": properties, **(constraints or {})},
+    )
+    await runner.reset(
+        provider=MockToolCallProvider(tool.name, dict.fromkeys(properties, "")),
+        request=ProviderRequest(prompt="configure", func_tool=ToolSet([tool])),
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor(),
+        agent_hooks=MockHooks(),
+    )
+
+    events = await collect_events(runner.step())
+    (arguments,) = [event.arguments for event in events if event.type == "tool.started"]
+    return arguments
+
+
 @pytest.mark.asyncio
-async def test_optional_string_unions_respect_explicit_empty_values(
-    runner, mock_hooks, mock_tool_executor
-):
+async def test_optional_string_unions_respect_explicit_empty_values(runner):
     properties = {
         "alias_id": {"type": ["string", "null"], "minLength": 0, "default": None},
         "path": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": "."},
@@ -4042,26 +4166,84 @@ async def test_optional_string_unions_respect_explicit_empty_values(
         "reset": {"oneOf": [{"const": ""}, {"type": "string", "minLength": 1}]},
         "chars": {"type": "string", "default": ""},
         "prefix": {"type": "string", "maxLength": 0},
+        "empty_only": {"type": "string", "not": {"minLength": 1}},
+        # Every non-empty string matches both branches and fails oneOf.
+        "exclusive": {
+            "oneOf": [{"type": "string"}, {"type": "string", "minLength": 1}]
+        },
     }
-    tool = FunctionTool(
-        name="configure",
-        description="Configure a lookup.",
-        parameters={"type": "object", "properties": properties},
-    )
-    await runner.reset(
-        provider=MockToolCallProvider(tool.name, dict.fromkeys(properties, "")),
-        request=ProviderRequest(prompt="configure", func_tool=ToolSet([tool])),
-        run_context=ContextWrapper(context=None),
-        tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks,
+    arguments = await _started_args_for_empty_strings(runner, properties)
+
+    assert arguments == dict.fromkeys(
+        ("count", "mode", "reset", "chars", "prefix", "empty_only", "exclusive"), ""
     )
 
-    events = await collect_events(runner.step())
 
-    started = next(e for e in events if e.type == "tool.started")
-    assert started.arguments == dict.fromkeys(
-        ("count", "mode", "reset", "chars", "prefix"), ""
+@pytest.mark.asyncio
+async def test_empty_only_pattern_keeps_empty_string(runner):
+    """Keep zero-width or ambiguous patterns, but omit ordinary optional strings."""
+    properties = {
+        "empty_pattern": {"type": "string", "pattern": "^$"},
+        "grouped_empty_pattern": {"type": "string", "pattern": "^(?:)$"},
+        "end_anchor": {"type": "string", "pattern": r"^\Z"},
+        "lookahead": {"type": "string", "pattern": "(?!.)"},
+        "explicit_choice": {"type": "string", "pattern": "^(?:|auto)$"},
+        # Only the empty string can satisfy both patterns at once.
+        "intersection": {
+            "type": "string",
+            "pattern": "^a*$",
+            "allOf": [{"pattern": "^b*$"}],
+        },
+        "alternatives": {
+            "type": "string",
+            "anyOf": [{"pattern": "^a*$"}, {"pattern": "^b*$"}],
+        },
+        # Whitespace is a non-empty value even when the pattern permits "".
+        "whitespace": {"type": "string", "pattern": r"^\s*$"},
+        "letters": {"type": "string", "pattern": "^[a-z]*$"},
+        "anything": {"type": "string", "pattern": "^.*$"},
+        "unconstrained": {"type": "string", "pattern": ""},
+        "zero_suffix": {"type": "string", "pattern": r"^\s*0"},
+        "prefix_pattern": {"type": "string", "pattern": "^foo"},
+    }
+    arguments = await _started_args_for_empty_strings(runner, properties)
+
+    assert arguments == {
+        "empty_pattern": "",
+        "grouped_empty_pattern": "",
+        "end_anchor": "",
+        "lookahead": "",
+        "explicit_choice": "",
+        "intersection": "",
+    }
+
+
+@pytest.mark.asyncio
+async def test_optional_strings_in_local_refs_and_all_of(runner):
+    properties = {
+        "query": {"$ref": "#/$defs/text"},
+        "path": {"$ref": "#/definitions/path"},
+        "alias": {"allOf": [{"type": "string"}, {"maxLength": 32}]},
+        "mode": {"type": "string", "allOf": [{"enum": ["", "auto"]}]},
+        "reset": {"type": "string", "allOf": [{"const": ""}]},
+        "label": {"type": "string", "allOf": [{"default": ""}]},
+        "prefix": {"type": "string", "$ref": "#/$defs/empty"},
+        # These invalid placeholders must not prevent each other's omission.
+        "first": {"$ref": "#/$defs/text", "pattern": "^foo"},
+        "second": {"$ref": "#/$defs/text", "pattern": "^bar"},
+    }
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        properties,
+        {
+            "description": "Configure a lookup.",
+            "minProperties": 1,
+            "$defs": {"text": {"type": "string"}, "empty": {"maxLength": 0}},
+            "definitions": {"path": {"allOf": [{"$ref": "#/$defs/text"}]}},
+        },
     )
+
+    assert arguments == dict.fromkeys(("mode", "reset", "label", "prefix"), "")
 
 
 @pytest.mark.asyncio
@@ -4070,10 +4252,24 @@ async def test_optional_string_unions_respect_explicit_empty_values(
     [
         {"properties": None},
         {"required": True},
+        {"required": [True]},
+        {"minProperties": -1},
+        {"allOf": [{"required": True}]},
+        {"$ref": "#/$defs/missing"},
+        {"$schema": "https://example.invalid/schema"},
         {"properties": {"query": True}},
         {"properties": {"query": {"type": "string", "enum": None}}},
+        {"properties": {"query": {"type": "string", "minLength": -1}}},
+        {"properties": {"query": {"type": ["string", "unknown"]}}},
+        {"properties": {"query": {"type": "string", "pattern": "["}}},
         {"properties": {"query": {"type": "string", "anyOf": False}}},
         {"properties": {"query": {"type": "string", "oneOf": {}}}},
+        {"properties": {"query": {"type": "string", "allOf": None}}},
+        {"properties": {"query": {"type": "string", "$ref": "#/$defs/missing"}}},
+        {
+            "properties": {"query": {"type": "string", "$ref": "#/$defs/loop"}},
+            "$defs": {"loop": {"$ref": "#/$defs/loop"}},
+        },
     ],
 )
 async def test_unclear_parameter_schema_preserves_empty_argument(
@@ -4093,6 +4289,23 @@ async def test_unclear_parameter_schema_preserves_empty_argument(
 
     started = [e.arguments for e in events if e.type == "tool.started"]
     assert started == [{"query": ""}]
+
+
+@pytest.mark.asyncio
+async def test_unresolved_condition_does_not_leave_partially_filtered_arguments(runner):
+    properties = {key: {"type": "string"} for key in ("first", "second", "third")}
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        properties,
+        {
+            "minProperties": 1,
+            # Removing one field succeeds. Trying a second exposes a broken ref.
+            "if": {"maxProperties": 1},
+            "then": {"$ref": "#/$defs/missing"},
+        },
+    )
+
+    assert arguments == dict.fromkeys(properties, "")
 
 
 async def _strict_demo_handler(event, target: str):
