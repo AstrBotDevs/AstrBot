@@ -36,7 +36,7 @@ import {
   MARKDOWN_HEADING_STYLE,
   MARKDOWN_HTML_POLICY,
   MARKDOWN_MAX_LIVE_NODES,
-  createMarkdownTokenTransformer,
+  createMarkdownParseOptions,
   prepareMarkdownSource,
 } from "@/utils/markdown";
 
@@ -97,13 +97,13 @@ const preparedContent = computed(() =>
     httpsOnly: props.httpsOnly,
   }),
 );
-const parseOptions = computed(() => ({
-  preTransformTokens: createMarkdownTokenTransformer({
+const parseOptions = computed(() =>
+  createMarkdownParseOptions({
     baseUrl: props.baseUrl,
     baseKind: props.baseKind,
     httpsOnly: props.httpsOnly,
   }),
-}));
+);
 
 provide("isDark", resolvedIsDark);
 

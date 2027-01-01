@@ -9,6 +9,13 @@
  * surface knows it.
  */
 
+import {
+  getMarkdown,
+  parseMarkdownToStructure,
+  type ParsedNode,
+  type ParseOptions,
+} from "markstream-vue";
+
 /** Raw HTML policy shared by every renderer. */
 export const MARKDOWN_HTML_POLICY = "safe" as const;
 
@@ -322,27 +329,10 @@ function resolveMarkdownTarget(
 }
 
 /**
- * Reads an attribute from a token without assuming it exists.
- *
- * Args:
- *   token: Token holding the attributes.
- *   name: Attribute name to read.
- *
- * Returns:
- *   The attribute value, or an empty string when it is missing.
- */
-function getTokenAttribute(token: MarkdownTokenLike, name: string): string {
-  const pair = Array.isArray(token.attrs)
-    ? token.attrs.find(([key]) => key === name)
-    : undefined;
-  return String(pair?.[1] ?? "");
-}
-
-/**
  * Rewrites the URL carried by a single Markdown token in place.
  *
- * A rejected target is cleared rather than kept, so the renderer drops the
- * link or image instead of falling back to the authored value.
+ * Clear rejected targets in both the direct field and the attribute list.
+ * The document hook can then unwrap the link or remove the image.
  *
  * Args:
  *   token: Token to rewrite; tokens without a URL are ignored.
@@ -373,57 +363,6 @@ function rewriteMarkdownTokenUrl(
     }
     resolveAttr("src", "image");
   }
-}
-
-/**
- * Drops anchors and images whose resolved target is not HTTPS.
- *
- * The anchor text is kept so the document still reads correctly; only the
- * clickable wrapper disappears.
- *
- * Args:
- *   children: Inline tokens of one Markdown block.
- *
- * Returns:
- *   The inline tokens without rejected targets.
- */
-function stripInsecureInlineTargets(
-  children: MarkdownTokenLike[],
-): MarkdownTokenLike[] {
-  const kept: MarkdownTokenLike[] = [];
-  let index = 0;
-
-  while (index < children.length) {
-    const child = children[index];
-    const target =
-      child.type === "image"
-        ? getTokenAttribute(child, "src") || child.src
-        : getTokenAttribute(child, "href") || child.href;
-
-    if (child.type === "link_open" && target && !isHttpsTarget(target)) {
-      // Skip the opening token and its matching close, keep the link text.
-      let depth = 1;
-      index += 1;
-      while (index < children.length && depth > 0) {
-        const inner = children[index];
-        if (inner.type === "link_open") depth += 1;
-        else if (inner.type === "link_close") depth -= 1;
-        if (depth > 0) kept.push(inner);
-        index += 1;
-      }
-      continue;
-    }
-
-    if (child.type === "image" && target && !isHttpsTarget(target)) {
-      index += 1;
-      continue;
-    }
-
-    kept.push(child);
-    index += 1;
-  }
-
-  return kept;
 }
 
 /** Characters that must never be produced when decoding an entity. */
@@ -533,7 +472,7 @@ function rewriteMarkdownHtmlUrls(
 }
 
 /**
- * Creates the token transformer shared by every Markdown renderer.
+ * Creates the parser hooks shared by every Markdown renderer.
  *
  * The transformer removes HTML comments before they can reach the renderer,
  * assigns GitHub-style heading anchors so table-of-contents links work, and
@@ -543,12 +482,15 @@ function rewriteMarkdownHtmlUrls(
  *   options: Surface options holding the base URL and HTTPS policy.
  *
  * Returns:
- *   A `preTransformTokens` hook for the Markdown parser.
+ *   Token and node hooks for the Markdown parser.
  */
-export function createMarkdownTokenTransformer(
+export function createMarkdownParseOptions(
   options: MarkdownRenderOptions = {},
-) {
-  return <T extends MarkdownTokenLike>(tokens: T[]): T[] => {
+): ParseOptions {
+  const resolveAfterParsing = Boolean(options.baseUrl || options.httpsOnly);
+  const preTransformTokens = <T extends MarkdownTokenLike>(
+    tokens: T[],
+  ): T[] => {
     const usedIds = collectMarkdownIds(tokens);
     const transformed: T[] = [];
 
@@ -571,11 +513,10 @@ export function createMarkdownTokenTransformer(
           (child) =>
             !(child.type === "html_inline" && isHtmlComment(child.content)),
         );
-        for (const child of token.children) {
-          rewriteMarkdownTokenUrl(child, options);
-        }
-        if (options.httpsOnly) {
-          token.children = stripInsecureInlineTargets(token.children);
+        if (!resolveAfterParsing) {
+          for (const child of token.children) {
+            rewriteMarkdownTokenUrl(child, options);
+          }
         }
       }
 
@@ -583,6 +524,69 @@ export function createMarkdownTokenTransformer(
     }
 
     return transformed;
+  };
+
+  // Keep streaming chat on the token-only path. Document URLs need the
+  // finished tree, since Markstream parses HTML contents after the token hook.
+  if (!resolveAfterParsing) return { preTransformTokens };
+
+  let fragmentParser: ReturnType<typeof getMarkdown> | undefined;
+  function visit(node: ParsedNode, nested: boolean): ParsedNode | ParsedNode[] {
+    // Markstream only structures top-level HTML blocks. Give nested badges
+    // the same parsing pass, without re-entering our own transform hooks.
+    if (
+      nested &&
+      node.type === "html_block" &&
+      !node.children &&
+      !node.loading &&
+      node.raw.includes("](")
+    ) {
+      fragmentParser ??= getMarkdown();
+      const fragment = parseMarkdownToStructure(node.raw, fragmentParser, {
+        final: true,
+      });
+      const [block] = fragment;
+      if (
+        fragment.length === 1 &&
+        block.type === "html_block" &&
+        block.tag === node.tag &&
+        Array.isArray(block.children)
+      ) {
+        node.children = block.children;
+      }
+    }
+
+    // Lists and tables also store nodes in items, header, rows and cells.
+    for (const [field, value] of Object.entries(node)) {
+      if (Array.isArray(value) && value[0]?.type) {
+        Object.assign(node, {
+          [field]: value.flatMap((child) => visit(child, true)),
+        });
+      } else if (value?.type) {
+        visit(value, true);
+      }
+    }
+
+    if (
+      (node.type === "link" && "href" in node) ||
+      (node.type === "image" && "src" in node)
+    ) {
+      rewriteMarkdownTokenUrl(node as MarkdownTokenLike, options);
+      if (options.httpsOnly) {
+        if (node.type === "image" && !node.src) return [];
+        if (node.type === "link" && !node.href) {
+          return Array.isArray(node.children) ? node.children : [];
+        }
+      }
+    }
+    return node;
+  }
+
+  return {
+    preTransformTokens,
+    postTransformNodes(nodes) {
+      return nodes.flatMap((node) => visit(node, false));
+    },
   };
 }
 
