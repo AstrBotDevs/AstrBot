@@ -3,10 +3,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from astrbot.api.event import MessageChain
 from astrbot.api.message_components import (
     ActionRow,
     Button,
     ButtonInteraction,
+    Plain,
 )
 from astrbot.core.platform.button_interaction import (
     decode_button_callback,
@@ -89,6 +91,19 @@ async def test_line_action_row_uses_compact_postback_token_for_large_data():
         "oversized",
         {"value": "x" * 300},
     )
+
+
+@pytest.mark.asyncio
+async def test_line_long_plain_text_is_split_without_loss():
+    # LINE limits a text message to 5000 UTF-16 code units. Emoji count twice,
+    # and the leading "a" puts a surrogate pair across the first boundary.
+    text = "a" + "\U0001f600" * 6000
+
+    messages = await LineMessageEvent.build_line_messages(MessageChain([Plain(text)]))
+
+    assert len(messages) == 3
+    assert all(len(m["text"].encode("utf-16-le")) <= 2 * 5000 for m in messages)
+    assert "".join(m["text"] for m in messages) == text
 
 
 @pytest.mark.asyncio

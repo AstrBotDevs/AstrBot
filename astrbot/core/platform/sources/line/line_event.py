@@ -28,6 +28,7 @@ class LineMessageEvent(AstrMessageEvent):
     POSTBACK_DATA_MAX_BYTES = 300
     BUTTON_LABEL_MAX_CHARS = 20
     BUTTONS_PER_TEMPLATE = 4
+    TEXT_MAX_UNITS = 5000
 
     def __init__(
         self,
@@ -48,7 +49,7 @@ class LineMessageEvent(AstrMessageEvent):
             text = segment.text.strip()
             if not text:
                 return None
-            return {"type": "text", "text": text[:5000]}
+            return {"type": "text", "text": text}
 
         if isinstance(segment, At):
             name = str(segment.name or segment.qq or "").strip()
@@ -270,8 +271,22 @@ class LineMessageEvent(AstrMessageEvent):
         messages: list[dict] = []
         for segment in message_chain.chain:
             obj = await cls._component_to_message_object(segment)
-            if obj:
+            if not obj:
+                continue
+            if obj["type"] != "text":
                 messages.append(obj)
+                continue
+
+            # LINE counts UTF-16 code units, so most emoji count twice.
+            text = obj["text"]
+            start = units = 0
+            for index, char in enumerate(text):
+                width = 2 if char > "\uffff" else 1
+                if units + width > cls.TEXT_MAX_UNITS:
+                    messages.append({"type": "text", "text": text[start:index]})
+                    start, units = index, 0
+                units += width
+            messages.append({"type": "text", "text": text[start:]})
 
         return messages
 
