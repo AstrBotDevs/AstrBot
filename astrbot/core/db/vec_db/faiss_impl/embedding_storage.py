@@ -21,9 +21,11 @@ if TYPE_CHECKING:
 _PATH_LOCKS_GUARD = threading.Lock()
 _PATH_LOCKS: dict[Path, threading.RLock] = {}
 _PATH_VERSIONS: dict[Path, int] = {}
+_NORMALIZED_DISK_STATES: dict[Path, tuple[int, int, int]] = {}
 _PATH_ASYNC_LOCKS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[Path, asyncio.Lock]
 ] = weakref.WeakKeyDictionary()
+_NORM_CHECK_BATCH_SIZE = 4096
 
 
 def _normalize_vectors(vectors: np.ndarray) -> np.ndarray:
@@ -95,7 +97,7 @@ def _make_temp_file(prefix: str) -> str:
 class EmbeddingStorage:
     def __init__(self, dimension: int, path: str | None = None) -> None:
         try:
-            import faiss
+            import faiss  # noqa: F401
         except ImportError:
             raise ImportError(
                 "faiss 未安装。请使用 'pip install faiss-cpu' 或 'pip install faiss-gpu' 安装。",
@@ -113,21 +115,57 @@ class EmbeddingStorage:
         self._async_lock: asyncio.Lock | None = None
         self._async_lock_loop: asyncio.AbstractEventLoop | None = None
         self._last_disk_state: tuple[tuple[int, int, int] | None, int] = (None, 0)
-        self.index = None
+        self._index: faiss.Index | None = None
+        if dimension <= 0 and (
+            self._resolved_path is None or not self._resolved_path.exists()
+        ):
+            raise ValueError(
+                f"无效的嵌入向量维度: {dimension}。请检查该知识库使用的 Embedding "
+                "Provider 是否正确配置了 embedding_dimensions。",
+            )
+
+    @property
+    def index(self) -> faiss.Index | None:
+        """Lazily load and return the underlying FAISS index."""
+        if self._index is None:
+            with self._lock:
+                if self._index is None:
+                    self._ensure_loaded_sync()
+        return self._index
+
+    @index.setter
+    def index(self, value: faiss.Index | None) -> None:
+        self._index = value
+
+    async def initialize(self) -> None:
+        """Load the index and migrate legacy vectors off the event loop."""
+        await self._run_serialized(self._ensure_loaded_sync)
+
+    def _ensure_loaded_sync(self) -> None:
+        """Ensure the index is loaded and synchronized with disk state."""
+        import faiss
+
         with self._lock:
-            target_path = self._resolved_path
-            if target_path is not None and target_path.exists():
-                loaded_index = self._read_index(str(target_path))
-                self.index, _ = self._normalize_loaded_index_sync(loaded_index)
-                self._last_disk_state = self._read_disk_state()
+            if self._index is not None:
+                self._reload_if_changed_sync()
+                return
+            if self._resolved_path is not None and self._resolved_path.exists():
+                disk_state = self._read_disk_state()
+                loaded_index = self._read_index(str(self._resolved_path))
+                self._index, migrated = self._normalize_loaded_index_sync(
+                    loaded_index, disk_state[0]
+                )
+                self._last_disk_state = (
+                    self._read_disk_state() if migrated else disk_state
+                )
             else:
-                if dimension <= 0:
+                if self.dimension <= 0:
                     raise ValueError(
-                        f"无效的嵌入向量维度: {dimension}。请检查该知识库使用的 Embedding "
+                        f"无效的嵌入向量维度: {self.dimension}。请检查该知识库使用的 Embedding "
                         "Provider 是否正确配置了 embedding_dimensions。",
                     )
-                base_index = faiss.IndexFlatL2(dimension)
-                self.index = faiss.IndexIDMap(base_index)
+                base_index = faiss.IndexFlatL2(self.dimension)
+                self._index = faiss.IndexIDMap(base_index)
 
     def _get_async_lock(self) -> asyncio.Lock:
         """Return the per-event-loop lock serializing async FAISS access.
@@ -163,14 +201,17 @@ class EmbeddingStorage:
         return ((st.st_mtime_ns, st.st_size, st.st_ino), version)
 
     def _normalize_loaded_index_sync(
-        self, index: faiss.Index
+        self,
+        index: faiss.Index,
+        disk_sig: tuple[int, int, int] | None = None,
     ) -> tuple[faiss.Index, bool]:
-        """Migrate a legacy unnormalized IndexIDMap(IndexFlatL2) in place.
+        """Migrate a legacy unnormalized IndexIDMap(IndexFlatL2) in bounded chunks.
 
         Must be called while holding ``self._lock``.
 
         Args:
             index: FAISS index loaded from disk.
+            disk_sig: Stat signature ``(mtime_ns, size, ino)`` of the loaded file.
 
         Returns:
             A tuple ``(index, migrated)`` containing either the original index
@@ -182,6 +223,11 @@ class EmbeddingStorage:
             return index, False
         if not (hasattr(index, "id_map") and hasattr(index, "index")):
             return index, False
+
+        if self._resolved_path is not None and disk_sig is not None:
+            with _PATH_LOCKS_GUARD:
+                if _NORMALIZED_DISK_STATES.get(self._resolved_path) == disk_sig:
+                    return index, False
 
         try:
             base = faiss.downcast_index(index.index)
@@ -195,25 +241,42 @@ class EmbeddingStorage:
             )
             return index, False
 
-        vectors = base.reconstruct_n(0, index.ntotal)
-        norms = np.linalg.norm(vectors, axis=1)
-        nonzero = (norms > 0) & np.isfinite(norms)
-        if not np.any(nonzero) or np.all(np.abs(norms[nonzero] - 1.0) <= 1e-3):
+        needs_migration = False
+        for start in range(0, index.ntotal, _NORM_CHECK_BATCH_SIZE):
+            count = min(_NORM_CHECK_BATCH_SIZE, index.ntotal - start)
+            batch = base.reconstruct_n(start, count)
+            norms = np.linalg.norm(batch, axis=1)
+            nonzero = (norms > 0) & np.isfinite(norms)
+            if np.any(nonzero) and np.any(np.abs(norms[nonzero] - 1.0) > 1e-3):
+                needs_migration = True
+                break
+
+        if not needs_migration:
+            if self._resolved_path is not None and disk_sig is not None:
+                with _PATH_LOCKS_GUARD:
+                    _NORMALIZED_DISK_STATES[self._resolved_path] = disk_sig
             return index, False
 
         ids = faiss.vector_to_array(index.id_map).copy().astype(np.int64, copy=False)
-        normalized = _normalize_vectors(vectors)
         new_index = faiss.IndexIDMap(faiss.IndexFlatL2(index.d))
-        new_index.add_with_ids(normalized, ids)
+        for start in range(0, index.ntotal, _NORM_CHECK_BATCH_SIZE):
+            count = min(_NORM_CHECK_BATCH_SIZE, index.ntotal - start)
+            batch = base.reconstruct_n(start, count)
+            new_index.add_with_ids(
+                _normalize_vectors(batch), ids[start : start + count]
+            )
 
         if self._resolved_path is not None:
             try:
                 self._write_index(new_index, self._resolved_path)
+                new_sig = self._read_disk_state()[0]
                 with _PATH_LOCKS_GUARD:
                     _PATH_VERSIONS[self._resolved_path] = (
                         _PATH_VERSIONS.get(self._resolved_path, 0) + 1
                     )
-            except OSError as exc:
+                    if new_sig is not None:
+                        _NORMALIZED_DISK_STATES[self._resolved_path] = new_sig
+            except (OSError, RuntimeError) as exc:
                 logger.warning(
                     "Failed to persist migrated L2-normalized FAISS index %s: %s",
                     self._resolved_path,
@@ -234,7 +297,9 @@ class EmbeddingStorage:
         disk_state = self._read_disk_state()
         if disk_state != self._last_disk_state and disk_state[0] is not None:
             loaded_index = self._read_index(str(self._resolved_path))
-            self.index, migrated = self._normalize_loaded_index_sync(loaded_index)
+            self._index, migrated = self._normalize_loaded_index_sync(
+                loaded_index, disk_state[0]
+            )
             self._last_disk_state = self._read_disk_state() if migrated else disk_state
 
     @staticmethod
@@ -333,38 +398,41 @@ class EmbeddingStorage:
 
     def _save_index_sync(self) -> None:
         with self._lock:
-            if self.index is None or not self.path:
+            if self._index is None or not self.path:
                 return
-            self._write_index(self.index, self.path)
+            self._write_index(self._index, self.path)
             if self._resolved_path is not None:
+                disk_state = self._read_disk_state()
                 with _PATH_LOCKS_GUARD:
                     _PATH_VERSIONS[self._resolved_path] = (
                         _PATH_VERSIONS.get(self._resolved_path, 0) + 1
                     )
+                    if disk_state[0] is not None:
+                        _NORMALIZED_DISK_STATES[self._resolved_path] = disk_state[0]
                 self._last_disk_state = self._read_disk_state()
 
     def _insert_sync(self, vector: np.ndarray, id: int) -> None:
         with self._lock:
-            self._reload_if_changed_sync()
-            assert self.index is not None, "FAISS index is not initialized."
+            self._ensure_loaded_sync()
+            assert self._index is not None, "FAISS index is not initialized."
             arr = np.asarray(vector, dtype=np.float32)
             if arr.shape[0] != self.dimension:
                 raise ValueError(
                     f"向量维度不匹配, 期望: {self.dimension}, 实际: {arr.shape[0]}",
                 )
             normalized = _normalize_vectors(arr.reshape(1, -1))
-            self.index.add_with_ids(normalized, np.array([id], dtype=np.int64))
+            self._index.add_with_ids(normalized, np.array([id], dtype=np.int64))
             try:
                 self._save_index_sync()
             except Exception:
                 with suppress(RuntimeError):
-                    self.index.remove_ids(np.array([id], dtype=np.int64))
+                    self._index.remove_ids(np.array([id], dtype=np.int64))
                 raise
 
     def _insert_batch_sync(self, vectors: np.ndarray, ids: list[int]) -> None:
         with self._lock:
-            self._reload_if_changed_sync()
-            assert self.index is not None, "FAISS index is not initialized."
+            self._ensure_loaded_sync()
+            assert self._index is not None, "FAISS index is not initialized."
             arr = np.asarray(vectors, dtype=np.float32)
             if len(arr.shape) != 2:
                 raise ValueError(
@@ -375,36 +443,49 @@ class EmbeddingStorage:
                     f"向量维度不匹配, 期望: {self.dimension}, 实际: {arr.shape[1]}",
                 )
             normalized = _normalize_vectors(arr)
-            self.index.add_with_ids(normalized, np.array(ids, dtype=np.int64))
+            self._index.add_with_ids(normalized, np.array(ids, dtype=np.int64))
             try:
                 self._save_index_sync()
             except Exception:
                 with suppress(RuntimeError):
-                    self.index.remove_ids(np.array(ids, dtype=np.int64))
+                    self._index.remove_ids(np.array(ids, dtype=np.int64))
                 raise
 
     def _search_sync(self, vector: np.ndarray, k: int) -> tuple:
         with self._lock:
-            self._reload_if_changed_sync()
-            assert self.index is not None, "FAISS index is not initialized."
+            self._ensure_loaded_sync()
+            assert self._index is not None, "FAISS index is not initialized."
             flat = np.asarray(vector, dtype=np.float32).ravel()
             if flat.shape[0] != self.dimension:
                 raise ValueError(
                     f"向量维度不匹配, 期望: {self.dimension}, 实际: {flat.shape[0]}",
                 )
             normalized = _normalize_vectors(flat.reshape(1, -1))
-            return self.index.search(normalized, k)
+            return self._index.search(normalized, k)
 
     def _delete_sync(self, ids: list[int]) -> None:
         with self._lock:
-            self._reload_if_changed_sync()
-            assert self.index is not None, "FAISS index is not initialized."
+            self._ensure_loaded_sync()
+            assert self._index is not None, "FAISS index is not initialized."
             try:
-                self.index.remove_ids(np.array(ids, dtype=np.int64))
+                self._index.remove_ids(np.array(ids, dtype=np.int64))
             except RuntimeError:
                 # Idempotent: ignore missing IDs when removing from FAISS.
                 pass
-            self._save_index_sync()
+            try:
+                self._save_index_sync()
+            except Exception:
+                if self._resolved_path is not None and self._resolved_path.exists():
+                    try:
+                        self._index = self._read_index(str(self._resolved_path))
+                        self._last_disk_state = self._read_disk_state()
+                    except Exception as reload_exc:
+                        logger.warning(
+                            "Failed to reload FAISS index after delete save error %s: %s",
+                            self._resolved_path,
+                            reload_exc,
+                        )
+                raise
 
     async def _run_serialized(self, fn, *args):
         """Serialize a FAISS worker call and wait for it on cancellation.

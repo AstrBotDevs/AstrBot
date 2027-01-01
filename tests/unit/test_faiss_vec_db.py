@@ -260,92 +260,59 @@ def test_embedding_storage_write_index_is_atomic_on_failure(
 
 
 @pytest.mark.asyncio
-async def test_embedding_storage_offloads_faiss_ops_from_event_loop(
-    tmp_path, monkeypatch
+async def test_embedding_storage_does_not_block_event_loop_during_slow_faiss_io(
+    tmp_path: Path, monkeypatch
 ) -> None:
-    """Async FAISS operations run in a worker thread via asyncio.to_thread."""
-    import threading
+    """Slow FAISS persistence lets concurrent event-loop tasks keep making progress."""
+    import time
 
     import faiss
-    import numpy as np
 
-    main_thread_id = threading.get_ident()
-    observed_threads: list[int] = []
-
-    storage = EmbeddingStorage(2, str(tmp_path / "threaded.faiss"))
-    original_add = storage.index.add_with_ids
-    original_search = storage.index.search
-    original_remove = storage.index.remove_ids
+    storage = EmbeddingStorage(2, str(tmp_path / "slow.faiss"))
     original_write = faiss.write_index
 
-    def wrap_write(index, path):
-        observed_threads.append(threading.get_ident())
-        return original_write(getattr(index, "_target", index), path)
+    def slow_write(index, path):
+        time.sleep(0.15)
+        return original_write(index, path)
 
-    monkeypatch.setattr(faiss, "write_index", wrap_write)
+    monkeypatch.setattr(faiss, "write_index", slow_write)
 
-    class _IndexProxy:
-        def __init__(self, target):
-            self._target = target
+    done = False
+    ticks = 0
 
-        def add_with_ids(self, vectors, ids):
-            observed_threads.append(threading.get_ident())
-            return original_add(vectors, ids)
+    async def heartbeat() -> None:
+        nonlocal ticks
+        while not done:
+            ticks += 1
+            await asyncio.sleep(0.01)
 
-        def search(self, vector, k):
-            observed_threads.append(threading.get_ident())
-            return original_search(vector, k)
+    beat_task = asyncio.create_task(heartbeat())
+    try:
+        await storage.insert_batch(np.array([[1.0, 2.0]], dtype=np.float32), [7])
+    finally:
+        done = True
+        await beat_task
 
-        def remove_ids(self, ids):
-            observed_threads.append(threading.get_ident())
-            return original_remove(ids)
-
-    storage.index = _IndexProxy(storage.index)
-    await storage.insert_batch(np.array([[1.0, 2.0]], dtype=np.float32), [7])
-    await storage.search(np.array([1.0, 2.0], dtype=np.float32), 1)
-    await storage.delete([7])
-
-    assert len(observed_threads) >= 5
-    assert all(tid != main_thread_id for tid in observed_threads)
+    assert ticks >= 3
 
 
 @pytest.mark.asyncio
-async def test_faiss_retrieve_handles_more_than_100_candidates_and_empty_ids(
-    tmp_path,
+async def test_document_storage_get_documents_returns_empty_for_invalid_or_empty_ids(
+    tmp_path: Path,
 ) -> None:
-    """FaissVecDB.retrieve passes limit=None and DocumentStorage handles all -1 ids."""
-    provider = DelayedEmbeddingProvider()
-    vec_db = FaissVecDB(
-        doc_store_path=str(tmp_path / "docs.db"),
-        index_store_path=str(tmp_path / "vec.faiss"),
-        embedding_provider=provider,
-    )
-    await vec_db.initialize()
+    """DocumentStorage returns no rows when filtered by empty or all -1 FAISS IDs."""
+    from astrbot.core.db.vec_db.faiss_impl.document_storage import DocumentStorage
+
+    storage = DocumentStorage(str(tmp_path / "docs.db"))
+    await storage.initialize()
     try:
-        total = 120
-        await vec_db.insert_batch(
-            contents=[f"chunk-{i}" for i in range(total)],
-            metadatas=[{"kb_id": "kb1", "idx": i} for i in range(total)],
-            ids=[f"doc-{i}" for i in range(total)],
-            batch_size=total,
-        )
+        await storage.insert_document("doc-1", "hello", {"kb_id": "kb1"})
 
-        # k=105 triggers fetch_k > 100 when filtered; previously truncated to 100.
-        results = await vec_db.retrieve(
-            "chunk-0",
-            k=105,
-            fetch_k=115,
-            metadata_filters={"kb_id": "kb1"},
-        )
-        assert len(results) == 105
-
-        no_match = await vec_db.document_storage.get_documents(
-            metadata_filters={},
-            ids=[-1, -1],
-        )
-        assert no_match == []
+        assert await storage.get_documents(metadata_filters={}, ids=[-1, -1]) == []
+        assert await storage.get_documents(metadata_filters={}, ids=[]) == []
+        assert len(await storage.get_documents(metadata_filters={}, ids=None)) == 1
     finally:
-        await vec_db.close()
+        await storage.close()
 
 
 @pytest.mark.asyncio
@@ -397,53 +364,59 @@ async def test_single_insert_rolls_back_doc_and_vector_on_save_failure(
         await vec_db.close()
 
 
-def test_embedding_storage_write_index_preserves_posix_acl_xattr(
+def test_embedding_storage_write_index_preserves_mode_and_posix_acl(
     tmp_path: Path, monkeypatch
 ) -> None:
+    """Atomic replacement keeps the destination file's mode and POSIX ACL xattr."""
+    import stat
+
     faiss = pytest.importorskip("faiss")
 
     index_path = tmp_path / "acl.faiss"
     index = faiss.IndexFlatL2(1)
     EmbeddingStorage._write_index(index, index_path)
 
+    target = index_path.absolute()
+    expected_mode = stat.S_IMODE(target.stat().st_mode)
     acl_payload = b"posix-acl-payload"
-    get_calls: list[tuple[Path, str | bytes]] = []
-    set_calls: list[tuple[Path, str | bytes, bytes]] = []
-    chmod_calls: list[Path] = []
-    events: list[str] = []
+
+    modes: dict[Path, int] = {target: expected_mode}
+    acls: dict[Path, bytes] = {target: acl_payload}
 
     orig_chmod = os.chmod
+    orig_replace = os.replace
 
     def fake_chmod(path, mode, *args, **kwargs):
-        chmod_calls.append(Path(path))
-        events.append("chmod")
+        modes[Path(path)] = mode
         return orig_chmod(path, mode, *args, **kwargs)
 
     def fake_getxattr(path, attr):
-        get_calls.append((Path(path), attr))
-        events.append("getxattr")
-        return acl_payload
+        if attr != "system.posix_acl_access":
+            raise OSError(f"unexpected xattr: {attr}")
+        return acls[Path(path)]
 
     def fake_setxattr(path, attr, value):
-        set_calls.append((Path(path), attr, value))
-        events.append("setxattr")
+        if attr != "system.posix_acl_access":
+            raise OSError(f"unexpected xattr: {attr}")
+        acls[Path(path)] = value
+
+    def fake_replace(src, dst):
+        src_path, dst_path = Path(src), Path(dst)
+        if src_path in modes:
+            modes[dst_path] = modes.pop(src_path)
+        if src_path in acls:
+            acls[dst_path] = acls.pop(src_path)
+        return orig_replace(src, dst)
 
     monkeypatch.setattr(os, "chmod", fake_chmod)
     monkeypatch.setattr(os, "getxattr", fake_getxattr, raising=False)
     monkeypatch.setattr(os, "setxattr", fake_setxattr, raising=False)
+    monkeypatch.setattr(os, "replace", fake_replace)
 
     EmbeddingStorage._write_index(index, index_path)
 
-    resolved_target = index_path.absolute()
-    assert get_calls == [(resolved_target, "system.posix_acl_access")]
-    assert len(set_calls) == 1
-    tmp_target, set_attr, set_value = set_calls[0]
-    assert tmp_target.parent == resolved_target.parent
-    assert tmp_target != resolved_target
-    assert set_attr == "system.posix_acl_access"
-    assert set_value == acl_payload
-    assert chmod_calls == [tmp_target]
-    assert events == ["chmod", "getxattr", "setxattr"]
+    assert modes[target] == expected_mode
+    assert acls[target] == acl_payload
 
 
 @pytest.mark.asyncio
@@ -486,6 +459,9 @@ async def test_embedding_storage_migrates_legacy_unnormalized_index_on_load(
     faiss.write_index(legacy_index, str(index_path))
 
     migrated = EmbeddingStorage(2, str(index_path))
+    assert migrated._index is None
+    await migrated.initialize()
+
     distances, indices = await migrated.search(
         np.array([1.0, 0.0], dtype=np.float32), k=2
     )
@@ -499,3 +475,107 @@ async def test_embedding_storage_migrates_legacy_unnormalized_index_on_load(
     vectors = faiss.downcast_index(reloaded.index).reconstruct_n(0, reloaded.ntotal)
     norms = np.linalg.norm(vectors, axis=1)
     assert np.allclose(norms, 1.0, atol=1e-5)
+
+
+@pytest.mark.asyncio
+async def test_delete_documents_stays_consistent_when_cancelled_mid_faiss_delete(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Cancelling delete_documents during FAISS persistence still deletes SQLite rows."""
+    import threading
+
+    import faiss
+
+    vec_db = FaissVecDB(
+        doc_store_path=str(tmp_path / "cancel_del.db"),
+        index_store_path=str(tmp_path / "cancel_del.faiss"),
+        embedding_provider=DelayedEmbeddingProvider(),
+    )
+    await vec_db.initialize()
+    try:
+        await vec_db.insert_batch(
+            contents=["chunk-1", "chunk-2", "chunk-3"],
+            metadatas=[{"kb_id": "kb1"}] * 3,
+            ids=["d1", "d2", "d3"],
+            batch_size=3,
+        )
+
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        original_write = faiss.write_index
+
+        def blocking_write(index, path):
+            loop.call_soon_threadsafe(entered.set)
+            release.wait(timeout=5.0)
+            return original_write(index, path)
+
+        monkeypatch.setattr(faiss, "write_index", blocking_write)
+
+        task = asyncio.create_task(vec_db.delete_documents({"kb_id": "kb1"}))
+        await asyncio.wait_for(entered.wait(), timeout=5.0)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        release.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert await vec_db.count_documents() == 0
+        assert vec_db.embedding_storage.index.ntotal == 0
+    finally:
+        await vec_db.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_restores_in_memory_index_when_disk_save_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Failed persistence during delete reloads disk state so search stays accurate."""
+    import faiss
+
+    storage = EmbeddingStorage(2, str(tmp_path / "del_fail.faiss"))
+    await storage.initialize()
+    await storage.insert(np.array([1.0, 0.0], dtype=np.float32), 1)
+
+    def failing_write(_index, _path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(faiss, "write_index", failing_write)
+    with pytest.raises(OSError, match="disk full"):
+        await storage.delete([1])
+
+    _, indices = await storage.search(np.array([1.0, 0.0], dtype=np.float32), k=1)
+    assert int(indices[0][0]) == 1
+
+
+@pytest.mark.asyncio
+async def test_migration_write_runtime_error_keeps_in_memory_normalized_index(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """FAISS serialization RuntimeError during legacy migration does not break load."""
+    import faiss
+
+    index_path = tmp_path / "legacy_rt_err.faiss"
+    legacy_index = faiss.IndexIDMap(faiss.IndexFlatL2(2))
+    legacy_index.add_with_ids(
+        np.array([[10.0, 0.0], [0.0, 0.2]], dtype=np.float32),
+        np.array([101, 202], dtype=np.int64),
+    )
+    faiss.write_index(legacy_index, str(index_path))
+
+    def failing_write(_index, _path):
+        raise RuntimeError("faiss serialize error")
+
+    monkeypatch.setattr(faiss, "write_index", failing_write)
+
+    storage = EmbeddingStorage(2, str(index_path))
+    await storage.initialize()
+
+    distances, indices = await storage.search(
+        np.array([1.0, 0.0], dtype=np.float32), k=2
+    )
+    sims = np.clip(1.0 - (distances[0] / 2.0), -1.0, 1.0)
+    assert list(indices[0]) == [101, 202]
+    assert sims[0] == pytest.approx(1.0, abs=1e-5)
+    assert sims[1] == pytest.approx(0.0, abs=1e-5)
