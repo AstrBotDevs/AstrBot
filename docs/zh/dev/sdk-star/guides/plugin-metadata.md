@@ -77,7 +77,7 @@ SDK 还接受可选的 `i18n` 对象。要翻译 WebUI 中的插件信息，请�
 | `runtime.entrypoint` | 是 | 格式为 `<模块>:<类名>`。`main:HelloPlugin` 指向插件根目录下 `main.py` 中的 `HelloPlugin` 类。 |
 | `runtime.language` | 否 | 默认 `python`，目前只有 Python Runner 可用。 |
 
-`runtime` 只接受上面三个子字段。改动模块名或类名后，同步修改入口并运行 `astr dev plugin check`。如果代码中定义的是 `class Main(Star)`，入口应写成 `main:Main`。
+`runtime` 只接受上面三个子字段。改动模块名或类名后，同步修改 `runtime.entrypoint`，然后在 WebUI 中重载插件。如果代码中定义的是 `class Main(Star)`，入口应写成 `main:Main`。
 
 ## 能力权限 {#capabilities}
 

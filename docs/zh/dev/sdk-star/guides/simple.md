@@ -12,7 +12,7 @@ class HelloPlugin(Star):
         return f"Hello, {name or event.message.sender.name}!"
 ```
 
-重新运行 `astr dev plugin run`，或在 WebUI 中重载本地安装的插件。直接返回字符串就能回复当前消息，无需申请额外权限。
+保存 `main.py`，在 WebUI 的**插件 → 已安装**中重载插件。直接返回字符串就能回复当前消息，无需申请额外权限。
 
 <!--@include: ../../_shared/simple.md#verify-->
 

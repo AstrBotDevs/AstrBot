@@ -12,7 +12,7 @@ class HelloPlugin(Star):
         return f"Hello, {name or event.message.sender.name}!"
 ```
 
-Run `astr dev plugin run` again, or reload a locally installed plugin in the WebUI. Returning a string replies to the current message without extra permissions.
+Save `main.py` and reload the plugin under **Plugins → Installed** in the WebUI. Returning a string replies to the current message without extra permissions.
 
 <!--@include: ../../_shared/simple.md#verify-->
 

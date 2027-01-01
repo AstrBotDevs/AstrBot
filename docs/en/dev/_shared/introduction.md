@@ -53,7 +53,7 @@ The **message pipeline** is the sequence of stages AstrBot Core runs to match co
 - **Runner** loads SDK plugins in a process separate from Core. It creates the plugin instance from `runtime.entrypoint` in `metadata.yaml` and executes the requested methods.
 - **Plugin SDK** provides the types, decorators, and service interfaces for writing plugins. Python plugins import `Star`, `MessageEvent`, and `on` from `astrbot_plugin` and access Host services through `self.context`.
 
-The Host and Runner communicate over **bidirectional remote procedure calls (RPC)**. The Host can invoke plugin handlers, and the plugin can request operations from the Host through the SDK. Local Runners started by Core use standard input and output (stdio). Runners started independently with Astr CLI use WebSocket.
+The Host and Runner communicate over **bidirectional remote procedure calls (RPC)**. The Host can invoke plugin handlers, and the plugin can request operations from the Host through the SDK. Local Runners started by Core use standard input and output (stdio).
 
 #### Handler registration and invocation {#handler-invocation}
 

@@ -53,7 +53,7 @@ AstrBot 4.31 引入的运行时把插件代码和依赖移到 Core 进程之外�
 - **插件运行器（Runner）** 在独立于 Core 的进程中加载插件。它根据 `metadata.yaml` 中的 `runtime.entrypoint` 创建插件实例，并在收到调用请求时执行对应的方法。
 - **插件开发工具包（Plugin SDK）** 提供编写插件所需的类型、装饰器和服务接口。Python 插件从 `astrbot_plugin` 导入 `Star`、`MessageEvent` 和 `on`，通过 `self.context` 访问宿主提供的服务。
 
-Host 与 Runner 之间采用**双向远程过程调用（RPC）**。Host 可以调用插件的处理器，插件也可以通过 SDK 请求 Host 执行操作。Core 启动的本地 Runner 使用标准输入输出（stdio）传输数据，Astr CLI 独立启动的 Runner 使用 WebSocket。
+Host 与 Runner 之间采用**双向远程过程调用（RPC）**。Host 可以调用插件的处理器，插件也可以通过 SDK 请求 Host 执行操作。Core 启动的本地 Runner 使用标准输入输出（stdio）传输数据。
 
 #### 处理器注册与调用 {#handler-invocation}
 

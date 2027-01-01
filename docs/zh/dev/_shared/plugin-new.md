@@ -5,8 +5,45 @@
 2. 有一定的 Git、GitHub 使用经验。
 <!-- #endregion welcome -->
 
+<!-- #region create -->
+## 创建插件 {#create}
+
+接下来，我们会在本地 AstrBot 项目的 `data/plugins/` 目录中创建和调试插件。
+
+请先安装 Git、Python 3.12 或更高版本和 uv。我们先把 AstrBot 克隆到本地，再为插件创建一个目录。如果你已经有了 AstrBot 的源码，在项目根目录下执行最后一条命令就可以了。
+
+```sh
+git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+mkdir -p data/plugins/astrbot_plugin_hello
+```
+<!-- #endregion create -->
+
+<!-- #region files -->
+用你喜欢的编辑器打开 AstrBot 项目，找到 `data/plugins/astrbot_plugin_hello/`。我们先在这里准备两个文件。
+
+```text
+AstrBot/data/plugins/astrbot_plugin_hello/
+├── main.py
+└── metadata.yaml
+```
+<!-- #endregion files -->
+
+<!-- #region run -->
+## 运行和调试 {#run}
+
+回到 AstrBot 项目根目录，按[源码部署指南](../../deploy/astrbot/cli.md)启动 AstrBot。首次运行可使用以下命令。
+
+```sh
+uv sync
+uv run main.py
+```
+<!-- #endregion run -->
+
 <!-- #region check -->
 现在，试着在聊天软件中向机器人发送 `/hello`。如果你的昵称是 Moon，机器人会回复 `Hello, Moon!`。
+
+修改代码后，打开 WebUI 的**插件 → 已安装**，在插件卡片上点击刷新图标重载。如果卡片显示**加载失败**，查看错误信息，修复后再次重载。
 <!-- #endregion check -->
 
 <!-- #region next -->

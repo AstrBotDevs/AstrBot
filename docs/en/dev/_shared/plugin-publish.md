@@ -15,6 +15,8 @@ Write a README for someone trying your plugin for the first time. Explain what i
 <!-- #endregion prepare -->
 
 <!-- #region submit -->
+Create a ZIP from the release version of the plugin directory. Exclude `.git`, `.venv`, `__pycache__`, `node_modules` and local development configuration.
+
 Check the extracted archive for `metadata.yaml` and the entry file in the plugin root. Follow the README on a clean test instance and verify initial loading, command replies, configuration saves and reloading.
 
 ## Submit to the marketplace {#submit}

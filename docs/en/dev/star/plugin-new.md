@@ -6,17 +6,7 @@ You're reading the **In-Process plugin guide**. These plugins use `astrbot.api` 
 
 AstrBot 4.31 introduced a runtime that runs plugins outside Core and lets them request specific permissions. For new plugins, we recommend the [AstrBot Plugin SDK](../sdk-star/plugin-new.md) for better fault isolation and control over access to Core services.
 
-## Create a plugin {#create}
-
-You'll create and test the plugin under `data/plugins/` in a local AstrBot checkout.
-
-Prepare Git, Python 3.12 or later and uv. If you already have the AstrBot source, just create the plugin directory in the project root.
-
-```sh
-git clone https://github.com/AstrBotDevs/AstrBot
-cd AstrBot
-mkdir -p data/plugins/astrbot_plugin_hello
-```
+<!--@include: ../_shared/plugin-new.md#create-->
 
 ::: details Prefer to start with a GitHub template?
 You can use the plugin template in place of the `mkdir` step above.
@@ -28,13 +18,7 @@ You can use the plugin template in place of the `mkdir` step above.
 In the next steps, replace the template files with the examples below.
 :::
 
-Open your AstrBot project in your favorite editor and find `data/plugins/astrbot_plugin_hello/`. We'll start with two files.
-
-```text
-AstrBot/data/plugins/astrbot_plugin_hello/
-├── main.py
-└── metadata.yaml
-```
+<!--@include: ../_shared/plugin-new.md#files-->
 
 ## Fill in plugin metadata {#plugin-metadata}
 
@@ -55,18 +39,9 @@ Create `main.py` in the same directory and register `/hello` with `@filter.comma
 
 <!--@include: ../_shared/plugin-new.md#hello-star-->
 
-## Run and debug {#run}
-
-Return to the AstrBot project root and follow the [source installation guide](../../deploy/astrbot/cli.md). For the first run, use the following commands.
-
-```sh
-uv sync
-uv run main.py
-```
+<!--@include: ../_shared/plugin-new.md#run-->
 
 <!--@include: ../_shared/plugin-new.md#check-->
-
-After editing the code, open **Plugins** in the WebUI and click the refresh icon on the plugin card to reload it. If loading fails, find the **Failed to load** card under **Installed**, fix the error and reload again.
 
 ## Python dependencies {#python-dependencies}
 

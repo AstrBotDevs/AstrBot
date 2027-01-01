@@ -77,7 +77,7 @@ The SDK also accepts an optional `i18n` object. To translate WebUI text, supply 
 | `runtime.entrypoint` | Yes | Use `<module>:<class>`. The value `main:HelloPlugin` points to the `HelloPlugin` class in the plugin's root `main.py`. |
 | `runtime.language` | No | Defaults to `python`. Only the Python Runner is currently available. |
 
-The `runtime` object accepts only the three keys above. After renaming your class or module, update the entry point and run `astr dev plugin check`. For example, if you define `class Main(Star)` in `main.py`, use `main:Main`.
+The `runtime` object accepts only the three keys above. After renaming your class or module, update `runtime.entrypoint` and reload the plugin in the WebUI. For example, if you define `class Main(Star)` in `main.py`, use `main:Main`.
 
 ## Capabilities {#capabilities}
 

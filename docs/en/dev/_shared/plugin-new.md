@@ -5,8 +5,45 @@ Welcome to the AstrBot Plugin Development Guide! We'll walk you through building
 2. Working with Git and GitHub.
 <!-- #endregion welcome -->
 
+<!-- #region create -->
+## Create a plugin {#create}
+
+You'll create and test the plugin under `data/plugins/` in a local AstrBot checkout.
+
+Prepare Git, Python 3.12 or later and uv. If you already have the AstrBot source, just create the plugin directory in the project root.
+
+```sh
+git clone https://github.com/AstrBotDevs/AstrBot
+cd AstrBot
+mkdir -p data/plugins/astrbot_plugin_hello
+```
+<!-- #endregion create -->
+
+<!-- #region files -->
+Open your AstrBot project in your favorite editor and find `data/plugins/astrbot_plugin_hello/`. We'll start with two files.
+
+```text
+AstrBot/data/plugins/astrbot_plugin_hello/
+├── main.py
+└── metadata.yaml
+```
+<!-- #endregion files -->
+
+<!-- #region run -->
+## Run and debug {#run}
+
+Return to the AstrBot project root and follow the [source installation guide](../../deploy/astrbot/cli.md). For the first run, use the following commands.
+
+```sh
+uv sync
+uv run main.py
+```
+<!-- #endregion run -->
+
 <!-- #region check -->
 Send `/hello` to the bot in your chat app. If your display name is Moon, the bot should reply `Hello, Moon!`.
+
+After editing the code, open **Plugins → Installed** in the WebUI. Click the refresh icon on the plugin card to reload it. If the card says **Failed to load**, check the error, fix it and reload again.
 <!-- #endregion check -->
 
 <!-- #region next -->

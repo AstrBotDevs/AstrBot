@@ -15,6 +15,8 @@
 <!-- #endregion prepare -->
 
 <!-- #region submit -->
+将准备发布的插件目录打包成 ZIP。排除 `.git`、`.venv`、`__pycache__`、`node_modules` 和本地开发配置。
+
 检查压缩包。解压后，插件根目录应包含 `metadata.yaml` 和入口文件。按 README 在干净的测试实例上安装，验证首次加载、指令回复、配置保存和重载。
 
 ## 提交插件市场 {#submit}
