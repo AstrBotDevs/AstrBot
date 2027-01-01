@@ -261,6 +261,8 @@ class ProviderRequest:
     """附加的上次请求后工具调用的结果。参考: https://platform.openai.com/docs/guides/function-calling#handling-function-calls"""
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
+    reasoning_effort: str | None = None
+    """Reasoning effort selected for the primary model on this request."""
     provider_id: str | None = field(default=None, init=False, compare=False)
     """Provider selected for the request hook, before any retries."""
     _provider_id_override: str | None = field(

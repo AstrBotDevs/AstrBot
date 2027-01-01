@@ -339,6 +339,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if "prompt_cache_key" in kwargs:
             payloads["prompt_cache_key"] = kwargs["prompt_cache_key"]
 
+        if effort := (kwargs.get("extra_body") or {}).get("reasoning_effort"):
+            payloads["reasoning_effort"] = effort
         return payloads, context_query
 
     def _build_prompt_cache_key(
@@ -430,6 +432,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             else None
         )
         payloads = dict(payloads)
+        request_effort = payloads.pop("reasoning_effort", None)
         if tools:
             response_tools = []
             for tool in tools.openai_schema():
@@ -449,7 +452,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 extra_body[key] = payloads.pop(key)
 
         reasoning_effort = extra_body.pop("reasoning_effort", None)
-        if reasoning_effort is not None and "reasoning" not in extra_body:
+        if request_effort is not None:
+            extra_body["reasoning"] = {
+                **(extra_body.get("reasoning") or {}),
+                "effort": request_effort,
+            }
+        elif reasoning_effort is not None and "reasoning" not in extra_body:
             extra_body["reasoning"] = {"effort": reasoning_effort}
         extra_body.pop("previous_response_id", None)
         extra_body.pop("conversation", None)

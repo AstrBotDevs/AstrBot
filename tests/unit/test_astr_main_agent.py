@@ -2380,6 +2380,7 @@ class TestBuildMainAgent:
             prompt="describe this",
             image_urls=[valid_image_path],
             model="text-model",
+            reasoning_effort="max",
         )
         mock_context.get_provider_by_id.side_effect = lambda provider_id: (
             image_provider if provider_id == "image-provider" else None
@@ -2417,6 +2418,7 @@ class TestBuildMainAgent:
         assert result.provider_request.provider_id == "image-provider"
         assert result.provider_request.image_urls == [valid_image_path]
         assert result.provider_request.model is None
+        assert result.provider_request.reasoning_effort is None
         assert mock_runner.reset.call_args.kwargs["provider"] is image_provider
         assert mock_runner.reset.call_args.kwargs["fallback_providers"] == []
 
@@ -2894,6 +2896,7 @@ class TestBuildMainAgent:
         _setup_conversation_for_build(mock_context.conversation_manager)
 
         async def request_hook(event, kind, req, *, context_observer=None):
+            req.reasoning_effort = "high"
             req.provider_id = "backup"
             if explicit:
                 req._provider_id_override = "backup"
@@ -2926,6 +2929,7 @@ class TestBuildMainAgent:
         assert kwargs["provider"] is result.provider
         assert kwargs["fallback_providers"] == ([] if explicit else [fallback])
         assert kwargs["request"].model == "chosen-model"
+        assert kwargs["request"].reasoning_effort == (None if explicit else "high")
         assert kwargs["max_context_tokens"] == 123456
 
     @pytest.mark.asyncio

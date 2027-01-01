@@ -216,6 +216,7 @@ async def build_main_agent(
     if selected_provider is not provider:
         provider = selected_provider
         req.model = None
+        req.reasoning_effort = None
         fallbacks = [item for item in fallbacks if item is not provider]
     req.provider_id = provider.provider_config.get("id")
     req._provider_id_override = None
@@ -261,13 +262,16 @@ async def build_main_agent(
         if req._provider_id_override is not None:
             # Registry entries and input may have changed in subsequent hooks.
             try:
-                provider = providers.validate_request_provider(
+                override = providers.validate_request_provider(
                     plugin_context.get_provider_by_id(req._provider_id_override), req
                 )
             except ValueError as exc:
                 providers.set_llm_error_message(event, "requestFailed", detail=str(exc))
                 logger.error("Cannot apply request provider override: %s", exc)
                 return None
+            if override is not provider:
+                req.reasoning_effort = None
+            provider = override
             req.provider_id = req._provider_id_override
             fallbacks = providers.resolve_fallback_providers(
                 provider, plugin_context, config.fallback_provider_ids
