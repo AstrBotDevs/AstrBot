@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import llmstxt from "vitepress-plugin-llms";
-import { head } from "./config/head";
+import { head } from "./config/head.mts";
 
 const docsSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
