@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import importlib.util
 import sys
 import types
@@ -120,6 +121,41 @@ def test_google_schema_keeps_enums_only_on_string_fields():
     assert tool.parameters["properties"]["page_size"]["enum"] == [10, 20, 50]
     # The Gemini SDK rejects non-string enum values when the request is built.
     genai_types.Tool(function_declarations=schema["function_declarations"])
+
+
+def test_google_schema_preserves_typed_scalar_constants():
+    tool_module = load_tool_module()
+    tool = tool_module.FunctionTool(
+        name="quote",
+        description="Get a quote.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "currency": {"type": "string", "const": "CNY"},
+                "market": {"type": ["string", "null"], "const": "SSE"},
+                "conflict": {"type": "string", "const": "CNY", "enum": ["EUR"]},
+                "lots": {"type": "integer", "const": 1},
+                "delayed": {"type": "boolean", "const": False},
+            },
+        },
+    )
+
+    original = copy.deepcopy(tool.parameters)
+    tools = tool_module.ToolSet([tool])
+    schema = tools.google_schema()
+    declaration = genai_types.Tool(**schema).function_declarations[0]
+    properties = declaration.parameters.properties
+
+    assert properties["currency"].enum == ["CNY"]
+    assert properties["market"].enum == ["SSE"]
+    assert not properties["market"].nullable
+    assert properties["conflict"].enum == ["EUR"]
+    assert properties["lots"].type == genai_types.Type.INTEGER
+    assert properties["lots"].description == "Allowed values: 1"
+    assert properties["delayed"].type == genai_types.Type.BOOLEAN
+    assert properties["delayed"].description == "Allowed values: false"
+    assert tool.parameters == original
+    assert tools.openai_schema()[0]["function"]["parameters"] == original
 
 
 def test_openai_schema_sorts_tools_by_name_without_mutating_toolset_order():
