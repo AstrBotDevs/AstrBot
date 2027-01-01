@@ -18,6 +18,7 @@ from astrbot.core.agent.prompt import render_sections
 from astrbot.core.agent_chat import bind_chat_event
 from astrbot.core.astr_agent_runtime.history import save_agent_history
 from astrbot.core.astr_agent_runtime.runner import _watch_agent_stop_signal
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.provider.sources.chat_request import ChatOrigin, current_chat_origin
 from astrbot.core.utils.metrics import Metric
 
@@ -83,6 +84,9 @@ async def run_prepared_turn(
         )
     )
     writer = result.conversation_events
+    proactive = trigger is not None and isinstance(event, AgentWakeupEvent)
+    if proactive and writer is not None and runner.run_context.context is not None:
+        runner.run_context.context.conversation_events = writer
     status = None
     try:
         if writer is not None:
@@ -132,6 +136,11 @@ async def run_prepared_turn(
                         runner_stats=runner.stats,
                         user_aborted=runner.was_aborted(),
                         writer=writer,
+                        delivered_texts=event.get_extra(
+                            "_send_message_to_user_current_session_plain_texts", []
+                        )
+                        if proactive
+                        else None,
                         commit=commit,
                     )
                 except Exception as exc:
