@@ -61,7 +61,7 @@ async def project_webchat_event_links(
     # Look up the roles that have display rows once, using the turn ID index.
     # A single bound parameter also supports batches spanning many turns.
     turn_ids = func.json_each(json.dumps(list(links))).table_valued("value")
-    display_type = PlatformMessageHistory.content["type"].as_string()
+    display_type = col(PlatformMessageHistory.content)["type"].as_string()
     display_roles = await session.execute(
         select(PlatformMessageHistory.turn_id, display_type)
         .where(col(PlatformMessageHistory.turn_id).in_(select(turn_ids.c.value)))
@@ -76,5 +76,5 @@ async def project_webchat_event_links(
             display_type == role,
         )
         if role == "user":
-            query = query.where(PlatformMessageHistory.context_event_id.is_(None))
+            query = query.where(col(PlatformMessageHistory.context_event_id).is_(None))
         await session.execute(query.values(context_event_id=event_id))

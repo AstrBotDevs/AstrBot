@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from astrbot.core import logger
 from astrbot.core.agent.message import TextPart
-from astrbot.core.message.components import File, Reply
+from astrbot.core.message.components import File, Image, Reply
 from astrbot.core.message.mention_render import supplement_mention_display
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -21,7 +21,7 @@ from astrbot.core.utils.file_extract import extract_file_moonshotai
 from astrbot.core.utils.image_input import prepare_request_images
 from astrbot.core.utils.media_utils import (
     IMAGE_COMPRESS_DEFAULT_MAX_SIZE,
-    normalize_model_image_max_size,
+    model_image_max_size,
 )
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
@@ -142,7 +142,7 @@ async def _apply_file_extract(
     if not file_paths:
         return
     if not req.prompt:
-        req.prompt = "总结一下文件里面讲了什么？"
+        req.prompt = "Please summarize what this file is about."
     if config.file_extract_prov == "moonshotai":
         if not config.file_extract_msh_api_key:
             logger.error("Moonshot AI API key for file extract is not set")
@@ -253,10 +253,7 @@ async def prepare_input_content(
         return None
 
     cfg = config.provider_settings
-    options = cfg.get("image_compress_options", {})
-    max_size = normalize_model_image_max_size(
-        options.get("max_size") if isinstance(options, dict) else None
-    )
+    max_size = model_image_max_size(cfg)
     prepared_images: dict[str, dict] = {}
     supports_image = providers.supports_modality(provider, "image")
     caption_provider_id = cfg.get("default_image_caption_provider_id") or ""
@@ -425,7 +422,7 @@ async def prepare_agent_input(
         Authorized common input, or None when rejected. Queued dispatch must
         recheck admission through admit_agent_input before execution.
     """
-    from astrbot.core.agent.input import PlainInput
+    from astrbot.core.agent.input import FileInput, ImageInput, PlainInput
     from astrbot.core.agent.runtime import AgentInput, AgentPermissions
     from astrbot.core.pipeline.context_utils import call_event_hook
     from astrbot.core.star.star_handler import EventType
@@ -436,11 +433,13 @@ async def prepare_agent_input(
         event, provider_wake_prefix
     ):
         return None
+    from_event = content is None
+    request = event.get_extra("provider_request")
     if content is not None and event.get_extra("_consumed_provider_prefix"):
         event.set_extra("_consumed_provider_prefix", None)
     if (
         content is None
-        and event.get_extra("provider_request") is None
+        and request is None
         and provider_wake_prefix
         and not isinstance(event, AgentWakeupEvent)
     ):
@@ -455,37 +454,58 @@ async def prepare_agent_input(
             # boundary needs it to keep the chain-rendered body consistent
             # with this already-stripped text.
             event.set_extra("_consumed_provider_prefix", provider_wake_prefix)
+    if content is None:
+        text = request.prompt if request is not None else event.message_str
+        content = [PlainInput.model_construct(text=text)] if text else []
+    # Supply portable references to other runtimes without reading images twice.
+    # Native chat still collects quotes and adapter-specific media from the event.
     for component in event.message_obj.message:
         if isinstance(component, File):
-            await component.get_file()
+            path = await component.get_file()
+            if from_event and request is None and path:
+                content.append(FileInput(path=path, text=component.name))
+        elif isinstance(component, Image) and from_event and request is None:
+            source = str(
+                component.path or component.url or component.file or ""
+            ).strip()
+            if source:
+                if source.startswith(("http://", "https://", "data:", "base64://")):
+                    content.append(ImageInput(url=source))
+                else:
+                    content.append(ImageInput(path=source))
         elif isinstance(component, Reply) and component.chain:
             for quoted in component.chain:
                 if isinstance(quoted, File):
                     await quoted.get_file()
+    if from_event and request is not None:
+        for source in normalize_and_dedupe_strings(request.image_urls or []):
+            content.append(ImageInput(url=source))
     input = AgentInput(
-        event=event,
+        sender_id=event.get_sender_id(),
         permissions=AgentPermissions.from_event(event),
         content=content,
         streaming=streaming,
     )
-    if not await admit_agent_input(context, input):
+    if not await admit_agent_input(context, input, event):
         return None
     return input
 
 
-async def admit_agent_input(context: Context, input: AgentInput) -> bool:
+async def admit_agent_input(
+    context: Context, input: AgentInput, event: AstrMessageEvent
+) -> bool:
     """Recheck Core policy and refresh capabilities at execution admission.
 
     Args:
         context: Current configuration and plugin services.
         input: Input whose caller authorization must reflect the current policy.
+        event: Live source retained by the host until execution.
 
     Returns:
         Whether the input remains authorized to execute.
     """
     from astrbot.core.agent.runtime import AgentPermissions
 
-    event = input.event
     current_config = context.get_config(umo=event.unified_msg_origin)
     if event.is_stopped() or not current_config.get("provider_settings", {}).get(
         "enable", True
@@ -507,7 +527,5 @@ async def admit_agent_input(context: Context, input: AgentInput) -> bool:
         ]
     event.plugins_name = None if enabled == ["*"] else list(enabled)
     input.permissions = AgentPermissions.from_event(event)
-    input.plugin_tools, input.plugin_skills = collect_plugin_capabilities(
-        context, event
-    )
+    input.tools, input.skills = collect_plugin_capabilities(context, event)
     return True

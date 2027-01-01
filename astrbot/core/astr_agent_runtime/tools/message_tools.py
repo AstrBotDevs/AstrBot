@@ -5,7 +5,6 @@ import os
 import shlex
 import uuid
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -13,12 +12,12 @@ from pydantic.dataclasses import dataclass
 import astrbot.core.message.components as Comp
 from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import _remote_basename
 from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    check_admin_permission,
     get_local_permission_policy,
     is_local_runtime,
     workspace_root,
@@ -58,6 +57,16 @@ def _is_restricted_local_env(context: ContextWrapper[AstrAgentContext]) -> bool:
     return is_local_runtime(context) and (
         get_local_permission_policy(context).filesystem_scope != "host"
     )
+
+
+def _is_sandbox_runtime(context: ContextWrapper[AstrAgentContext]) -> bool:
+    if is_local_runtime(context):
+        return False
+    cfg = context.context.context.get_config(
+        umo=context.context.event.unified_msg_origin
+    )
+    provider_settings = cfg.get("provider_settings", {})
+    return str(provider_settings.get("computer_use_runtime", "none")) == "sandbox"
 
 
 def _can_send_local_file(
@@ -136,11 +145,13 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
         path: str,
         *,
         component_type: str = "file",
+        allow_sandbox: bool = True,
     ) -> tuple[str, bool]:
         path = str(path).strip()
         if not path:
             raise FileNotFoundError(f"{component_type} path is empty")
 
+        use_sandbox = allow_sandbox and _is_sandbox_runtime(context)
         current_workspace_root = (
             await workspace_root_for_context(context)
             if is_local_runtime(context)
@@ -165,7 +176,7 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                     context, local_candidate, current_workspace_root
                 ):
                     return str(local_candidate), False
-                if is_local_runtime(context):
+                if not use_sandbox:
                     allowed = ", ".join(
                         str(root)
                         for root in _file_send_allowed_roots(
@@ -179,10 +190,10 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                         f"Blocked path: {local_candidate}."
                     )
 
-        # Local runtime has no separate sandbox: the workspace and local-file
-        # branches above already enforced the caller's permissions, so probing
-        # the host shell here would bypass them and expose host paths.
-        if is_local_runtime(context):
+        # Non-sandbox runtimes ("local" and "none") and local-only callers have
+        # no remote sandbox to probe: the workspace and local-file branches
+        # above already enforced the caller's permissions.
+        if not use_sandbox:
             raise FileNotFoundError(f"{component_type} path does not exist: {path}")
 
         try:
@@ -209,19 +220,58 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
     async def call(
         self, context: ContextWrapper[AstrAgentContext], **kwargs
     ) -> ToolExecResult:
-        # Security: only AstrBot admins can send messages to other sessions.
-        # Non-admin users are always restricted to their own session.
-        # See https://github.com/AstrBotDevs/AstrBot/issues/7822
-        current_session = context.context.event.unified_msg_origin
-        session = kwargs.get("session") or current_session
-        if session != current_session:
-            if permission_error := check_admin_permission(
-                context, "Send message to another session"
-            ):
-                return permission_error
         messages = kwargs.get("messages")
         if not isinstance(messages, list) or not messages:
             return "error: messages parameter is empty or invalid."
+
+        current_session = context.context.event.unified_msg_origin
+        session = kwargs.get("session") or current_session
+        try:
+            target_session = (
+                MessageSession.from_str(session)
+                if isinstance(session, str)
+                else session
+            )
+        except Exception:
+            # In proactive contexts (e.g. cron), the LLM may pass a bare session_id
+            # without platform/type prefix; expand it only when ':' is absent.
+            # See https://github.com/AstrBotDevs/AstrBot/issues/7907
+            if isinstance(session, str) and current_session and ":" not in session:
+                try:
+                    cur = MessageSession.from_str(current_session)
+                    target_session = MessageSession(
+                        platform_name=cur.platform_id,
+                        message_type=cur.message_type,
+                        session_id=session,
+                    )
+                except Exception:
+                    return f"error: invalid session: {session}"
+            else:
+                return f"error: invalid session: {session}"
+
+        if (
+            getattr(context.context.event, "targetless", False) is True
+            and str(target_session) == current_session
+        ):
+            return (
+                "error: this scheduled task has no default delivery target; "
+                "specify an explicit target session UMO to send a message."
+            )
+
+        # Security: only AstrBot admins can send messages to other sessions.
+        # Non-admin users are always restricted to their own session.
+        # See https://github.com/AstrBotDevs/AstrBot/issues/7822
+        if (
+            str(target_session) != current_session
+            and not get_agent_permissions(context).is_admin
+        ):
+            return (
+                "error: Permission denied. Send message to another session is only allowed for admin users. "
+                "Tell user to add their user ID under `AstrBot WebUI -> Config -> "
+                "Access Control -> Administrators -> Administrator IDs` in the "
+                "profile used by this bot if they need this feature. "
+                f"User's ID is: {context.context.event.get_sender_id()}. User's ID can be found by using /sid command."
+            )
 
         components: list[Comp.BaseMessageComponent] = []
         for idx, msg in enumerate(messages):
@@ -286,8 +336,7 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                         name = _remote_basename(path) or "file"
                         components.append(Comp.File(name=name, file=local_path))
                     elif url:
-                        name = os.path.basename(unquote(urlsplit(url).path)) or "file"
-                        components.append(Comp.File(name=name, url=url))
+                        components.append(Comp.File.fromURL(url=url))
                     else:
                         return f"error: messages[{idx}] must include path or url for file component."
                 elif msg_type == "mention_user":
@@ -305,34 +354,6 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                 return f"error: {exc}"
             except Exception as exc:
                 return f"error: failed to build messages[{idx}] component: {exc}"
-
-        try:
-            target_session = (
-                MessageSession.from_str(session)
-                if isinstance(session, str)
-                else session
-            )
-        except Exception:
-            # LLM 在 cron 等主动场景下可能只传 session_id（如 oc_xxx），
-            # 而不是完整的三段式 platform_id:message_type:session_id。
-            # 此时用 current_session 的前两段补全。
-            # 注意：这里的session是传入的session参数，实际上是用户输入的session_id
-            # current_session才是完整的三段式session字符串。
-            # 仅当传入字符串不含 ':'（明显是裸 session_id）时才用 current_session 补全，
-            # 避免 LLM 传了带 ':' 但格式错误的目标 session 被错误修复。
-            # issue: https://github.com/AstrBotDevs/AstrBot/issues/7907
-            if isinstance(session, str) and current_session and ":" not in session:
-                try:
-                    cur = MessageSession.from_str(current_session)
-                    target_session = MessageSession(
-                        platform_name=cur.platform_id,
-                        message_type=cur.message_type,
-                        session_id=session,
-                    )
-                except Exception:
-                    return f"error: invalid session: {session}"
-            else:
-                return f"error: invalid session: {session}"
 
         message_chain = MessageChain(chain=components)
         try:

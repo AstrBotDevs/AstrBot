@@ -232,18 +232,23 @@
           <div class="platform-qr-status">
             {{ tm("platformQr.status") }}:
             {{
-              getPlatformQrLoginStat(currentQrPlatformId)?.qr_status ||
+              (qrStat?.login_status && !["pending", "created"].includes(qrStat.login_status)
+                ? tm(`registrationAction.weixinOc.status.${qrStat.login_status}`)
+                : qrStat?.qr_status) ||
               tm("platformQr.waiting")
             }}
           </div>
           <QrCodeViewer
-            :value="
-              getPlatformQrLoginStat(currentQrPlatformId)?.qrcode_img_content ||
-              getPlatformQrLoginStat(currentQrPlatformId)?.qrcode ||
-              ''
-            "
+            :value="qrStat?.qrcode_img_content || qrStat?.qrcode || ''"
             :alt="tm('platformQr.title')"
           />
+          <WeixinVerificationForm
+            v-if="qrStat?.login_status === 'verification_required' && !submittingCode"
+            :key="qrStat.qr_session_key"
+            :rejected="qrStat.code_rejected"
+            @submit="submitQrCode"
+          />
+          <div v-if="qrStat?.qr_error" class="mt-2">{{ qrStat.qr_error }}</div>
         </v-card-text>
         <v-card-actions class="pa-4 pt-0">
           <v-spacer />
@@ -327,10 +332,14 @@ import { botApi, fileApi, systemConfigApi } from "@/api/v1";
 import AddNewPlatform from "@/components/platform/AddNewPlatform.vue";
 import DeletePlatformDialog from "@/components/platform/DeletePlatformDialog.vue";
 import PlatformEditor from "@/components/platform/PlatformEditor.vue";
+import WeixinVerificationForm from "@/components/platform/WeixinVerificationForm.vue";
 import QrCodeViewer from "@/components/shared/QrCodeViewer.vue";
 import { mergeDynamicTranslations, useModuleI18n } from "@/i18n/composables";
 import { copyToClipboard } from "@/utils/clipboard";
-import { getPlatformIcon } from "@/utils/platformUtils";
+import {
+  getPlatformIcon,
+  setPlatformLogoTokens,
+} from "@/utils/platformUtils";
 
 const { tm } = useModuleI18n("features/platform");
 
@@ -345,6 +354,8 @@ const showWebhookDialog = ref(false);
 const currentWebhookUuid = ref("");
 const showQrDialog = ref(false);
 const currentQrPlatformId = ref("");
+const submittingCode = ref(false);
+const qrStat = computed(() => getPlatformQrLoginStat(currentQrPlatformId.value));
 const showErrorDialog = ref(false);
 const currentErrorPlatform = ref(null);
 const snackbar = ref({ show: false, message: "", color: "success" });
@@ -392,6 +403,11 @@ async function getConfig(preferredPlatformId = null) {
     const response = await systemConfigApi.runtime();
     configData.value = response.data.data.config;
     metadata.value = response.data.data.metadata;
+    const platformLogoTokens =
+      metadata.value["platform_group"]?.metadata?.platform?.logo_tokens;
+    if (platformLogoTokens && typeof platformLogoTokens === "object") {
+      setPlatformLogoTokens(platformLogoTokens, { replace: true });
+    }
 
     const platformI18n = response.data.data.platform_i18n_translations;
     if (platformI18n && typeof platformI18n === "object") {
@@ -431,16 +447,20 @@ function handleLocaleChange() {
 }
 
 function getPlatformIconFor(platform) {
-  const templates =
-    metadata.value["platform_group"]?.metadata?.platform?.config_template || {};
-  const template =
-    templates[platform?.type] ||
-    templates[platform?.id] ||
-    Object.values(templates).find((item) => item?.type === platform?.type);
-  if (template?.logo_token) {
-    return fileApi.tokenUrl(template.logo_token);
+  const platformMeta = metadata.value["platform_group"]?.metadata?.platform;
+  const logoTokens = platformMeta?.logo_tokens || {};
+  const templates = platformMeta?.config_template || {};
+  const platformType =
+    platform?.type ||
+    templates[platform?.id]?.type ||
+    platform?.id;
+  const logoToken =
+    logoTokens[platformType] ||
+    logoTokens[platform?.id];
+  if (logoToken) {
+    return fileApi.tokenUrl(logoToken);
   }
-  return getPlatformIcon(platform?.type || platform?.id);
+  return getPlatformIcon(platformType);
 }
 
 function getPlatformStat(platformId) {
@@ -499,6 +519,25 @@ function getPlatformQrLoginStat(platformId) {
 function hasQrPayload(platformId) {
   const stat = getPlatformQrLoginStat(platformId);
   return Boolean(stat?.qrcode_img_content || stat?.qrcode);
+}
+
+async function submitQrCode(code) {
+  if (submittingCode.value || !qrStat.value?.qr_session_key) return;
+  submittingCode.value = true;
+  try {
+    const response = await botApi.registration("weixin_oc", {
+      action: "verify",
+      platform_config: { id: currentQrPlatformId.value },
+      registration_code: qrStat.value.qr_session_key,
+      verify_code: code,
+    });
+    if (response.data.status !== "ok") throw new Error(response.data.message);
+  } catch (error) {
+    showError(error);
+  } finally {
+    await getPlatformStats();
+    submittingCode.value = false;
+  }
 }
 
 function openPlatformQrDialog(platformId) {

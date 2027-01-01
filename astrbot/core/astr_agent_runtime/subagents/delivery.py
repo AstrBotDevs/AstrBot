@@ -9,12 +9,8 @@ from typing import TYPE_CHECKING
 
 from astrbot import logger
 from astrbot.core.agent.input import PlainInput
-from astrbot.core.agent.runtime import (
-    AgentInput,
-    AgentPermissions,
-    AgentRuntime,
-    AgentSessionRef,
-)
+from astrbot.core.agent.runtime import AgentPermissions, AgentSessionRef, PrincipalType
+from astrbot.core.agent_chat import bind_chat_event
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.utils.active_event_registry import active_event_registry
@@ -35,12 +31,10 @@ class AgentResultDelivery:
         self,
         store: SubAgentStore,
         callers: dict[AgentScope, AgentCaller],
-        runtimes: dict[str, AgentRuntime],
     ) -> None:
         self.store = store
         self.callers = callers
         self.context: Context | None = None
-        self.runtimes = runtimes
         self._notifications: dict[
             tuple[AgentScope, AgentSessionRef], asyncio.Task[None]
         ] = {}
@@ -139,11 +133,8 @@ class AgentResultDelivery:
             context = self.context
             if self._closing or context is None:
                 return
-            runtime = self.runtimes.get(parent.runtime)
-            if runtime is None:
-                raise ValueError(f"Parent agent runtime unavailable: {parent.runtime}")
-            session = await runtime.open_session(
-                scope.umo, session_id=parent.session_id
+            session = await context.agent.open_chat_session(
+                scope.umo, parent.runtime, session_id=parent.session_id
             )
             while not self._closing:
                 caller = self.callers.get(scope)
@@ -155,7 +146,8 @@ class AgentResultDelivery:
                 ):
                     return
                 active = session.active_turn
-                history = json.dumps(await session.history(), ensure_ascii=False)
+                with bind_chat_event(None):
+                    history = json.dumps(await session.history(), ensure_ascii=False)
                 await self.reconcile(
                     scope, parent, history, reset_unconfirmed=active is None
                 )
@@ -170,17 +162,16 @@ class AgentResultDelivery:
                     and f"[subagent-result:{agent.agent_id}:{turn.turn_id}]"
                     not in attempted
                 ]
-                if active is not None and active.input.event.get_extra(
-                    "_subagent_wakeup"
-                ):
+                chat = context.agent.chat_for(active)
+                if chat is not None and chat.event.get_extra("_subagent_wakeup"):
                     # Observe an already queued delivery; never steer its own input back into it.
-                    body = active.input.event.message_str
+                    body = chat.event.message_str
                     attempted.update(
                         f"[subagent-result:{agent.agent_id}:{turn.turn_id}]"
                         for agent, turn in records
                         if f"[subagent-result:{agent.agent_id}:{turn.turn_id}]" in body
                     )
-                    await active.result()
+                    await chat.turn.result()
                     continue
                 if not records:
                     if active is not None:
@@ -197,17 +188,11 @@ class AgentResultDelivery:
                 )
                 if active is not None:
                     receipt = (
-                        active.steer(
-                            AgentInput(
-                                event=caller.event,
-                                permissions=caller.agent_context.permissions
-                                or AgentPermissions.from_event(caller.event),
-                                content=[PlainInput(text=prompt)],
-                                plugin_tools=caller.agent_context.plugin_tools,
-                                plugin_skills=caller.agent_context.plugin_skills,
-                            )
+                        chat.steer(
+                            caller.build_input([PlainInput(text=prompt)]),
+                            caller.event,
                         )
-                        if caller is not None
+                        if caller is not None and chat is not None
                         else None
                     )
                     if receipt is not None and await receipt:
@@ -265,6 +250,7 @@ class AgentResultDelivery:
             agent_session=parent,
             source="plugin",
             source_id="subagent",
+            principal=scope.principal,
         )
         event.set_extra(
             "_subagent_wakeup",
@@ -290,13 +276,18 @@ class AgentResultDelivery:
             from astrbot.core.platform.astrbot_message import Group
 
             event.message_obj.group = Group(group_id=agent.owner["group_id"])
-        config = context.get_config(umo=scope.umo)
-        if (
-            caller.event.role == "admin"
-            and caller.event.get_extra("_api_key_allow_admin_role") is not False
+        if scope.principal and scope.principal.type == PrincipalType.PLUGIN:
+            return event
+        was_admin = (
+            (
+                caller.agent_context.permissions
+                or AgentPermissions.from_event(caller.event)
+            ).is_admin
             if caller
             else agent.owner.get("was_admin")
-        ) and event.get_sender_id() in [
+        )
+        config = context.get_config(umo=scope.umo)
+        if was_admin and event.get_sender_id() in [
             str(item) for item in config.get("admins_id", [])
         ]:
             event.role = "admin"

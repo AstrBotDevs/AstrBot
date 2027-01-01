@@ -46,6 +46,8 @@ import {
   type PluginVersionSupportRequest,
   type PluginValidateRepoRequest,
   type PluginConfigFileDeleteRequest,
+  type PluginRuntimeStatus,
+  type StagedPlugin,
   type PluginSourceRequest,
   type ProviderConfigRequest,
   type PypiIndexTestRequest,
@@ -61,7 +63,7 @@ import {
   type UpdateAccountRequest,
   type UpdateRequest,
 } from './generated/openapi-v1';
-import { apiV1Client, fetchWithAuth, httpClient } from './http';
+import { httpClient } from './http';
 
 openApiV1Client.setConfig({
   axios: httpClient,
@@ -339,15 +341,6 @@ function providerTypeToCapabilities(providerType: string): ProviderCapability[] 
     .map((item) => item.trim())
     .filter(Boolean)
     .map((item) => PROVIDER_TYPE_TO_CAPABILITY[item] || (item as ProviderCapability));
-}
-
-function pluginExtensionPath(pluginPath: string): string {
-  return pluginPath
-    .replace(/^\/+/, '')
-    .split('/')
-    .filter(Boolean)
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
 }
 
 export const configProfileApi = {
@@ -1276,8 +1269,10 @@ export const pluginApi = {
       openApiV1.getPluginById({ query: { plugin_id: pluginId } }),
     );
   },
-  failed() {
-    return typed<Record<string, OpenConfig>>(openApiV1.listFailedPlugins());
+  runtime(pluginId: string, signal?: AbortSignal) {
+    return typed<PluginRuntimeStatus>(
+      openApiV1.getPluginRuntime({ path: { plugin_id: pluginId }, signal }),
+    );
   },
   reloadFailed(pluginId: string) {
     return typed<OpenConfig>(
@@ -1316,6 +1311,11 @@ export const pluginApi = {
       openApiV1.setPluginEnabledById({
         body: { plugin_id: pluginId, enabled },
       }),
+    );
+  },
+  install(token: string, approve: boolean) {
+    return typed<OpenConfig>(
+      openApiV1.installPlugin({ body: { token, approve } }),
     );
   },
   update(pluginId: string, body?: OpenConfig) {
@@ -1413,37 +1413,19 @@ export const pluginApi = {
       openApiV1.replacePluginSources({ body: { sources: sources as any } }),
     );
   },
-  async installUpload(formData: FormData) {
-    const response = await fetchWithAuth('/api/v1/plugins/install/upload', {
-      method: 'POST',
-      body: formData,
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(
-        data?.message || `Plugin upload failed (${response.status})`,
-      );
-    }
-    return { data } as AxiosResponse<ApiEnvelope<OpenConfig>>;
-  },
   installGithub(body: OpenConfig) {
     return typed<OpenConfig>(
       openApiV1.installPluginFromGithub({ body: body as any }),
     );
   },
-  installGit(body: OpenConfig) {
-    return typed<OpenConfig>(
-      openApiV1.installPluginFromGit({ body: body as any }),
-    );
-  },
-  installUrl(body: OpenConfig) {
-    return typed<OpenConfig>(
-      openApiV1.installPluginFromUrl({ body: body as any }),
-    );
-  },
   validateRepo(body: PluginValidateRepoRequest) {
     return typed<OpenConfig>(
       openApiV1.validatePluginRepo({ body }),
+    );
+  },
+  validateUpload(file: File) {
+    return typed<StagedPlugin>(
+      openApiV1.validatePluginUpload({ body: { file } }),
     );
   },
   bindSource(pluginId: string, body: OpenConfig) {
@@ -1459,46 +1441,6 @@ export const pluginApi = {
       openApiV1.getPluginViewById({
         query: { plugin_id: pluginId, page_name: pageName },
       }) as any,
-    );
-  },
-};
-
-export const pluginExtensionApi = {
-  get<T = any>(pluginPath: string, config?: AxiosRequestConfig) {
-    return apiV1Client.get<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      config,
-    );
-  },
-  post<T = any>(
-    pluginPath: string,
-    data?: unknown,
-    config?: AxiosRequestConfig,
-  ) {
-    return apiV1Client.post<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  put<T = any>(pluginPath: string, data?: unknown, config?: AxiosRequestConfig) {
-    return apiV1Client.put<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  patch<T = any>(pluginPath: string, data?: unknown, config?: AxiosRequestConfig) {
-    return apiV1Client.patch<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      data,
-      config,
-    );
-  },
-  delete<T = any>(pluginPath: string, config?: AxiosRequestConfig) {
-    return apiV1Client.delete<ApiEnvelope<T>>(
-      `/plugins/extensions/${pluginExtensionPath(pluginPath)}`,
-      config,
     );
   },
 };
@@ -1554,9 +1496,14 @@ export const knowledgeApi = {
       }),
     );
   },
+  tasks(kbId: string) {
+    return typed<any>(
+      openApiV1.listKnowledgeTasks({ path: { kb_id: kbId }, timeout: 15000 }),
+    );
+  },
   task(taskId: string) {
     return typed<any>(
-      openApiV1.getKnowledgeTask({ path: { task_id: taskId } }),
+      openApiV1.getKnowledgeTask({ path: { task_id: taskId }, timeout: 15000 }),
     );
   },
   document(kbId: string, documentId: string) {

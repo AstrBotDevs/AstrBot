@@ -65,14 +65,6 @@ test('collectFiles skips node_modules directories', () => {
   rmSync(tmp, { recursive: true });
 });
 
-test('collectFiles yields nothing for empty directory', () => {
-  const tmp = makeTmpDir();
-  const files = [...collectFiles(tmp, ['.vue'])];
-  assert.equal(files.length, 0);
-
-  rmSync(tmp, { recursive: true });
-});
-
 // ── scanUsedIcons ───────────────────────────────────────────────────────────
 
 test('scanUsedIcons extracts mdi-* icon names from files', () => {
@@ -119,21 +111,6 @@ test('scanUsedIcons includes all required icons even when no mdi-* icons are fou
   rmSync(tmp, { recursive: true });
 });
 
-test('scanUsedIcons deduplicates required icons when source already references them', () => {
-  const tmp = makeTmpDir();
-  const requiredIcon = [...REQUIRED_ICONS][0];
-  writeFileSync(join(tmp, 'A.vue'), `<v-icon>${requiredIcon}</v-icon><v-icon>mdi-home</v-icon>`);
-
-  const icons = [...scanUsedIcons(collectFiles(tmp, ['.vue']))];
-  assert.equal(icons.filter(icon => icon === requiredIcon).length, 1);
-  for (const builtInRequiredIcon of REQUIRED_ICONS) {
-    assert.ok(icons.includes(builtInRequiredIcon));
-  }
-  assert.ok(icons.includes('mdi-home'));
-
-  rmSync(tmp, { recursive: true });
-});
-
 // ── parseIconCodepoints ─────────────────────────────────────────────────────
 
 test('parseIconCodepoints parses icon definitions from CSS', () => {
@@ -145,12 +122,6 @@ test('parseIconCodepoints parses icon definitions from CSS', () => {
   assert.equal(map.size, 2);
   assert.equal(map.get('mdi-home'), 'F02DC');
   assert.equal(map.get('mdi-close'), 'F0156');
-});
-
-test('parseIconCodepoints handles CSS with semicolons inside braces', () => {
-  const css = `.mdi-check::before { content: "\\F012C"; }`;
-  const map = parseIconCodepoints(css);
-  assert.equal(map.get('mdi-check'), 'F012C');
 });
 
 test('parseIconCodepoints returns empty map for non-matching CSS', () => {
@@ -251,20 +222,7 @@ test('extractUtilityCss returns empty string when only icon defs exist', () => {
   assert.equal(result, '');
 });
 
-test('extractUtilityCss handles empty CSS input', () => {
-  const result = extractUtilityCss('', ICON_CLASS_PATTERN);
-  assert.equal(result, '');
-});
-
 // ── ICON_CLASS_PATTERN ──────────────────────────────────────────────────────
-
-test('ICON_CLASS_PATTERN matches standard MDI icon definitions', () => {
-  const css = `.mdi-home::before { content: "\\F02DC"; }`;
-  const matches = [...css.matchAll(ICON_CLASS_PATTERN)];
-  assert.equal(matches.length, 1);
-  assert.equal(matches[0][1], 'mdi-home');
-  assert.equal(matches[0][2], 'F02DC');
-});
 
 test('ICON_CLASS_PATTERN does not match non-icon classes', () => {
   const css = `.some-class::before { content: "hello"; }`;

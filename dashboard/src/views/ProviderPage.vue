@@ -92,7 +92,7 @@
 
               <v-divider></v-divider>
 
-              <div class="provider-config-body">
+              <v-form ref="providerSourceForm" class="provider-config-body" @submit.prevent>
                 <section class="provider-section config-form">
                   <div class="provider-section-head">
                     <div class="provider-section-title">{{ tm('providers.settings') }}</div>
@@ -152,7 +152,7 @@
                     @add-model-provider="openModelAddDialog"
                   />
                 </section>
-              </div>
+              </v-form>
             </div>
 
             <div v-else class="provider-empty-state">
@@ -208,7 +208,7 @@
 
               <v-divider></v-divider>
 
-              <div class="provider-config-body">
+              <v-form ref="legacyProviderForm" class="provider-config-body" @submit.prevent>
                 <section class="provider-section config-form">
                   <div class="provider-section-head">
                     <div class="provider-section-title">{{ tm('providers.settings') }}</div>
@@ -241,7 +241,7 @@
                     />
                   </div>
                 </details>
-              </div>
+              </v-form>
             </div>
 
             <div v-else class="provider-empty-state">
@@ -285,19 +285,21 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showProviderEditDialog" width="800">
+    <v-dialog v-model="showProviderEditDialog" width="700">
       <v-card>
         <v-card-title class="text-h3 pa-4 pb-0 pl-6">
           {{ providerEditDialogTitle }}
         </v-card-title>
         <v-card-text class="py-4 config-form">
-          <AstrBotConfig
-            v-if="providerEditData"
-            :iterable="providerEditData"
-            :metadata="providerModelConfigSchema"
-            metadataKey="provider"
-            :is-editing="true"
-          />
+          <v-form ref="providerEditForm" @submit.prevent="saveEditedProvider">
+            <AstrBotConfig
+              v-if="providerEditData"
+              :iterable="providerEditData"
+              :metadata="providerModelConfigSchema"
+              metadataKey="provider"
+              :is-editing="true"
+            />
+          </v-form>
         </v-card-text>
         <v-card-actions class="pa-4">
           <v-spacer></v-spacer>
@@ -388,11 +390,13 @@ const {
   supportsAudioInput,
   supportsToolCall,
   supportsReasoning,
+  getModelMetadata,
   formatContextLimit,
   updateDefaultTab,
   selectProviderSource,
   addProviderSource,
   deleteProviderSource,
+  providerSourceForm,
   saveProviderSource,
   fetchAvailableModels,
   buildModelProviderConfig,
@@ -407,28 +411,45 @@ const {
   showMessage
 })
 
-const decisionHintKeys = {
-  system_one_decision: 'decisionHints',
-  openai_decision: 'openaiDecisionHints'
-}
+const decisionProviderTypes = new Set([
+  'system_one_decision',
+  'openai_decision',
+  'gemini_decision'
+])
 
 const speechHintKeys = {
+  openai_tts_api: 'openaiTtsHints',
   deepseek_tts_api: 'deepseekTtsHints',
   deepseek_stt_api: 'deepseekSttHints',
   stepfun_tts_api: 'stepfunTtsHints',
   volcengine_seed_tts: 'volcengineSeedTtsHints'
 }
 
+const speechModelHintTypes = new Set([
+  'openai_tts_api',
+  'stepfun_tts_api',
+  'volcengine_seed_tts'
+])
+
 const legacyConfigSchema = computed(() => {
   const schema = JSON.parse(JSON.stringify(configSchema.value || {}))
   const providerType = selectedLegacyProvider.value?.type
-  const hintKey = decisionHintKeys[providerType]
+  if (providerType === 'volcengine_tts') {
+    for (const key of ['timeout', 'volcengine_speed_ratio']) {
+      const item = schema.provider?.items?.[key]
+      if (item) item.required = false
+    }
+    return schema
+  }
+  const isDecisionProvider = decisionProviderTypes.has(providerType)
   const speechHintKey = speechHintKeys[providerType]
-  if (!hintKey && !speechHintKey) return schema
+  const hideDefaultModelHint =
+    isDecisionProvider || providerType === 'openai_realtime_tts_api'
+  if (!hideDefaultModelHint && !speechHintKey) return schema
 
   const items = schema.provider?.items
   if (!items) return schema
-  if (hintKey) {
+  if (isDecisionProvider) {
     if (items.key) {
       items.key.type = 'string'
       delete items.key.items
@@ -437,20 +458,17 @@ const legacyConfigSchema = computed(() => {
     for (const field of ['total_timeout', 'max_concurrency']) {
       if (items[field]) delete items[field].condition
     }
-    if (items.api_base) items.api_base.hint = tm(`providers.${hintKey}.apiBase`)
-    if (items.model && providerType === 'openai_decision') {
-      items.model.hint = tm('providers.openaiDecisionHints.model')
-    } else if (items.model) {
-      items.model.hint = tm('providers.decisionHints.model')
-    }
     if (items.custom_headers) {
       items.custom_headers.hint = tm('providers.decisionHints.customHeaders')
     }
   }
+  if (hideDefaultModelHint && items.model) {
+    delete items.model.hint
+  }
   if (speechHintKey && items.api_base) {
     items.api_base.hint = tm(`providers.${speechHintKey}.apiBase`)
   }
-  if ((providerType === 'stepfun_tts_api' || providerType === 'volcengine_seed_tts') && items.model) {
+  if (speechHintKey && speechModelHintTypes.has(providerType) && items.model) {
     items.model.hint = tm(`providers.${speechHintKey}.model`)
   }
   return schema
@@ -458,6 +476,7 @@ const legacyConfigSchema = computed(() => {
 
 const unsavedLegacyProviderMarker = Symbol('unsavedLegacyProvider')
 const legacyProviderDrafts = ref([])
+const legacyProviderForm = ref(null)
 const selectedLegacyProvider = ref(null)
 const newSelectedProviderConfig = ref({})
 const newProviderOriginalId = ref('')
@@ -466,7 +485,7 @@ const loading = ref(false)
 const isLegacyProviderModified = ref(false)
 const legacyConfigSections = computed(() => {
   const config = newSelectedProviderConfig.value
-  if (!decisionHintKeys[config.type]) return { basic: config, advanced: null }
+  if (!decisionProviderTypes.has(config.type)) return { basic: config, advanced: null }
 
   const advancedFields = new Set([
     'timeout', 'total_timeout', 'max_concurrency',
@@ -500,6 +519,7 @@ const displayedLegacyProviders = computed(() => [
 ])
 
 const {
+  providerEditForm,
   showProviderEditDialog,
   providerEditData,
   savingProviders,
@@ -511,6 +531,7 @@ const {
 } = useProviderModelConfigDialog({
   selectedProviderSource,
   configSchema,
+  getModelMetadata,
   buildModelProviderConfig,
   modelAlreadyConfigured,
   loadConfig,
@@ -675,6 +696,8 @@ function selectLegacyProvider(provider) {
 
 async function saveLegacyProvider() {
   if (!selectedLegacyProvider.value) return
+  if (selectedLegacyProvider.value.type !== 'volcengine_tts'
+    && legacyProviderForm.value && !(await legacyProviderForm.value.validate()).valid) return
 
   loading.value = true
   const wasUpdating = updatingMode.value

@@ -39,3 +39,14 @@ AstrBot 适配了 OpenAI、Google GenAI、Anthropic 三种原生 API 格式。�
 > v4.13.0 之后引入
 
 支持使用环境变量加载模型服务提供商的 API Key。在提供商配置页面，将 API Key 一栏填写为 `$环境变量名称` 的名称即可，例如填写 `$DEEPSEEK_API_KEY`。
+
+## 其他模型类型
+
+除了对话模型，你也可以在 WebUI 的 **模型提供商** 页面按分类接入其他能力：
+
+- **判断模型**：用于让模型做简单的是非、选择或评分判断（在「模型提供商 → 判断」中配置）。
+- **语音识别与语音合成**：让机器人听懂语音或回复语音，可在对应标签页配置（如 [DeepSeek 语音识别](./deepseek-stt.md)、[DeepSeek 语音合成](./deepseek-tts.md)、Whisper、Gemini、FishAudio、阿里云百炼、阶跃星辰等）。
+  - 使用火山引擎 Seed TTS 3.0 时，在「文字转语音」中选择「火山引擎 Seed TTS 3.0」，填写 API Key 和 3.0 音色 ID。已有 V1 配置继续使用 `volcengine_tts`。
+- **嵌入与重排序**：主要用于知识库检索，可在对应标签页配置。
+
+相关文档：[自定义大模型接入](./llm.md)、[配置自定义模型参数](../config/model-config.md)、[模型输入图片处理](./image-formats.md)。

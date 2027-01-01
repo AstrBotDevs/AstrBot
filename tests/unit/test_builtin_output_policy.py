@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent_chat import ActiveChat
 from astrbot.core.astr_agent_runtime.tools.computer_tools import cua, fs, python
 from astrbot.core.utils.media_utils import file_uri_to_path
 
@@ -16,18 +17,20 @@ from astrbot.core.utils.media_utils import file_uri_to_path
 @pytest.mark.parametrize("kind", ["screenshot", "download", "python"])
 async def test_builtin_media_is_prepared_without_sending(kind, monkeypatch, tmp_path):
     """Caller-owned media stays available for review without claiming delivery."""
-    output_turn = SimpleNamespace(done=False, emit=MagicMock())
     event = SimpleNamespace(
         role="admin",
         unified_msg_origin="test:FriendMessage:user",
         send=AsyncMock(),
         get_platform_name=lambda: "webchat",
     )
+    output_turn = SimpleNamespace(
+        done=False, emit=MagicMock()
+    )
     context = ContextWrapper(
         context=SimpleNamespace(
             event=event,
             send_to_user=False,
-            _output_turn=output_turn,
+            _output_chat=ActiveChat(output_turn, event, False),
             context=SimpleNamespace(get_config=lambda **kwargs: {}),
         )
     )
