@@ -1318,3 +1318,282 @@ async def test_custom_runtime_chat_hooks(sdk, monkeypatch, outcome):
     assert wrapper.run_end_reason == ("completed" if outcome == "stopped" else outcome)
     assert wrapper.run_error == ("runtime failed" if outcome == "error" else None)
     assert last is (response if outcome == "completed" else None)
+
+
+@pytest.mark.asyncio
+async def test_select_agent_runtime_routes_single_event_without_mutating_profile(
+    sdk, monkeypatch
+):
+    """Plugin handlers can route one event to a registered runtime without profile mutation."""
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.process_stage.stage import ProcessStage
+    from astrbot.core.pipeline.respond.stage import RespondStage
+    from astrbot.core.pipeline.scheduler import PipelineScheduler
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.star import star_map
+    from astrbot.core.star.star_handler import StarHandlerMetadata
+
+    sdk.memory.open_session = AsyncMock(wraps=sdk.memory.open_session)
+    caller_cfg = {"model": "ephemeral", "misc": {"follow_up_mode": "queue"}}
+
+    async def route_to_memory(event: AstrMessageEvent):
+        event.select_agent_runtime("memory", config=caller_cfg)
+        caller_cfg["model"] = "mutated-after-select"
+
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="router"))
+    ctx = PipelineContext(
+        sdk.config, sdk.context._star_manager, "test", agent_runtimes=sdk.runtimes
+    )
+    scheduler = PipelineScheduler(ctx)
+    scheduler.stages = [ProcessStage(), RespondStage()]
+    for stage in scheduler.stages:
+        await stage.initialize(ctx)
+
+    # Even with no chat provider available, the custom runtime handles the selected event.
+    sdk.context.get_using_provider_async = AsyncMock(return_value=None)
+    routed = AstrMessageEvent(
+        "Routed turn",
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    routed.is_at_or_wake_command = True
+    routed.send_typing = AsyncMock()
+    routed.stop_typing = AsyncMock()
+    routed.send = AsyncMock()
+    routed.set_extra(
+        "activated_handlers",
+        [StarHandlerMetadata.create(EventType.AdapterMessageEvent, route_to_memory)],
+    )
+    await scheduler.execute(routed)
+
+    assert routed.send.await_count == 1
+    assert routed.send.await_args.args[0].get_plain_text() == "Routed turn"
+    assert sdk.memory.open_session.call_args.kwargs["options"] == {
+        "config": {"model": "ephemeral", "misc": {"follow_up_mode": "queue"}}
+    }
+    sdk.provider.text_chat.assert_not_awaited()
+    assert sdk.config["agent"]["runtime"] == "astrbot"
+
+    # A different per-event config on the same UMO opens a separate session rather
+    # than silently reusing the earlier session's options, while repeating the first
+    # config resumes the first session.
+    def make_msg(text: str) -> AstrMessageEvent:
+        msg = AstrMessageEvent(
+            text,
+            sdk.event.message_obj,
+            sdk.event.platform_meta,
+            sdk.event.session_id,
+        )
+        msg.is_at_or_wake_command = True
+        msg.send_typing = AsyncMock()
+        msg.stop_typing = AsyncMock()
+        msg.send = AsyncMock()
+        return msg
+
+    second = make_msg("Alternate config turn")
+    second.select_agent_runtime("memory", config={"model": "alternate"})
+    await scheduler.execute(second)
+    assert sdk.memory.open_session.call_args.kwargs["options"] == {
+        "config": {"model": "alternate"}
+    }
+    assert len(sdk.memory.sessions) == 2
+
+    resumed = make_msg("Resume first config")
+    resumed.select_agent_runtime(
+        "memory", config={"model": "ephemeral", "misc": {"follow_up_mode": "queue"}}
+    )
+    await scheduler.execute(resumed)
+    assert len(sdk.memory.sessions) == 2
+    first_sid = next(iter(sdk.memory.sessions))
+    assert len(sdk.memory.sessions[first_sid]) == 2
+
+    # Subsequent unselected events on the same UMO continue using the profile runtime.
+    sdk.context.get_using_provider_async = AsyncMock(return_value=sdk.provider)
+    normal = make_msg("Default turn")
+    await scheduler.execute(normal)
+
+    assert sdk.provider.text_chat.await_count == 1
+    assert normal.send.await_args.args[0].get_plain_text() == "Done"
+
+
+@pytest.mark.asyncio
+async def test_select_agent_runtime_skips_unavailable_runtime_without_default_fallback(
+    sdk, monkeypatch
+):
+    """Explicit selection of a missing runtime or invalid config fails closed once."""
+    from unittest.mock import MagicMock
+
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.process_stage.stage import ProcessStage
+    from astrbot.core.pipeline.respond.stage import RespondStage
+    from astrbot.core.pipeline.scheduler import PipelineScheduler
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.star import star_map
+    from astrbot.core.star.star_handler import StarHandlerMetadata
+
+    monkeypatch.setitem(star_map, __name__, StarMetadata(name="router"))
+    ctx = PipelineContext(
+        sdk.config, sdk.context._star_manager, "test", agent_runtimes=sdk.runtimes
+    )
+    scheduler = PipelineScheduler(ctx)
+    scheduler.stages = [ProcessStage(), RespondStage()]
+    for stage in scheduler.stages:
+        await stage.initialize(ctx)
+
+    event = AstrMessageEvent(
+        "Hello",
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    event.is_at_or_wake_command = True
+    event.send_typing = AsyncMock()
+    event.stop_typing = AsyncMock()
+    event.send = AsyncMock()
+    event.trace.record = MagicMock(wraps=event.trace.record)
+
+    with pytest.raises(ValueError, match="Invalid"):
+        event.select_agent_runtime("")
+    with pytest.raises(ValueError, match="Invalid"):
+        event.select_agent_runtime(" memory ")
+    with pytest.raises(TypeError, match="dict"):
+        event.select_agent_runtime("memory", config=["invalid"])  # type: ignore[arg-type]
+
+    async def route_missing_with_request(ev: AstrMessageEvent):
+        ev.select_agent_runtime("missing_runtime")
+        yield ev.request_llm(prompt="Hello")
+
+    event.set_extra(
+        "activated_handlers",
+        [
+            StarHandlerMetadata.create(
+                EventType.AdapterMessageEvent, route_missing_with_request
+            )
+        ],
+    )
+    await scheduler.execute(event)
+    agent_starts = [
+        call
+        for call in event.trace.record.call_args_list
+        if call.args and call.args[0] == "agent_start"
+    ]
+    assert len(agent_starts) == 1
+    assert event.send.await_count == 0
+    sdk.provider.text_chat.assert_not_awaited()
+
+    bad_cfg_event = AstrMessageEvent(
+        "Bad config",
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    bad_cfg_event.is_at_or_wake_command = True
+    bad_cfg_event.send = AsyncMock()
+    bad_cfg_event.select_agent_runtime(
+        "astrbot", config={"subagents": {"max_concurrent_agents": 0}}
+    )
+    await scheduler.execute(bad_cfg_event)
+    assert bad_cfg_event.send.await_count == 0
+
+    # Non-ValueError normalizer rejections also fail closed without aborting pipeline.
+    monkeypatch.setattr(
+        sdk.memory, "normalize_config", MagicMock(side_effect=TypeError("bad schema"))
+    )
+    type_err_event = AstrMessageEvent(
+        "Bad custom config",
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    type_err_event.is_at_or_wake_command = True
+    type_err_event.send = AsyncMock()
+    type_err_event.select_agent_runtime("memory", config={"broken": 1})
+    await scheduler.execute(type_err_event)
+    assert type_err_event.send.await_count == 0
+    sdk.provider.text_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_select_agent_runtime_preserves_targeted_wakeup_and_supports_third_party(
+    sdk, monkeypatch
+):
+    """Pinned wakeup sessions keep affinity, while ordinary events can select third-party runners."""
+    from unittest.mock import MagicMock
+
+    from astrbot.core.agent.runtime import AgentSessionRef
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.process_stage.method.agent_request import (
+        AgentRequestSubStage,
+    )
+    from astrbot.core.pipeline.process_stage.method.agent_sub_stages import third_party
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+
+    stage = AgentRequestSubStage()
+    await stage.initialize(
+        PipelineContext(
+            sdk.config,
+            sdk.context._star_manager,
+            "profile",
+            agent_runtimes=sdk.runtimes,
+        )
+    )
+
+    session = await sdk.context.agent.open_chat_session(
+        sdk.event.unified_msg_origin, "memory"
+    )
+    wakeup = AgentWakeupEvent(
+        context=sdk.context,
+        session=sdk.event.session,
+        platform_meta=sdk.event.platform_meta,
+        prompt="Pinned wakeup",
+        source="plugin",
+        agent_session=AgentSessionRef("memory", session.id),
+    )
+    wakeup.select_agent_runtime("astrbot")
+    wakeup_outputs = [
+        wakeup.get_result().get_plain_text()
+        async for _ in stage.process(wakeup)
+        if wakeup.get_result()
+    ]
+    assert wakeup_outputs == ["Pinned wakeup"]
+    sdk.provider.text_chat.assert_not_awaited()
+
+    runner = MagicMock()
+    runner.reset = AsyncMock()
+    runner.get_final_llm_resp.return_value = LLMResponse(
+        role="assistant",
+        result_chain=MessageChain().message("Dify reply"),
+    )
+    runner.close = AsyncMock()
+
+    async def step_until_done(max_step: int = 30):
+        _ = max_step
+        if False:
+            yield None
+
+    runner.step_until_done = step_until_done
+
+    factory = MagicMock()
+    factory.__getitem__.return_value = MagicMock(return_value=runner)
+    monkeypatch.setattr(third_party, "DifyAgentRunner", factory)
+    monkeypatch.setattr(third_party, "call_event_hook", AsyncMock(return_value=False))
+    monkeypatch.setattr(third_party.Metric, "upload", AsyncMock(return_value=None))
+
+    dify_event = AstrMessageEvent(
+        "Ask dify",
+        sdk.event.message_obj,
+        sdk.event.platform_meta,
+        sdk.event.session_id,
+    )
+    dify_event.select_agent_runtime("dify", config={"dify_api_key": "per-event-secret"})
+    async for _ in stage.process(dify_event):
+        pass
+    assert dify_event.get_result() is not None
+    assert dify_event.get_result().get_plain_text() == "Dify reply"
+    assert (
+        runner.reset.await_args.kwargs["provider_config"]["dify_api_key"]
+        == "per-event-secret"
+    )
+    assert sdk.config["agent"]["runtime"] == "astrbot"
