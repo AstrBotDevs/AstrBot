@@ -34,7 +34,7 @@
 
 #### PR 描述
 
-- AI Agent 生成 PR 时应优先使用简体中文描述动机、改动和验证，并在 PR 正文底部使用 `<details><summary>English Content</summary>...</details>` 放入中文描述的完整英文译文。
+- AI Agent 创建或更新 PR 时，正文以简体中文为主，并在底部使用 `<details><summary>English Content</summary>...</details>` 提供完整英文译文。中英文中的动机、改动、验证事实和结论须逐项对应；更新一方时同步另一方，避免遗漏或矛盾。
 - 标题请使用 `fix: `, `feat: `, `docs: `, `style: `, `refactor: `, `test: `, `chore: ` 等语义化前缀，并简要描述更改内容。如：`fix: correct login page typo`。
 - 请不要提交 `*_SUMMARY.md`、`REPORT.md` 之类的报告文件或本地草稿。
 
@@ -61,14 +61,12 @@ uv run ruff check .
 
 #### 测试政策
 
-测试是有成本的：新增测试会进入 `master` 的全量运行，也会在本模块被改动时再次运行；未经论证的测试 diff 会在评审中被删除。完整规则与理由见 [AGENTS.md](AGENTS.md#testing-policy)，要点如下：
+CI 会在 Ubuntu / Windows / macOS 上运行仓库测试，PR 也可能触发针对改动选出的测试。以下授权要求仅适用于 AI Agent 参与编写或修改测试的情形，不增加普通贡献者的测试义务。完整规则见 [AGENTS.md](AGENTS.md#testing-policy)，要点如下：
 
-- **默认复用既有覆盖，不要求普通 bug fix 新增永久测试**：先跑受影响的既有测试，也可以使用其他可核验的验证证据。
-- **仅在能明确命名会被静默破坏的风险时添加测试**：该行为应是现有覆盖无法合理捕获的；测试应复用现有文件和 fixture，聚焦可观察行为，并与修复体量相称。
-- **按风险裁量，不按配额或测试行数硬限制**：评审应主动删除穷举枚举、重复 setup、mock 重且断言实现细节的测试；测试行数只作为量级失衡的软性提示，不构成阻塞合并的理由。
-- **不要提交**：琐碎代码的测试；需要真实 API key 或启动整个应用的测试（确有必要时放 `tests/integration/` 并加 `@pytest.mark.slow`）。
-- **不得为了让改动通过而削弱既有测试**：改你的代码；因故意的行为变更而更新测试可以，在 PR 里说明。并始终运行本次改动涉及的既有测试，贴出结果。
-- **评审自动化只提供建议，不得把缺测试或覆盖率意见设为阻塞项**。
+- **AI 辅助测试改动须先获明确同意**：用户未在当前对话中明确同意时，AI Agent 不得新增、重写或扩展测试文件或用例，后端 pytest 与前端测试均适用。修 bug、实现功能或创建 PR 不等于同意；高风险模块或指出了风险也不构成授权。未经同意，只能调整因本次代码改动必然失效的旧断言；其他测试文件改动须先获用户同意，并在 PR 中说明原因。
+- **补测判断只用于提出建议**：只有在能明确指出现有覆盖无法合理捕获的静默破坏风险时，AI Agent 才建议补测。建议应在最终回复或 PR 沟通中说明具体风险、要验证的可观察行为和建议位置，由用户决定是否补测或另行指示；Agent 不得先行添加。
+- **验证证据**：提交前可并应按需运行既有测试、lint、类型检查和复现步骤，并在 PR 的 Verification 中提供命令及结果或其他可核验证据（如截图、复现步骤）。没有新增测试不构成 PR 缺项，也不得阻塞评审或合并；评审自动化提出的补测或覆盖率意见仅为建议。
+- 不要提交琐碎代码的测试、需要真实 API key 或完整启动应用的测试（确有必要时放在 `tests/integration/` 并加 `@pytest.mark.slow`），或断言实现细节的重 mock 测试。
 
 ##### PR 测试与全量触发
 
@@ -168,7 +166,7 @@ We use the `fix/` prefix for bug fixes and the `feat/` prefix for new features. 
 
 #### PR Description
 
-- AI agents should prefer Simplified Chinese for the motivation, changes, and verification, and place the complete English translation of the PR description in `<details><summary>English Content</summary>...</details>` at the bottom of the PR body.
+- When creating or updating a PR, AI agents should write the main description in Simplified Chinese and include a complete English translation in `<details><summary>English Content</summary>...</details>` at the bottom. The motivation, changes, verification facts, and conclusions must match between both languages; whenever either language changes, update the other to avoid omissions or contradictions.
 - Use semantic prefixes like `fix: `, `feat: `, `docs: `, `style: `, `refactor: `, `test: `, `chore: ` in the title, followed by a brief description of the changes, e.g., `fix: correct login page typo`.
 - Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
@@ -195,14 +193,12 @@ If you use VSCode, install the `Ruff` extension. The repository ships pre-commit
 
 #### Testing policy
 
-Tests are not free: a new test runs in the full suite on `master` and again whenever its module is touched, and unjustified test diffs get deleted in review. The full rules and their rationale live in [AGENTS.md](AGENTS.md#testing-policy). In short:
+CI runs the repository's tests on Ubuntu / Windows / macOS, and PRs may also run tests selected for their changes. The authorization rules below apply only when an AI agent participates in writing or changing tests; they do not add testing requirements for human contributors. See [AGENTS.md](AGENTS.md#testing-policy) for the full rules. In short:
 
-- **Default: reuse existing coverage; ordinary bug fixes do not require a permanent test** — run the affected existing tests or provide other verifiable evidence.
-- **Add a test only when it guards a clear, named risk** that existing coverage cannot reasonably catch. Reuse existing files and fixtures, exercise observable behavior, and keep the test proportionate to the fix.
-- **Size to risk, not to a quota or test-line ratio**: reviewers should remove exhaustive enumeration, repeated setup, and mock-heavy assertions of implementation details. Test size is only a soft review signal and must not block merge.
-- **Never commit**: tests for trivial code or tests that need real API keys or a running app (if unavoidable: `tests/integration/` with `@pytest.mark.slow`).
-- **Never weaken an existing test** to make a change pass; updating tests for an intentional behavior change is fine, say so in the PR. Always run the affected tests and include the results.
-- **Review automation is advisory, not blocking**: missing-test or coverage suggestions must not block merge or require extra changes.
+- **AI-assisted test changes require explicit consent first**: without the user's explicit consent in the current conversation, an AI agent must not add, rewrite, or expand test files or cases, for either backend pytest or frontend tests. A bug-fix, feature, or PR request is not consent; a high-risk area or a named risk is not authorization. Without consent, only change an old assertion necessarily invalidated by the code change; other test-file changes require consent first and an explanation in the PR.
+- **Risk analysis is for making a recommendation only**: an AI agent should recommend a test only for a specifically named risk of silent breakage that existing coverage cannot reasonably catch. State the concrete risk, observable behavior to test, and proposed location in the final response or PR communication; let the user decide whether to add it or give a separate instruction. Do not implement the proposed test first.
+- **Verification evidence**: before submitting, contributors may and should run existing tests, lint, type checks, and reproduction steps as appropriate, and include commands and results or other verifiable evidence (such as screenshots or reproduction steps) in the PR's Verification. The absence of new tests is not a PR omission and must not block review or merge; review automation's test or coverage suggestions are advisory.
+- Do not commit tests for trivial code, tests that require real API keys or a full app boot (if truly unavoidable, use `tests/integration/` with `@pytest.mark.slow`), or mock-heavy tests that assert implementation details.
 
 ##### PR Selective Testing
 
