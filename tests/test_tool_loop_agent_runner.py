@@ -19,7 +19,10 @@ from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.message import ImageURLPart, Message, TextPart, ThinkPart
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+from astrbot.core.agent.runners.tool_loop_agent_runner import (
+    ToolLoopAgentRunner,
+    _contains_legacy_dependencies,
+)
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.runner import run_agent
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
@@ -4132,6 +4135,46 @@ async def test_mcp_omits_only_declared_optional_empty_strings(
     assert args["alias_id"] == ""
 
 
+@pytest.mark.asyncio
+async def test_mcp_preserves_empty_strings_with_nested_legacy_dependencies(
+    runner, mock_hooks
+):
+    from mcp.types import CallToolResult, Tool
+
+    from astrbot.core.agent.mcp_client import MCPTool
+
+    client = SimpleNamespace(
+        call_tool_with_reconnect=AsyncMock(return_value=CallToolResult(content=[]))
+    )
+    tool = MCPTool(
+        Tool(
+            name="lookup",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string"},
+                    "alias": {"type": "string"},
+                },
+                "allOf": [{"dependencies": {"mode": ["alias"]}}],
+            },
+        ),
+        client,
+        "test",
+    )
+    args = {"mode": "", "alias": ""}
+    await runner.reset(
+        provider=SequentialToolProvider([tool.name], [args]),
+        request=ProviderRequest(prompt="lookup", func_tool=ToolSet([tool])),
+        run_context=ContextWrapper(context=SimpleNamespace(event=object())),
+        tool_executor=FunctionToolExecutor(),
+        agent_hooks=mock_hooks,
+    )
+
+    await collect_events(runner.step())
+
+    assert client.call_tool_with_reconnect.await_args.kwargs["arguments"] == args
+
+
 async def _started_args_for_empty_strings(runner, properties, constraints=None):
     """Run one call with every declared property set to an empty string."""
     tool = FunctionTool(
@@ -4150,6 +4193,128 @@ async def _started_args_for_empty_strings(runner, properties, constraints=None):
     events = await collect_events(runner.step())
     (arguments,) = [event.arguments for event in events if event.type == "tool.started"]
     return arguments
+
+
+@pytest.mark.asyncio
+async def test_nested_all_of_legacy_dependencies_preserve_empty_strings(runner):
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        {"mode": {"type": "string"}, "alias": {"type": "string"}},
+        {"allOf": [{"dependencies": {"mode": ["alias"]}}]},
+    )
+
+    assert arguments == {"mode": "", "alias": ""}
+
+
+@pytest.mark.asyncio
+async def test_legacy_dependencies_in_property_schema_preserve_empty_strings(runner):
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        {
+            "mode": {
+                "type": "string",
+                "allOf": [{"dependencies": {"mode": ["alias"]}}],
+            },
+            "alias": {"type": "string"},
+        },
+    )
+
+    assert arguments == {"mode": "", "alias": ""}
+
+
+@pytest.mark.asyncio
+async def test_deeply_nested_legacy_dependencies_preserve_empty_strings(runner):
+    constraints = {
+        "allOf": [
+            {
+                "anyOf": [
+                    {
+                        "oneOf": [
+                            {
+                                "not": {
+                                    "if": {"properties": {"mode": {"type": "string"}}},
+                                    "then": {
+                                        "dependencies": {"mode": ["alias"]}
+                                    },
+                                    "else": {},
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        {"mode": {"type": "string"}, "alias": {"type": "string"}},
+        constraints,
+    )
+
+    assert arguments == {"mode": "", "alias": ""}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("container", ["$defs", "definitions"])
+async def test_legacy_dependencies_in_named_schema_definitions_preserve_empty_strings(
+    runner, container
+):
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        {"mode": {"type": "string"}, "alias": {"type": "string"}},
+        {container: {"branch": {"dependencies": {"mode": ["alias"]}}}},
+    )
+
+    assert arguments == {"mode": "", "alias": ""}
+
+
+@pytest.mark.asyncio
+async def test_root_legacy_dependencies_preserve_empty_strings(runner):
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        {"mode": {"type": "string"}, "alias": {"type": "string"}},
+        {"dependencies": {"mode": ["alias"]}},
+    )
+
+    assert arguments == {"mode": "", "alias": ""}
+
+
+@pytest.mark.asyncio
+async def test_no_legacy_dependencies_still_omit_optional_empty_strings(runner):
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        {"mode": {"type": "string"}, "alias": {"type": "string"}},
+    )
+
+    assert arguments == {}
+
+
+@pytest.mark.asyncio
+async def test_property_named_dependencies_is_not_a_schema_keyword(runner):
+    arguments = await _started_args_for_empty_strings(
+        runner,
+        {"dependencies": {"type": "string"}, "alias": {"type": "string"}},
+    )
+
+    assert arguments == {}
+
+
+def test_legacy_dependency_scan_handles_cycles_and_boolean_schemas():
+    loop = {"allOf": []}
+    loop["$defs"] = {"loop": loop}
+
+    assert not _contains_legacy_dependencies(False)
+    assert not _contains_legacy_dependencies({"allOf": [True, None, loop]})
+    assert _contains_legacy_dependencies({"properties": {"dependencies": {}}}) is False
+    assert (
+        _contains_legacy_dependencies(
+            {"dependentRequired": {"dependencies": ["value"]}}
+        )
+        is False
+    )
+    assert _contains_legacy_dependencies(
+        {"properties": {"value": {"dependencies": {}}}}
+    )
 
 
 @pytest.mark.asyncio

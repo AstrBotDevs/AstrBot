@@ -109,6 +109,54 @@ _SIMPLE_OBJECT_KEYS = {
 }
 
 
+def _contains_legacy_dependencies(schema: object) -> bool:
+    """Find a legacy ``dependencies`` keyword in nested schema objects."""
+    schema_name_maps = frozenset(
+        {
+            "properties",
+            "patternProperties",
+            "$defs",
+            "definitions",
+            "dependentRequired",
+            "dependentSchemas",
+        }
+    )
+    active: set[int] = set()
+
+    def visit(value: object) -> bool:
+        if isinstance(value, dict):
+            value_id = id(value)
+            if value_id in active:
+                return False
+            active.add(value_id)
+            try:
+                if "dependencies" in value:
+                    return True
+                for key, child in value.items():
+                    if key in schema_name_maps and isinstance(child, dict):
+                        # These mappings use their keys as names. A property or
+                        # definition named ``dependencies`` is not a keyword.
+                        if any(visit(nested) for nested in child.values()):
+                            return True
+                    elif visit(child):
+                        return True
+            finally:
+                active.remove(value_id)
+            return False
+        if isinstance(value, list):
+            value_id = id(value)
+            if value_id in active:
+                return False
+            active.add(value_id)
+            try:
+                return any(visit(item) for item in value)
+            finally:
+                active.remove(value_id)
+        return False
+
+    return visit(schema)
+
+
 def _omittable_strings(params_schema: dict) -> list[str]:
     """Find string fields without an explicit use for the empty value."""
     type Usage = T.Literal["string", "non_string", "untyped", "keep"]
@@ -214,11 +262,11 @@ def _omit_optional_empty_strings(
     if not properties or "" not in args.values():
         return
     try:
-        # Draft 2020-12 ignores legacy dependencies.
+        # Draft 2020-12 ignores legacy dependencies, including nested ones.
         draft = Draft202012Validator.META_SCHEMA["$id"]
         if (
             params_schema.get("$schema", draft) != draft
-            or "dependencies" in params_schema
+            or _contains_legacy_dependencies(params_schema)
         ):
             return
         required = params_schema.get("required", [])
