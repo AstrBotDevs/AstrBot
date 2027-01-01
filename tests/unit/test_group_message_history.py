@@ -284,3 +284,98 @@ async def test_get_group_message_history_marks_duplicate_names_in_csv(tmp_path):
         )
     finally:
         await db.engine.dispose()
+
+
+def _history_context(timezone: str, records: list) -> SimpleNamespace:
+    async def fake_get(**kwargs):
+        return records
+
+    event = SimpleNamespace(
+        unified_msg_origin="test:GroupMessage:group-1",
+        get_message_type=lambda: MessageType.GROUP_MESSAGE,
+        get_platform_id=lambda: "test",
+        get_extra=lambda key, default=None: default,
+    )
+    return SimpleNamespace(
+        context=SimpleNamespace(
+            event=event,
+            context=SimpleNamespace(
+                get_config=lambda umo: {
+                    "timezone": timezone,
+                    "provider_ltm_settings": {
+                        "group_message_history_enable": True,
+                        "group_message_history_max_cnt": 20,
+                    },
+                },
+                message_history_manager=SimpleNamespace(get=fake_get),
+            ),
+        )
+    )
+
+
+def _history_record(record_id: int, created_at) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=record_id,
+        sender_id=f"user-{record_id}",
+        sender_name="Alice",
+        # Naive value as read back from SQLite; stored as UTC.
+        created_at=created_at,
+        content={
+            "type": "user",
+            "message": [{"type": "plain", "text": "hello"}],
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_group_message_history_uses_configured_timezone():
+    """Render stored UTC timestamps in the configured timezone, across dates."""
+    from datetime import datetime
+
+    records = [_history_record(1, datetime(2026, 12, 21, 16, 30))]
+    messages, metadata = _parse_history_csv(
+        await GetGroupMessageHistoryTool().call(
+            _history_context("Asia/Shanghai", records)
+        )
+    )
+
+    assert messages[0]["time"] == "2026-12-22 00:30"
+    assert metadata["time_notice"] == "Times are in Asia/Shanghai."
+
+
+@pytest.mark.asyncio
+async def test_get_group_message_history_malformed_timezone_falls_back():
+    """A malformed ZoneInfo key must not abort the history lookup."""
+    from datetime import datetime
+
+    records = [_history_record(1, datetime(2026, 12, 21, 16, 30))]
+    messages, metadata = _parse_history_csv(
+        await GetGroupMessageHistoryTool().call(
+            _history_context("../etc/passwd", records)
+        )
+    )
+
+    assert len(messages) == 1
+    assert "time_notice" not in metadata
+
+
+@pytest.mark.asyncio
+async def test_get_group_message_history_fall_back_hour_shows_offset():
+    """Repeated local times during a fall-back transition carry their offset."""
+    from datetime import datetime
+
+    # 2026-11-01 in America/New_York: 01:30 occurs at UTC-4 and again at UTC-5.
+    records = [
+        _history_record(1, datetime(2026, 11, 1, 5, 30)),
+        _history_record(2, datetime(2026, 11, 1, 6, 30)),
+    ]
+    messages, _ = _parse_history_csv(
+        await GetGroupMessageHistoryTool().call(
+            _history_context("America/New_York", records)
+        )
+    )
+
+    assert [m["time"] for m in messages] == [
+        "2026-11-01 01:30 -0400",
+        "2026-11-01 01:30 -0500",
+    ]

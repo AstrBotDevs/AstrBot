@@ -4,7 +4,9 @@ import json
 import os
 import shlex
 import uuid
+from datetime import UTC
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -452,6 +454,20 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
         if not settings.get("group_message_history_enable", False):
             return "error: persisted group message history is disabled."
 
+        tz_name = str(cfg.get("timezone") or "").strip()
+        tzinfo = None
+        if tz_name:
+            try:
+                tzinfo = ZoneInfo(tz_name)
+            except (ZoneInfoNotFoundError, ValueError):
+                # ValueError: malformed keys such as "../etc/passwd" or
+                # absolute paths, which ZoneInfo rejects before lookup.
+                logger.warning(
+                    "Invalid timezone %r in config, falling back to system timezone.",
+                    tz_name,
+                )
+                tz_name = ""
+
         try:
             limit = max(1, min(50, int(kwargs.get("limit", 20))))
         except (TypeError, ValueError):
@@ -557,10 +573,28 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
             if sender_name.casefold() in duplicate_names:
                 display_name = f"{display_name} [{sender_id[:8]}]"
 
+            # Stored timestamps are UTC, even when naive (SQLite has no
+            # tz-aware column type), so restore the UTC label before
+            # converting to the configured display timezone.
+            created_at = record.created_at
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=UTC)
+            created_at = (
+                created_at.astimezone(tzinfo) if tzinfo else created_at.astimezone()
+            )
+            time_text = created_at.strftime("%Y-%m-%d %H:%M")
+            if (
+                created_at.replace(fold=0).utcoffset()
+                != created_at.replace(fold=1).utcoffset()
+            ):
+                # Fall-back transition: this local time occurs twice, so
+                # append the UTC offset to keep the two hours apart.
+                time_text += created_at.strftime(" %z")
+
             matched.append(
                 {
                     "id": record.id,
-                    "time": record.created_at.strftime("%Y-%m-%d %H:%M"),
+                    "time": time_text,
                     "role": str(content.get("type", "user")).upper(),
                     "sender": display_name,
                     "text": text_value,
@@ -579,6 +613,8 @@ class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
         writer.writerows(messages)
 
         result = output.getvalue().rstrip("\n")
+        if tz_name:
+            result += f"\ntime_notice=Times are in {tz_name}."
         result += f"\nhas_more={str(has_more).lower()}"
         if has_more and messages:
             result += f"\nnext_before_id={messages[0]['id']}"
