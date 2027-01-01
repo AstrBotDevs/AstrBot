@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import uuid
+from collections import OrderedDict
 from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -14,9 +16,11 @@ from qqbot import (
     DirectMessage,
     Event,
     EventType,
+    GroupEvent,
     GroupMessage,
     Intents,
     Interaction,
+    Ready,
     ReconnectInfo,
     WebSocketOptions,
 )
@@ -53,8 +57,15 @@ from astrbot.core.utils.media_utils import MediaResolver
 
 from ...register import register_platform_adapter
 from .qqofficial_group_info import get_qq_group
-from .qqofficial_message_event import QQOfficialMediaSender, QQOfficialMessageEvent
+from .qqofficial_message_event import (
+    QQGroupMemberNotice,
+    QQOfficialMediaSender,
+    QQOfficialMessageEvent,
+)
 from .qqofficial_plugin_api import QQOfficialPluginAPI
+
+_MEMBER_EVENT_TTL = 60.0
+_MEMBER_EVENT_LIMIT = 1024
 
 
 async def _handle_interaction_create(client: Any, interaction: Interaction) -> None:
@@ -93,6 +104,7 @@ class QQOfficialClient(Client):
         client_options.setdefault("timeout", 20)
         super().__init__(app_id, secret, **client_options)
         self.platform = platform
+        self.bot_user_id = app_id
         self.api = QQOfficialPluginAPI(self)
         self.dm_guild_ids: dict[str, str] = {}
         self.proactive_sequences = count(1)
@@ -106,7 +118,13 @@ class QQOfficialClient(Client):
         self.on_interaction(self.on_interaction_create)
 
     async def on_ready(self, event: Event) -> None:
-        """Clear transient connection errors after every shard is online."""
+        """Remember the bot account across resumes and clear transient errors.
+
+        Args:
+            event: Gateway READY or RESUMED event.
+        """
+        if isinstance(event, Ready) and event.user.get("id"):
+            self.bot_user_id = str(event.user["id"])
         if self.websocket.ready:
             self.platform.clear_errors()
 
@@ -193,9 +211,15 @@ class QQOfficialPlatformAdapter(Platform):
         self.intents = Intents.PUBLIC_GUILD_MESSAGES | Intents.INTERACTION
         if qq_group:
             self.intents |= Intents.GROUP_AND_C2C_EVENT
+            if platform_config.get("enable_group_member_event", False):
+                self.intents |= Intents.GROUP_MEMBER_EVENT
         if guild_dm:
             self.intents |= Intents.DIRECT_MESSAGE
         self.client = QQOfficialClient(str(self.appid), self.secret, self)
+        if self.intents & Intents.GROUP_MEMBER_EVENT:
+            self._member_events: OrderedDict[str, float] = OrderedDict()
+            self.client.on(EventType.GROUP_MEMBER_ADD)(self._on_member_event)
+            self.client.on(EventType.GROUP_MEMBER_REMOVE)(self._on_member_event)
 
         self._session_last_message_id: dict[str, str] = {}
         self._session_scene: dict[str, str] = {}
@@ -406,6 +430,51 @@ class QQOfficialPlatformAdapter(Platform):
         if sent_message_id and scene not in {"dm", "channel", "guild"}:
             self.remember_session_message_id(session.session_id, sent_message_id)
         await Platform.send_by_session(self, session, message_chain)
+
+    async def _on_member_event(self, event: GroupEvent) -> None:
+        # The SDK also coerces numeric IDs to strings; QQ OpenIDs must be strings.
+        for key in ("group_openid", "member_openid"):
+            value = event.raw_data.get(key)
+            if not isinstance(value, str) or not value.strip():
+                logger.warning(
+                    "[QQOfficial] Ignoring %s with invalid %s", event.name, key
+                )
+                return
+
+        if event.event_id is not None and not isinstance(event.event_id, str):
+            logger.warning("[QQOfficial] Ignoring %s with invalid event ID", event.name)
+            return
+        seen = self._member_events
+        now = time.monotonic()
+        while seen and next(iter(seen.values())) < now - _MEMBER_EVENT_TTL:
+            seen.popitem(last=False)
+        if event.event_id and event.event_id in seen:
+            return
+
+        timestamp = (
+            event.timestamp
+            if event.timestamp and event.timestamp > 0
+            else int(time.time())
+        )
+        notice = QQGroupMemberNotice(event, timestamp, self.client.bot_user_id)
+        message = AstrBotMessage()
+        message.timestamp = timestamp
+        message.raw_message = notice
+        message.message_id = notice.event_id or uuid.uuid4().hex
+        message.self_id = notice.self_id
+        message.type = MessageType.GROUP_MESSAGE
+        message.session_id = notice.group_openid
+        message.group = Group(group_id=notice.group_openid)
+        message.sender = MessageMember(user_id=notice.member_openid)
+        message.message = []
+        message.message_str = ""
+        # A notice must not replace the last replyable group message ID.
+        self.remember_session_scene(message.session_id, "group")
+        self.commit_event(self.create_event(message))
+        if event.event_id:
+            seen[event.event_id] = now
+            if len(seen) > _MEMBER_EVENT_LIMIT:
+                seen.popitem(last=False)
 
     def remember_session_message_id(self, session_id: str, message_id: str) -> None:
         if not session_id or not message_id:

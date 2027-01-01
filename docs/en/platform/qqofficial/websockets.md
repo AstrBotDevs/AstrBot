@@ -100,6 +100,7 @@ If QR setup is unavailable, choose `Manual setup` and fill in:
 - `appid`: from QQ Official Bot platform.
 - `secret`: from QQ Official Bot platform.
 - Enable group/C2C message list (`enable_group_c2c`): keep enabled if you need QQ message-list private chat.
+- Enable group member events (`enable_group_member_event`): off by default. Requires `enable_group_c2c` and permission to subscribe to `GROUP_MEMBER_EVENT`, but not group admin status. Plugins can read `event.message_obj.raw_message.notice_type` for joins (`group_increase`) and departures (`group_decrease`). Welcome messages use proactive delivery and are subject to QQ permissions and quotas.
 - Enable guild direct message (`enable_guild_direct_message`): keep enabled if you need guild direct messages.
 
 Click `Save`.
