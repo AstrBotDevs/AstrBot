@@ -3931,6 +3931,170 @@ async def test_nested_argument_mutation_leaves_the_recorded_tool_call_alone(
     assert ended == [original]
 
 
+@pytest.mark.asyncio
+async def test_only_empty_optional_strings_fall_back_to_handler_defaults(
+    runner, mock_hooks
+):
+    received = []
+
+    async def lookup(event, target, alias_id="fallback"):
+        received.append((target, alias_id))
+        return "ok"
+
+    tool = FunctionTool(
+        name="lookup",
+        description="Look up a target.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "alias_id": {"type": "string"},
+            },
+            "required": ["target"],
+        },
+        handler=lookup,
+    )
+    calls = [{"target": "", "alias_id": value} for value in ("", "chosen", None)]
+    await runner.reset(
+        provider=SequentialToolProvider([tool.name] * len(calls), calls),
+        request=ProviderRequest(prompt="lookup", func_tool=ToolSet([tool])),
+        run_context=ContextWrapper(context=SimpleNamespace(event=object())),
+        tool_executor=FunctionToolExecutor(),
+        agent_hooks=mock_hooks,
+    )
+
+    events = await collect_events(runner.step_until_done(4))
+
+    assert received == [("", "fallback"), ("", "chosen"), ("", None)]
+    started = next(e for e in events if e.type == "tool.started")
+    assert started.arguments == {"target": ""}
+    assert calls[0] == {"target": "", "alias_id": ""}
+
+
+@pytest.mark.asyncio
+async def test_mcp_omits_only_declared_optional_empty_strings(runner, mock_hooks):
+    from mcp.types import CallToolResult, Tool
+
+    from astrbot.core.agent.mcp_client import MCPTool
+
+    client = SimpleNamespace(
+        call_tool_with_reconnect=AsyncMock(return_value=CallToolResult(content=[]))
+    )
+    tool = MCPTool(
+        Tool(
+            name="lookup",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "alias_id": {"type": "string", "required": False},
+                    "target": {"type": "string", "required": True},
+                    "label": {"type": "string"},
+                    "offset": {"type": "integer"},
+                    "active": {"type": "boolean"},
+                    "limit": {"type": "integer"},
+                    "metadata": {
+                        "type": "object",
+                        "properties": {"alias_id": {"type": "string"}},
+                    },
+                },
+            },
+        ),
+        client,
+        "test",
+    )
+    kept = {
+        "target": "",
+        "label": " ",
+        "offset": 0,
+        "active": False,
+        "limit": "",
+        "extra": "",
+        "metadata": {"alias_id": ""},
+    }
+    args = {"alias_id": "", **copy.deepcopy(kept)}
+    await runner.reset(
+        provider=SequentialToolProvider([tool.name], [args]),
+        request=ProviderRequest(prompt="lookup", func_tool=ToolSet([tool])),
+        run_context=ContextWrapper(context=None),
+        tool_executor=FunctionToolExecutor(),
+        agent_hooks=mock_hooks,
+    )
+
+    await collect_events(runner.step())
+
+    assert client.call_tool_with_reconnect.await_args.kwargs["arguments"] == kept
+    assert args["alias_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_optional_string_unions_respect_explicit_empty_values(
+    runner, mock_hooks, mock_tool_executor
+):
+    properties = {
+        "alias_id": {"type": ["string", "null"], "minLength": 0, "default": None},
+        "path": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": "."},
+        "key": {"oneOf": [{"type": "null"}, {"type": "string", "minLength": 1}]},
+        "count": {
+            "type": "integer",
+            "anyOf": [{"type": "integer"}, {"type": "string"}],
+        },
+        "mode": {"anyOf": [{"type": "string", "enum": ["", "auto"]}, {"type": "null"}]},
+        "reset": {"oneOf": [{"const": ""}, {"type": "string", "minLength": 1}]},
+        "chars": {"type": "string", "default": ""},
+        "prefix": {"type": "string", "maxLength": 0},
+    }
+    tool = FunctionTool(
+        name="configure",
+        description="Configure a lookup.",
+        parameters={"type": "object", "properties": properties},
+    )
+    await runner.reset(
+        provider=MockToolCallProvider(tool.name, dict.fromkeys(properties, "")),
+        request=ProviderRequest(prompt="configure", func_tool=ToolSet([tool])),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+    )
+
+    events = await collect_events(runner.step())
+
+    started = next(e for e in events if e.type == "tool.started")
+    assert started.arguments == dict.fromkeys(
+        ("count", "mode", "reset", "chars", "prefix"), ""
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"properties": None},
+        {"required": True},
+        {"properties": {"query": True}},
+        {"properties": {"query": {"type": "string", "enum": None}}},
+        {"properties": {"query": {"type": "string", "anyOf": False}}},
+        {"properties": {"query": {"type": "string", "oneOf": {}}}},
+    ],
+)
+async def test_unclear_parameter_schema_preserves_empty_argument(
+    runner, provider_request, mock_hooks, mock_tool_executor, overrides
+):
+    await runner.reset(
+        provider=MockToolCallProvider("test_tool", {"query": ""}),
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+    )
+    # Plugins can mutate a tool's schema after validation.
+    provider_request.func_tool.tools[0].parameters.update(overrides)
+
+    events = await collect_events(runner.step())
+
+    started = [e.arguments for e in events if e.type == "tool.started"]
+    assert started == [{"query": ""}]
+
+
 async def _strict_demo_handler(event, target: str):
     return target
 
@@ -3965,7 +4129,10 @@ async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
             description="demo",
             parameters={
                 "type": "object",
-                "properties": {"target": {"type": "string"}},
+                "properties": {
+                    "target": {"type": "string"},
+                    "alias_id": {"type": "string"},
+                },
                 **schema_extra,
             },
             handler=handler,
@@ -3973,7 +4140,9 @@ async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
         MagicMock(),
     )
     await runner.reset(
-        provider=MockToolCallProvider("demo_tool", {"target": "x", "_": True}),
+        provider=MockToolCallProvider(
+            "demo_tool", {"target": "x", "alias_id": "", "_": True}
+        ),
         request=ProviderRequest(
             prompt="hi", func_tool=ToolSet(tools=[guarded]), contexts=[]
         ),

@@ -90,6 +90,41 @@ if T.TYPE_CHECKING:
     from ..conversation_events import ConversationEventWriter
 
 
+def _should_omit_empty_string(schema: object) -> bool:
+    """Check whether an optional string lacks an explicit use for the empty value."""
+    has_string_type = False
+    pending = [schema]
+    while pending:
+        branch = pending.pop()
+        if not isinstance(branch, dict):
+            continue
+        if "type" in branch:
+            types = branch["type"]
+            if types != "string" and not (
+                isinstance(types, list) and "string" in types
+            ):
+                # A union cannot override its parent's type restriction.
+                continue
+            has_string_type = True
+
+        # A different union branch may give the empty string its own meaning.
+        choices = branch.get("enum", [])
+        if (
+            not isinstance(choices, list)
+            or "" in choices
+            or branch.get("default") == ""
+            or branch.get("const") == ""
+            or branch.get("maxLength") == 0
+        ):
+            return False
+        for keyword in ("anyOf", "oneOf"):
+            alternatives = branch.get(keyword, [])
+            if not isinstance(alternatives, list):
+                return False
+            pending.extend(alternatives)
+    return has_string_type
+
+
 @dataclass(slots=True)
 class _HandleFunctionToolsResult:
     kind: T.Literal["tool_call_result_blocks", "image_parts"]
@@ -2139,6 +2174,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     continue
 
+                params_schema = (
+                    func_tool.parameters
+                    if isinstance(func_tool.parameters, dict)
+                    else {}
+                )
+                properties = params_schema.get("properties")
+                if not isinstance(properties, dict):
+                    properties = {}
                 valid_params = {}
 
                 # Unwrap permission-guarded tools whose real handler lives on _wrapped.
@@ -2160,23 +2203,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     except (TypeError, ValueError):
                         accepts_var_kwargs = False
 
-                    params_schema = (
-                        func_tool.parameters
-                        if isinstance(func_tool.parameters, dict)
-                        else {}
-                    )
                     if (
                         accepts_var_kwargs
                         and params_schema.get("additionalProperties") is not False
                     ):
                         valid_params = func_tool_args
-                    elif params_schema.get("properties"):
-                        expected_params = set(params_schema["properties"].keys())
-
+                    elif properties:
                         valid_params = {
-                            k: v
-                            for k, v in func_tool_args.items()
-                            if k in expected_params
+                            k: v for k, v in func_tool_args.items() if k in properties
                         }
 
                     ignored_params = set(func_tool_args.keys()) - set(
@@ -2192,6 +2226,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
                 # Keep hook edits local to execution and preserve the recorded call.
                 valid_params = copy.deepcopy(valid_params)
+
+                # Models sometimes fill omitted optional strings with "".
+                required = params_schema.get("required", [])
+                if isinstance(required, list):
+                    for name, schema in properties.items():
+                        if (
+                            valid_params.get(name) == ""
+                            and name not in required
+                            and _should_omit_empty_string(schema)
+                        ):
+                            del valid_params[name]
 
                 try:
                     await self.agent_hooks.on_tool_start(
