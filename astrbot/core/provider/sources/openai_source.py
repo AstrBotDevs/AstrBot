@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import inspect
 import json
 import random
@@ -9,6 +10,7 @@ from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
+from jsonschema import Draft202012Validator
 from openai import (
     AsyncAzureOpenAI,
     AsyncOpenAI,
@@ -67,6 +69,90 @@ class ProviderOpenAIOfficial(Provider):
         "should be non-empty for object type",
         "must be non-empty for object type",
     )
+
+    @staticmethod
+    def _tool_parameter_schemas(parameters: Any):
+        pending = [parameters]
+        while pending:
+            schema = pending.pop()
+            if not isinstance(schema, dict):
+                continue
+            yield schema
+            # Follow schema-bearing keywords, leaving literal defaults and examples alone.
+            for key in (
+                "properties",
+                "patternProperties",
+                "$defs",
+                "definitions",
+                "dependentSchemas",
+                "dependencies",
+            ):
+                children = schema.get(key)
+                if isinstance(children, dict):
+                    pending.extend(children.values())
+            for key in (
+                "items",
+                "prefixItems",
+                "additionalItems",
+                "additionalProperties",
+                "unevaluatedProperties",
+                "unevaluatedItems",
+                "contains",
+                "propertyNames",
+                "allOf",
+                "anyOf",
+                "oneOf",
+                "not",
+                "if",
+                "then",
+                "else",
+                "contentSchema",
+            ):
+                child = schema.get(key)
+                pending.extend(child if isinstance(child, list) else [child])
+
+    @classmethod
+    def _normalize_tool_schema_constants(
+        cls, source_tools: list[Any]
+    ) -> list[Any] | None:
+        """Convert const to enum, omitting tools with contradictory declarations."""
+        normalized_tools = None
+        omitted_tools = set()
+        for index, tool in enumerate(source_tools):
+            function = tool.get("function") if isinstance(tool, dict) else None
+            if not isinstance(function, dict) or not any(
+                "const" in schema
+                for schema in cls._tool_parameter_schemas(function.get("parameters"))
+            ):
+                continue
+            if normalized_tools is None:
+                normalized_tools = list(source_tools)
+            copied_tool = copy.deepcopy(tool)
+            normalized_tools[index] = copied_tool
+            for schema in cls._tool_parameter_schemas(
+                copied_tool["function"].get("parameters")
+            ):
+                if "const" not in schema:
+                    continue
+                value = schema["const"]
+                if "enum" in schema:
+                    validator = Draft202012Validator({"const": value})
+                    if not any(validator.is_valid(item) for item in schema["enum"]):
+                        logger.warning(
+                            "Omitting tool %s because its const and enum constraints conflict.",
+                            function.get("name", "<unnamed>"),
+                        )
+                        omitted_tools.add(index)
+                        break
+                schema["enum"] = [schema.pop("const")]
+
+        if omitted_tools:
+            return [
+                tool
+                for index, tool in enumerate(normalized_tools)
+                if index not in omitted_tools
+            ]
+        return normalized_tools
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -202,14 +288,16 @@ class ProviderOpenAIOfficial(Provider):
         stream: bool,
         conversation_id: str | None,
         request_max_retries: int | None,
-    ) -> AsyncIterator[tuple[Any, Any]]:
-        """Open a chat completion request with legacy empty-schema 400 fallback.
+    ) -> AsyncIterator[tuple[Any, Any, set[str]]]:
+        """Open a chat completion request with Gemini tool-schema compatibility.
 
         Defaults to sending standard JSON Schema ``parameters`` (including
         ``properties: {}``) for zero-argument tools. If an upstream legacy
         Gemini OpenAI-compatible endpoint rejects empty object properties with
         HTTP 400 before a response/stream is opened, retries once on a shallow
         copy with empty ``parameters`` omitted and the same pinned API key.
+        Gemini tool declarations use equivalent singleton enums for ``const``
+        constraints before the request is sent.
 
         Args:
             payloads: Top-level SDK request keyword arguments (not mutated on fallback).
@@ -219,7 +307,7 @@ class ProviderOpenAIOfficial(Provider):
             request_max_retries: Transport retry budget forwarded to ``chat_request``.
 
         Yields:
-            Tuple of ``(response_or_stream, chat_attempt)`` from ``chat_request``.
+            Response or stream, chat attempt, and names of omitted tools.
         """
         model_name = (
             extra_body.get("model") or payloads.get("model") or self.get_model()
@@ -239,6 +327,68 @@ class ProviderOpenAIOfficial(Provider):
 
         active_payloads = payloads
         active_extra_body = extra_body
+        omitted_tool_names: set[str] = set()
+
+        def normalize_constants() -> bool:
+            nonlocal active_payloads, active_extra_body
+            in_extra_body = "tools" in active_extra_body
+            tools = (active_extra_body if in_extra_body else active_payloads).get(
+                "tools"
+            )
+            if not isinstance(tools, list) or not tools:
+                return False
+            normalized = self._normalize_tool_schema_constants(tools)
+            if normalized is None:
+                return False
+
+            def names(declarations):
+                return {
+                    fn["name"]
+                    for tool in declarations
+                    if isinstance(tool, dict)
+                    and isinstance(fn := tool.get("function"), dict)
+                    and isinstance(fn.get("name"), str)
+                }
+
+            omitted_tool_names.update(names(tools) - names(normalized))
+            choice = active_extra_body.get(
+                "tool_choice", active_payloads.get("tool_choice")
+            )
+            if isinstance(choice, dict):
+                function = choice.get("function")
+                name = function.get("name") if isinstance(function, dict) else None
+                if name and not any(
+                    isinstance(tool, dict)
+                    and isinstance(tool.get("function"), dict)
+                    and tool["function"].get("name") == name
+                    for tool in normalized
+                ):
+                    raise ValueError(
+                        f"Selected tool {name!r} was omitted during Gemini schema normalization."
+                    )
+            if not normalized:
+                if choice == "required":
+                    raise ValueError(
+                        "No tools remain after Gemini schema normalization."
+                    )
+                active_payloads = {
+                    key: item
+                    for key, item in active_payloads.items()
+                    if key not in {"tools", "tool_choice", "parallel_tool_calls"}
+                }
+                active_extra_body = {
+                    key: item
+                    for key, item in active_extra_body.items()
+                    if key not in {"tools", "tool_choice", "parallel_tool_calls"}
+                }
+            elif in_extra_body:
+                active_extra_body = {**active_extra_body, "tools": normalized}
+            else:
+                active_payloads = {**active_payloads, "tools": normalized}
+            return True
+
+        if isinstance(model_name, str) and "gemini" in model_name.lower():
+            normalize_constants()
 
         def _create_request():
             request_kwargs: dict[str, Any] = {
@@ -252,6 +402,7 @@ class ProviderOpenAIOfficial(Provider):
             return self.client.chat.completions.create(**request_kwargs)
 
         retried_omit_empty_params = False
+        retried_constants = False
         while True:
             # Track whether chat_request entered and yielded: retries are only
             # safe before yield (opening the request), never after stream chunks
@@ -268,10 +419,10 @@ class ProviderOpenAIOfficial(Provider):
                     max_attempts=request_max_retries,
                 ) as result:
                     entered = True
-                    yield result
+                    yield (*result, omitted_tool_names)
                 return
             except Exception as exc:
-                if entered or retried_omit_empty_params:
+                if entered:
                     raise
                 # Only match HTTP 400 responses whose body indicates legacy
                 # Gemini OpenAPI 3.0 rejection of empty OBJECT properties.
@@ -296,9 +447,27 @@ class ProviderOpenAIOfficial(Provider):
                     )
                     if isinstance(err_code, int) and not isinstance(err_code, bool):
                         status_code = err_code
-                if status_code != 400 or not any(
-                    pattern in candidate.lower()
-                    for candidate in self._extract_error_text_candidates(exc)
+                if status_code != 400:
+                    raise
+                candidates = [
+                    text.lower() for text in self._extract_error_text_candidates(exc)
+                ]
+                # Relays can expose Gemini under a model alias. Retry only when the
+                # gateway explicitly rejects a const keyword in a tool declaration.
+                if (
+                    not retried_constants
+                    and any(
+                        'unknown name "const"' in text
+                        and ("function_declarations" in text or "tools" in text)
+                        for text in candidates
+                    )
+                    and normalize_constants()
+                ):
+                    retried_constants = True
+                    continue
+                if retried_omit_empty_params or not any(
+                    pattern in candidate
+                    for candidate in candidates
                     for pattern in self._EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS
                 ):
                     raise
@@ -902,7 +1071,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=False,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
-        ) as (completion, request):
+        ) as (completion, request, omitted_tool_names):
             if isinstance(completion, ChatCompletion):
                 usage = completion.usage
                 if usage is None and completion.choices:
@@ -925,6 +1094,7 @@ class ProviderOpenAIOfficial(Provider):
             completion,
             tools,
             replay_origin=replay_origin,
+            omitted_tool_names=omitted_tool_names,
         )
 
         return llm_response
@@ -992,7 +1162,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=True,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
-        ) as (stream, request):
+        ) as (stream, request, omitted_tool_names):
             async for chunk in stream:
                 choice = chunk.choices[0] if chunk.choices else None
                 delta = choice.delta if choice else None
@@ -1127,6 +1297,7 @@ class ProviderOpenAIOfficial(Provider):
             final_completion,
             tools,
             replay_origin=replay_origin,
+            omitted_tool_names=omitted_tool_names,
         )
 
     def _extract_reasoning_content(
@@ -1270,6 +1441,7 @@ class ProviderOpenAIOfficial(Provider):
         tools: ToolSet | None,
         *,
         replay_origin: str | None = None,
+        omitted_tool_names: set[str] | None = None,
     ) -> LLMResponse:
         """Parse OpenAI ChatCompletion into LLMResponse"""
         llm_response = LLMResponse("assistant")
@@ -1340,6 +1512,15 @@ class ProviderOpenAIOfficial(Provider):
                     tool_call = json.loads(tool_call)
 
                 if tool_call.type == "function":
+                    if (
+                        omitted_tool_names
+                        and tool_call.function.name in omitted_tool_names
+                    ):
+                        logger.warning(
+                            "Ignoring a call to omitted tool %s.",
+                            tool_call.function.name,
+                        )
+                        continue
                     # workaround for #1454
                     args, arg_err = parse_tool_call_arguments(
                         tool_call.function.arguments
@@ -1379,7 +1560,8 @@ class ProviderOpenAIOfficial(Provider):
                     "duplicate tool call IDs; tool execution was skipped."
                 )
 
-            llm_response.role = "tool"
+            if func_name_ls or not omitted_tool_names:
+                llm_response.role = "tool"
             llm_response.tools_call_args = args_ls
             llm_response.tools_call_name = func_name_ls
             llm_response.tools_call_ids = tool_call_ids
