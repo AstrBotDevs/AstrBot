@@ -93,7 +93,8 @@
     "addEntry": "Add Entry",
     "empty": "No entries yet, pick a template to add",
     "missingTemplate": "Template not found, please remove and add again.",
-    "unknownTemplate": "Template not specified"
+    "unknownTemplate": "Template not specified",
+    "resetEntry": "Reset this entry to template defaults"
   },
   "umoSelector": {
     "group": "Group chat",
