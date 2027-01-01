@@ -1045,7 +1045,10 @@ async def test_ws_group_send_by_session_with_media_uses_msg_type_7(tmp_path):
     )
 
     upload.assert_awaited_once_with(
-        "group-1", 1, file_data=base64.b64encode(path.read_bytes()).decode(), file_name="image.png"
+        "group-1",
+        1,
+        file_data=base64.b64encode(path.read_bytes()).decode(),
+        file_name="image.png",
     )
     kwargs = adapter.client.messages.send_group.await_args.kwargs
     assert kwargs["msg_type"] == 7
@@ -1205,33 +1208,43 @@ async def test_group_message_without_tag_keeps_plain_text(platform):
 
 
 @pytest.mark.asyncio
-async def test_guild_channel_does_not_generate_placeholder_mention():
+@pytest.mark.parametrize(
+    ("content", "mentions", "body", "chain"),
+    [
+        ("<@bot> hi", [{"id": "bot"}], "hi", [At(qq="bot"), Plain(" hi")]),
+        (
+            "<@!user> ask <@!bot>",
+            [{"id": "user"}, {"id": "bot", "bot": True, "username": "Bot"}],
+            "<@!user> ask",
+            [At(qq="user"), Plain(" ask "), At(qq="bot", name="Bot")],
+        ),
+        (
+            "hi",
+            [{"id": "other", "bot": True}, {"id": "bot", "is_you": True}],
+            "hi",
+            [At(qq="bot"), Plain("hi")],
+        ),
+    ],
+)
+async def test_channel_bot_mention(content, mentions, body, chain):
     message = ChannelMessage(
         {
             "op": 0,
             "t": "AT_MESSAGE_CREATE",
-            "id": "event-channel",
             "d": {
-                "id": "channel-message",
                 "channel_id": "channel-1",
-                "content": "<@bot-123> channel text",
+                "content": content,
                 "author": {"id": "user-1", "username": "User"},
-                "mentions": [{"id": "bot-123", "username": "AstrBot"}],
+                "mentions": mentions,
             },
         }
     )
     abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
         message, MessageType.GROUP_MESSAGE
     )
-    assert abm.message == [Plain("channel text")]
-    event = QQOfficialMessageEvent(
-        abm.message_str,
-        abm,
-        SimpleNamespace(name="qq_official", id="qq"),
-        "channel-1",
-        None,
-    )
-    assert follow_up_text(event) == ("channel text", None)
+    assert abm.self_id == "bot"
+    assert abm.message_str == body
+    assert abm.message == chain
 
 
 @pytest.mark.asyncio
@@ -1369,9 +1382,12 @@ async def test_plugin_client_preserves_chat_targets_and_reply_arguments():
     config = {"id": "qq-test", "appid": "123", "secret": "secret"}
     adapter = QQOfficialWebhookPlatformAdapter(config, {}, asyncio.Queue())
     await adapter.client.close()
-    async with TestServer(app) as server, QQOfficialClient(
-        "123", "secret", adapter, base_url=str(server.make_url("/"))
-    ) as client:
+    async with (
+        TestServer(app) as server,
+        QQOfficialClient(
+            "123", "secret", adapter, base_url=str(server.make_url("/"))
+        ) as client,
+    ):
         adapter.client = client
         api = adapter.get_client().api
         group = await api.post_group_message("group", 0, "hello", msg_id="incoming")
@@ -1380,6 +1396,12 @@ async def test_plugin_client_preserves_chat_targets_and_reply_arguments():
         )
         assert (group["id"], dm["id"]) == ("1", "2")
     assert received == [
-        ("/v2/groups/group/messages", {"msg_type": 0, "content": "hello", "msg_id": "incoming", "msg_seq": 1}),
-        ("/v2/users/friend/messages", {"msg_type": 7, "media": {"file_info": "uploaded"}, "msg_seq": 2}),
+        (
+            "/v2/groups/group/messages",
+            {"msg_type": 0, "content": "hello", "msg_id": "incoming", "msg_seq": 1},
+        ),
+        (
+            "/v2/users/friend/messages",
+            {"msg_type": 7, "media": {"file_info": "uploaded"}, "msg_seq": 2},
+        ),
     ]

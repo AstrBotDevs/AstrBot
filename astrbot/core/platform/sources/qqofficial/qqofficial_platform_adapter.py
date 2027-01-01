@@ -691,7 +691,7 @@ class QQOfficialPlatformAdapter(Platform):
         content: str | None,
         mention_names: dict[str, str],
     ) -> list[BaseMessageComponent]:
-        """Split group text into ordered Plain/At components at mention tags.
+        """Split QQ text into ordered Plain/At components at mention tags.
 
         Args:
             content: Raw QQ message content containing mention markup.
@@ -892,10 +892,16 @@ class QQOfficialPlatformAdapter(Platform):
             message,
             DirectMessage,
         ):
-            if isinstance(message, ChannelMessage):
-                abm.self_id = (
-                    str(message.mentions[0].id) if message.mentions else "qq_official"
+            is_channel_at = message.name == EventType.AT_MESSAGE_CREATE
+            if is_channel_at:
+                # Channel mentions may only mark bots. Prefer an explicit self
+                # match, keeping the first mention as a fallback for unmarked payloads.
+                bot_mention = max(
+                    (m for m in message.mentions if m.id),
+                    key=lambda m: (m.is_you, m.bot),
+                    default=None,
                 )
+                abm.self_id = bot_mention.id if bot_mention else "qq_official"
             else:
                 abm.self_id = ""
 
@@ -915,9 +921,23 @@ class QQOfficialPlatformAdapter(Platform):
                 str(message.author.id),
                 str(message.author.username),
             )
-            if isinstance(message, DirectMessage):
-                msg.append(At(qq="qq_official"))
-            msg.append(Plain(plain_content))
+            if is_channel_at:
+                mention_names = {m.id: m.username for m in message.mentions if m.id}
+                components = QQOfficialPlatformAdapter._parse_ordered_mentions(
+                    message.content, mention_names
+                )
+                # The event itself confirms the mention even without inline markup.
+                if not any(
+                    isinstance(m, At) and m.qq == abm.self_id for m in components
+                ):
+                    msg.append(
+                        At(qq=abm.self_id, name=mention_names.get(abm.self_id, ""))
+                    )
+                msg.extend(components)
+            else:
+                if isinstance(message, DirectMessage):
+                    msg.append(At(qq="qq_official"))
+                msg.append(Plain(plain_content))
 
             if isinstance(message, ChannelMessage):
                 raw_data = getattr(message, "raw_data", {})
