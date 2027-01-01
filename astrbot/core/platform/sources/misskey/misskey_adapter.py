@@ -776,7 +776,9 @@ class MisskeyPlatformAdapter(Platform):
             message_parts.extend(text_parts)
 
         files = self._chat_files(raw_data)
-        file_parts = await process_files(message, files)
+        file_parts = await process_files(
+            message, files, include_text_parts=bool(raw_data.get("files"))
+        )
         message_parts.extend(file_parts)
 
         message.message_str = (

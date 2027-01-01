@@ -8,7 +8,8 @@ from astrbot.core.platform.sources.misskey.misskey_adapter import MisskeyPlatfor
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("room", [False, True], ids=["direct", "room"])
-async def test_chat_message_keeps_attached_image(room: bool) -> None:
+@pytest.mark.parametrize("empty_list", [False, True], ids=["single", "empty-list"])
+async def test_chat_message_keeps_attached_image(room: bool, empty_list: bool) -> None:
     adapter = MisskeyPlatformAdapter({"id": "misskey-test"}, {}, asyncio.Queue())
     adapter.bot_self_id = "bot-id"
     image = {
@@ -21,10 +22,12 @@ async def test_chat_message_keeps_attached_image(room: bool) -> None:
         "id": "message-id",
         "fromUserId": "sender-id",
         "fromUser": {"id": "sender-id", "username": "sender"},
-        "text": "How do I solve this?",
+        "text": "/resize",
         "fileId": image["id"],
         "file": image,
     }
+    if empty_list:
+        data["files"] = []
     if room:
         message = await adapter.convert_room_message({**data, "toRoomId": "room-id"})
     else:
@@ -33,8 +36,38 @@ async def test_chat_message_keeps_attached_image(room: bool) -> None:
     text, attachment = message.message
     assert isinstance(text, Comp.Plain)
     assert text.text == data["text"]
+    assert message.message_str == data["text"]
     assert isinstance(attachment, Comp.Image)
     assert attachment.url == image["url"]
+
+
+@pytest.mark.asyncio
+async def test_room_message_preserves_existing_file_list_behavior() -> None:
+    adapter = MisskeyPlatformAdapter({"id": "misskey-test"}, {}, asyncio.Queue())
+    image = {
+        "name": "legacy.png",
+        "type": "image/png",
+        "url": "https://misskey.example/files/legacy.png",
+    }
+    data = {
+        "fromUserId": "sender-id",
+        "toRoomId": "room-id",
+        "text": "/resize",
+        "files": [image],
+        "file": {
+            **image,
+            "name": "fallback.png",
+            "url": "https://misskey.example/files/fallback.png",
+        },
+    }
+
+    message = await adapter.convert_room_message(data)
+
+    text, attachment = message.message
+    assert isinstance(text, Comp.Plain)
+    assert isinstance(attachment, Comp.Image)
+    assert attachment.url == image["url"]
+    assert message.message_str == "/resize 图片[legacy.png]"
 
 
 @pytest.mark.asyncio
