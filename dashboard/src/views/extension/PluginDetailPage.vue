@@ -5,7 +5,7 @@ import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
 import PluginRuntimeInfo from "@/components/extension/PluginRuntimeInfo.vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
-import { useI18n } from "@/i18n/composables";
+import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
 import PluginPlatformChip from "@/components/shared/PluginPlatformChip.vue";
 
@@ -30,6 +30,7 @@ const props = defineProps({
 
 const { tm, router, route } = props.state;
 const { locale } = useI18n();
+const { getRaw } = useModuleI18n("features/extension");
 const {
   categoryName,
   pluginName,
@@ -599,6 +600,55 @@ const goBack = () => {
   });
 };
 
+const showPermissionIds = ref(false);
+const permissionIcons = {
+  agent: "mdi-robot-outline",
+  assets: "mdi-paperclip",
+  conversation: "mdi-chat-outline",
+  llm: "mdi-creation",
+  message: "mdi-message-outline",
+  models: "mdi-creation",
+  "models.decision": "mdi-auto-fix",
+  "models.inspect": "mdi-magnify",
+  "models.synthesize": "mdi-volume-high",
+  "models.transcribe": "mdi-microphone",
+  plugin: "mdi-puzzle-outline",
+  render: "mdi-image-outline",
+  service: "mdi-server-network",
+  session: "mdi-translate",
+  storage: "mdi-database-outline",
+  web: "mdi-web",
+};
+
+const pluginCapabilities = computed(() =>
+  !isMarketDetail.value && Array.isArray(pluginData.value?.capabilities)
+    ? pluginData.value.capabilities
+    : [],
+);
+
+const permissionSections = computed(() => {
+  const labels = getRaw("dialogs.permissions.items") ?? {};
+  return ["special", "basic"]
+    .map((type) => ({
+      type,
+      items: pluginCapabilities.value
+        .filter((cap) => cap.type === type)
+        .map((cap) => ({
+          ...cap,
+          title: labels[cap.id]?.title ?? cap.id,
+          description:
+            labels[cap.id]?.description ?? tm("dialogs.permissions.unknown"),
+          icon:
+            cap.type === "special"
+              ? "mdi-shield-key"
+              : permissionIcons[cap.id] ??
+                permissionIcons[cap.id.split(".")[0]] ??
+                "mdi-shield-check-outline",
+        })),
+    }))
+    .filter((section) => section.items.length);
+});
+
 const updateHeaderStuckState = () => {
   const headerEl = detailHeaderRef.value;
   const scrollTop = scrollContainer
@@ -624,7 +674,7 @@ const detailTabs = computed(() => {
   if (overview?.content || overview?.failed) {
     tabs.push({ value: "overview", label: tm("detail.overview") });
   }
-  if (groupedComponentSections.value.length) {
+  if (groupedComponentSections.value.length || pluginCapabilities.value.length) {
     tabs.push({ value: "handlers", label: tm("detail.contents") });
   }
   tabs.push({ value: "info", label: tm("detail.info.title") });
@@ -649,6 +699,7 @@ watch(
     selectedTab.value = route.hash === "#plugin-components" ? "handlers" : "";
     expandedCommandGroups.value = new Set();
     logoLoadFailed.value = false;
+    showPermissionIds.value = false;
   },
   { immediate: true },
 );
@@ -920,6 +971,103 @@ onBeforeUnmount(() => {
               </v-btn>
             </li>
           </ul>
+        </section>
+
+        <section v-if="pluginCapabilities.length" class="permission-section">
+          <div class="permission-header">
+            <h3 class="section-title permission-title">
+              <v-icon icon="mdi-shield-key-outline" size="20" />
+              {{ tm("detail.permissions.title") }}
+              <span class="section-count">{{ pluginCapabilities.length }}</span>
+            </h3>
+            <v-btn
+              size="small"
+              variant="text"
+              color="primary"
+              :aria-pressed="showPermissionIds"
+              @click="showPermissionIds = !showPermissionIds"
+            >
+              {{
+                showPermissionIds
+                  ? tm("dialogs.permissions.hideIds")
+                  : tm("dialogs.permissions.showIds")
+              }}
+            </v-btn>
+          </div>
+          <div
+            v-for="section in permissionSections"
+            :key="section.type"
+            class="permission-group"
+          >
+            <h4 class="permission-group-title">
+              {{ tm(`dialogs.permissions.${section.type}`) }}
+            </h4>
+            <ul class="handler-list permission-list">
+              <li v-for="cap in section.items" :key="cap.id" class="permission-row">
+                <v-icon
+                  class="permission-icon"
+                  :color="section.type === 'special' ? 'warning' : undefined"
+                  :icon="cap.icon"
+                  size="20"
+                />
+                <div class="permission-body">
+                  <div class="permission-name-line">
+                    <strong>{{ cap.title }}</strong>
+                    <v-chip
+                      v-if="cap.required"
+                      size="x-small"
+                      variant="tonal"
+                      color="primary"
+                    >
+                      {{ tm("detail.permissions.required") }}
+                    </v-chip>
+                    <v-chip
+                      size="x-small"
+                      variant="tonal"
+                      :color="cap.granted ? 'success' : 'warning'"
+                    >
+                      {{
+                        cap.granted
+                          ? tm("detail.permissions.granted")
+                          : tm("detail.permissions.notGranted")
+                      }}
+                    </v-chip>
+                  </div>
+                  <code v-if="showPermissionIds" class="permission-id">{{
+                    cap.id
+                  }}</code>
+                  <p class="permission-desc">{{ cap.description }}</p>
+                  <p v-if="cap.targets.length" class="permission-meta">
+                    {{
+                      tm("dialogs.permissions.targets", {
+                        targets: cap.targets.join(", "),
+                      })
+                    }}
+                  </p>
+                  <p
+                    v-else-if="cap.granted && cap.type === 'special'"
+                    class="permission-meta"
+                  >
+                    {{ tm("detail.permissions.noTargets") }}
+                  </p>
+                  <p
+                    v-if="!cap.granted"
+                    class="permission-denied"
+                    :class="{ 'text-error': cap.required }"
+                  >
+                    {{
+                      cap.required
+                        ? tm("detail.permissions.requiredDenied")
+                        : tm("dialogs.permissions.denied")
+                    }}
+                  </p>
+                </div>
+              </li>
+            </ul>
+          </div>
+          <p class="permission-note">
+            {{ tm("dialogs.permissions.notice") }}
+          </p>
         </section>
       </div>
       <div v-else class="plugin-info">
@@ -1390,6 +1538,92 @@ a.contributor:hover,
 
 .handler-list--compact .handler-name {
   flex: auto;
+}
+
+.permission-section {
+  min-width: 0;
+}
+
+.permission-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.permission-header .section-title {
+  margin-bottom: 0;
+}
+
+.permission-group + .permission-group {
+  margin-top: 16px;
+}
+
+.permission-group-title {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.permission-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.permission-row + .permission-row {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
+}
+
+.permission-icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.permission-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.permission-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.permission-id {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  user-select: all;
+}
+
+.permission-desc {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.permission-meta {
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+}
+
+.permission-denied {
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+}
+
+.permission-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 
 @container (min-width: 800px) {

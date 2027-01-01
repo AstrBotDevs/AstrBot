@@ -105,12 +105,20 @@
     "noPluginsDesc": "プラグインをインストールするか、検索条件を変更してください"
   },
   "detail": {
-    "contents": "プラグインハンドラー",
+    "contents": "ハンドラー",
     "noContents": "ハンドラーがありません",
     "notFound": "プラグインが見つかりません",
     "backToInstalled": "インストール済みに戻る",
     "backToMarket": "プラグインマーケットに戻る",
     "overview": "概要",
+    "permissions": {
+      "title": "権限",
+      "required": "必須",
+      "granted": "許可済み",
+      "notGranted": "未許可",
+      "requiredDenied": "この必須権限がないため、関連機能を利用できません。",
+      "noTargets": "許可された対象は現在設定されていません。"
+    },
     "documentUnavailable": "ドキュメントを読み込めませんでした。",
     "retry": "再試行",
     "changelogTitle": "変更履歴",
