@@ -16,6 +16,7 @@ from astrbot.core.agent.events import (
     ToolStarted,
     TurnFinished,
     TurnResult,
+    WebSearchSources,
 )
 from astrbot.core.agent.input import PlainInput
 from astrbot.core.agent.output import ExtensionOutput, PlainOutput, ReasoningOutput
@@ -304,3 +305,37 @@ async def test_failed_turn_preserves_error_identity_and_partial_reply(
     else:
         assert chains[-1].type is None
         assert "Failure detail" in chains[-1].get_plain_text()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["webchat", "telegram"])
+async def test_present_turn_forwards_web_search_sources_only_to_webchat(platform):
+    sources = ({"index": "1", "url": "https://example.com", "title": "Example"},)
+
+    class SearchSession(OutputSession):
+        async def execute_turn(self, turn):
+            turn.emit(WebSearchSources(sources=sources))
+            turn.emit(
+                MessageCompleted(
+                    message_id="reply",
+                    content=(PlainOutput(text="Answer"),),
+                )
+            )
+            return TurnResult(content=(PlainOutput(text="Answer"),))
+
+    session = SearchSession("session", runtime_name="test")
+    event = MagicMock()
+    event.get_platform_name.return_value = platform
+    event.send = AsyncMock()
+    turn = await session.run_turn(make_input())
+
+    chains = [chain async for chain in present_turn(turn, event=event, streaming=False)]
+
+    assert [chain.get_plain_text() for chain in chains] == ["Answer"]
+    if platform == "webchat":
+        event.send.assert_awaited_once()
+        sent_chain = event.send.await_args.args[0]
+        assert sent_chain.type == "web_search_sources"
+        assert sent_chain.chain[0].data == {"sources": list(sources)}
+    else:
+        event.send.assert_not_awaited()
