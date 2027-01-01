@@ -554,7 +554,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             request_max_retries=request_max_retries,
         ) as (response, request, replay_origin):
             request.usage = self._extract_response_usage(response)
-            if self._field(response, "status") == "failed":
+            if (
+                self._field(response, "status") == "failed"
+                or self._field(self._field(response, "incomplete_details"), "reason")
+                == "content_filter"
+            ):
                 request.status = "error"
 
         if not isinstance(response, Response):
@@ -655,7 +659,13 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                         raise EmptyModelOutputError(
                             f"Responses stream terminal event has no response: {event_type}"
                         )
-                    if event_type == "response.failed":
+                    if (
+                        event_type == "response.failed"
+                        or self._field(
+                            self._field(event_response, "incomplete_details"), "reason"
+                        )
+                        == "content_filter"
+                    ):
                         request.status = "error"
                     break
             else:
