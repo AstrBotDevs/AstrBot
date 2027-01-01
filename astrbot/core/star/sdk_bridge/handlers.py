@@ -11,12 +11,15 @@ from uuid import uuid4
 
 from astrbot_plugin.chatui import ViewResult as SDKViewResult
 from astrbot_plugin.errors import InvalidRequest
+from astrbot_plugin.protocol import MAX_FRAME_BYTES
 from astrbot_plugin.registration import HandlerKind
 from astrbot_plugin.tools import ToolCallContext
 
 from astrbot.core.agent.delta_buffer import DEFAULT_BATCHING, validate_batching
 from astrbot.core.star.filter.button_action import ButtonActionFilter
 from astrbot.core.star.filter.command import CommandFilter, CommandParameter
+from astrbot.core.star.filter.command_group import CommandGroupFilter
+from astrbot.core.star.filter.custom_filter import CustomFilter
 from astrbot.core.star.filter.event_message_type import EventMessageType
 from astrbot.core.star.filter.ui_action import UIActionFilter
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
@@ -205,14 +208,107 @@ def _command_parameters(entries: list[Any]) -> list[CommandParameter]:
     return parameters
 
 
+class _GroupScope(CustomFilter):
+    """Apply live group restrictions to both help and command matching."""
+
+    def __init__(self, handler: StarHandlerMetadata, group: CommandGroupFilter):
+        super().__init__()
+        self.handler = handler
+        self.group = group
+
+    def filter(self, event, cfg) -> bool:
+        parent = self.group.parent_group
+        if parent is not None and not parent.custom_filter_ok(event, cfg):
+            return False
+        return self.handler.enabled and all(
+            item.filter(event, cfg)
+            for item in self.handler.event_filters
+            if item is not self.group
+        )
+
+
+class CommandGroups:
+    """Index native groups and bound alias expansion across one handshake."""
+
+    def __init__(self) -> None:
+        self.by_path: dict[str, _GroupScope] = {}
+        self.remaining_bytes = MAX_FRAME_BYTES
+
+
+def _command_filter(
+    details: Mapping[str, Any],
+    handler: StarHandlerMetadata,
+    groups: CommandGroups,
+) -> CommandFilter | CommandGroupFilter:
+    """Build native filters using only parents from this installation."""
+    is_group = "group_path" in details
+    path = details["group_path" if is_group else "path"]
+    parent, _, name = path.rpartition(" ")
+    aliases = set()
+    for alias in details.get("aliases", []):
+        alias_parent, _, leaf = alias.rpartition(" ")
+        if alias_parent != parent or alias != " ".join(alias.split()):
+            raise InvalidRequest(
+                f"alias {alias!r} must share the parent path of {path!r}",
+            )
+        aliases.add(leaf)
+
+    scope = None
+    parent_names = [parent]
+    if "parent_group" in details:
+        if details["parent_group"] != parent or parent not in groups.by_path:
+            raise InvalidRequest(f"Invalid parent group for {path!r}")
+        scope = groups.by_path[parent]
+        parent_names = scope.group.get_complete_command_names()
+        # Native filters expand the product of every ancestor's aliases.
+        # Bound the expanded names before allocating the next level.
+        prefix_bytes = sum(len(p.encode()) + 1 for p in parent_names)
+        suffix_bytes = sum(len(s.encode()) for s in (name, *aliases))
+        groups.remaining_bytes -= (1 + len(aliases)) * prefix_bytes
+        groups.remaining_bytes -= len(parent_names) * suffix_bytes
+        if groups.remaining_bytes < 0:
+            raise InvalidRequest(f"Too many alias combinations for {path!r}")
+
+    if is_group:
+        if "path" in details or "params" in details or (parent and not scope):
+            raise InvalidRequest(f"Invalid command group {path!r}")
+        if path in groups.by_path:
+            raise InvalidRequest(f"Duplicate command group {path!r}")
+        command = CommandGroupFilter(
+            name, aliases, parent_group=scope.group if scope else None
+        )
+        groups.by_path[path] = _GroupScope(handler, command)
+        # Native help consults custom filters when walking the command tree.
+        command.add_custom_filter(groups.by_path[path])
+    else:
+        command = CommandFilter(
+            name,
+            aliases,
+            handler,
+            parent_command_names=parent_names,
+            parameters=_command_parameters(details.get("params", [])),
+        )
+        if scope:
+            handler.extras_configs["sub_command"] = True
+            # WakingCheck matches each leaf independently of its ancestors.
+            command.add_custom_filter(scope)
+
+    if scope:
+        scope.group.add_sub_command_filter(command)
+    return command
+
+
 def _set_message_filters(
-    descriptor: HandlerDescriptor, handler: StarHandlerMetadata
+    descriptor: HandlerDescriptor,
+    handler: StarHandlerMetadata,
+    groups: CommandGroups,
 ) -> None:
     """Translate a Runner declaration into Core message filters.
 
     Args:
         descriptor: Registration from the Runner handshake.
         handler: Unpublished Core metadata.
+        groups: Command groups built so far for this installation.
 
     Raises:
         InvalidRequest: The filter or command declaration is invalid.
@@ -238,24 +334,11 @@ def _set_message_filters(
             raise InvalidRequest(f"Unknown message type: {value!r}")
         types |= _MESSAGE_TYPES[value]
 
-    command = None
-    if descriptor.kind is HandlerKind.COMMAND:
-        parent, _, name = details["path"].rpartition(" ")
-        aliases = set()
-        for alias in details.get("aliases", []):
-            alias_parent, _, leaf = alias.rpartition(" ")
-            if alias_parent != parent or alias != " ".join(alias.split()):
-                raise InvalidRequest(
-                    f"alias {alias!r} must share the parent path of {details['path']!r}",
-                )
-            aliases.add(leaf)
-        command = CommandFilter(
-            name,
-            aliases,
-            handler,
-            parent_command_names=[parent],
-            parameters=_command_parameters(details.get("params", [])),
-        )
+    command = (
+        _command_filter(details, handler, groups)
+        if descriptor.kind is HandlerKind.COMMAND
+        else None
+    )
 
     try:
         regex = details.get("regex") if command is None else None
@@ -273,13 +356,17 @@ def _set_message_filters(
 
 
 def build_handler(
-    host: PluginHost, descriptor: HandlerDescriptor
+    host: PluginHost,
+    descriptor: HandlerDescriptor,
+    *,
+    groups: CommandGroups | None = None,
 ) -> StarHandlerMetadata:
     """Construct a callable and its filters without mutating the Core registries.
 
     Args:
         host: Runtime providing the current client and event scope.
         descriptor: Handler declared in the Runner handshake.
+        groups: Shared group index for the current installation.
 
     Returns:
         A handler ready to publish in the Core pipeline.
@@ -310,7 +397,7 @@ def build_handler(
     ):
         path = None
         if kind is HandlerKind.COMMAND:
-            path = descriptor.details.get("path")
+            path = descriptor.details.get("group_path", descriptor.details.get("path"))
             if not isinstance(path, str) or not path or path != " ".join(path.split()):
                 raise InvalidRequest(
                     f"command handler {descriptor.id} has an invalid path"
@@ -330,7 +417,7 @@ def build_handler(
         extras={"priority": descriptor.priority},
     )
     if event_type is EventType.AdapterMessageEvent:
-        _set_message_filters(descriptor, handler)
+        _set_message_filters(descriptor, handler, groups or CommandGroups())
     elif event_type is EventType.OnLLMChunkEvent:
         try:
             handler.extras_configs["batching"] = validate_batching(

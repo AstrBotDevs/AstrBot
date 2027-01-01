@@ -1921,15 +1921,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         Returns:
             Inline text with overflow references, and images cached for model review.
         """
-        if not result.content and result.structuredContent is None:
-            return "The tool returned no content.", []
         cached_images = []
-        inline_result = ""
         result_parts: list[str] = []
-        if not result.content:
-            result_parts.append(
-                json.dumps(result.structuredContent, ensure_ascii=False)
-            )
         for index, content_item in enumerate(result.content):
             if isinstance(content_item, TextContent):
                 result_parts.append(content_item.text)
@@ -1977,12 +1970,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     result_parts.append(
                         "The tool has returned a data type that is not supported."
                     )
-        if result_parts:
-            inline_result = "\n\n".join(result_parts)
-            inline_result = await self._materialize_large_tool_result(
-                tool_call_id=tool_call_id,
-                content=inline_result,
-            )
+        # Only the caller knows whether another result chunk can still arrive.
+        structured_only = not any(result_parts)
+        if structured_only and result.structuredContent is None:
+            return "", cached_images
+        inline_result = await self._materialize_large_tool_result(
+            tool_call_id=tool_call_id,
+            content=json.dumps(result.structuredContent, ensure_ascii=False)
+            if structured_only
+            else "\n\n".join(result_parts),
+        )
+        if structured_only and result.isError:
+            # Keep the failure visible even when the JSON is stored in a file.
+            inline_result = f"error: The tool failed.\n{inline_result}"
         return inline_result, cached_images
 
     async def append_tool_result_images(
@@ -2323,6 +2323,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     func_tool, str(func_tool_id), valid_params
                 )
 
+                empty_result_error = False
                 _final_resp: CallToolResult | None = None
                 async for resp in executor:
                     if isinstance(resp, CallToolResult):
@@ -2333,6 +2334,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             tool_call_id=func_tool_id,
                             tool_name=func_tool_name,
                         )
+                        if not inline_result:
+                            empty_result_error = empty_result_error or res.isError
                         if cached_images:
                             image_parts: list[ContentPart] = []
                             remaining_image_bytes -= (
@@ -2393,6 +2396,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                 except Exception as e:
                     logger.error(f"Error in on_tool_end hook: {e}", exc_info=True)
+
+                # An executor can finish without yielding, or yield empty chunks
+                # before real output. Add a reply only if this call still lacks one.
+                if len(tool_call_result_blocks) == tool_result_blocks_start:
+                    message = (
+                        "error: The tool failed without returning any content."
+                        if empty_result_error
+                        else "The tool returned no content."
+                    )
+                    _append_tool_call_result(
+                        func_tool_id,
+                        message
+                        + self._build_repeated_tool_call_guidance(
+                            func_tool_name, tool_call_streak
+                        ),
+                    )
             except Exception as e:
                 if isinstance(e, _ToolExecutionInterrupted):
                     raise

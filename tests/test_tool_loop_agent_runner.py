@@ -735,20 +735,69 @@ async def test_max_step_final_request_includes_limit_prompt(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("structured", [None, {"total": 3}, {}])
+@pytest.mark.parametrize(
+    ("structured", "block", "is_error"),
+    [
+        (None, None, False),
+        ({"total": 3}, None, False),
+        ({}, None, False),
+        (None, "no_yield", False),
+        (None, "text", False),
+        ({"total": 3}, "text", False),
+        (None, "resource", False),
+        (None, "audio", False),
+        ({"count": 0}, "text", True),
+    ],
+)
 async def test_tool_loop_next_request_includes_tool_result(
-    runner, provider_request, mock_tool_executor, mock_hooks, structured
-):
+    runner: ToolLoopAgentRunner,
+    provider_request: ProviderRequest,
+    mock_tool_executor: Any,
+    mock_hooks: MockHooks,
+    structured: dict[str, int] | None,
+    block: str | None,
+    is_error: bool,
+) -> None:
     """Tool-loop provider contexts keep the result and its call ID."""
     provider = CapturingToolLoopProvider("test_tool")
-    if structured is not None:
-        from mcp.types import CallToolResult
+    if structured is not None or block is not None:
+        from collections.abc import AsyncIterator
 
-        class StructuredExecutor:
-            async def execute(self, tool, run_context, **tool_args):
-                yield CallToolResult(content=[], structuredContent=structured)
+        from mcp.types import (
+            AudioContent,
+            CallToolResult,
+            EmbeddedResource,
+            TextContent,
+            TextResourceContents,
+        )
 
-        mock_tool_executor = StructuredExecutor()
+        class ResultExecutor:
+            async def execute(self, **kwargs: Any) -> AsyncIterator[CallToolResult]:
+                if block == "no_yield":
+                    return
+                content = []
+                if block == "text":
+                    content.append(TextContent(type="text", text=""))
+                elif block == "resource":
+                    content.append(
+                        EmbeddedResource(
+                            type="resource",
+                            resource=TextResourceContents(
+                                uri="file:///result.txt", text=""
+                            ),
+                        )
+                    )
+                elif block == "audio":
+                    content.append(
+                        AudioContent(type="audio", data="AA==", mimeType="audio/wav")
+                    )
+                yield CallToolResult(
+                    content=content,
+                    structuredContent=structured,
+                    isError=is_error,
+                )
+
+        mock_tool_executor = ResultExecutor()
 
     await runner.reset(
         provider=provider,
@@ -772,11 +821,15 @@ async def test_tool_loop_next_request_includes_tool_result(
     tool_messages = [msg for msg in second_contexts if msg.role == "tool"]
     assert len(tool_messages) == 1
     assert tool_messages[0].tool_call_id == "call_context_refresh"
-    if structured is None:
+    if is_error:
+        notice, data = tool_messages[0].content.split("\n", 1)
+        assert "failed" in notice
+        assert json.loads(data) == structured
+    elif block is not None and structured is None:
+        assert tool_messages[0].content == "The tool returned no content."
+    elif structured is None:
         assert tool_messages[0].content == "工具执行结果"
     else:
-        import json
-
         assert json.loads(tool_messages[0].content) == structured
 
 

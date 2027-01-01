@@ -59,6 +59,7 @@ import {
   type VersionData,
 } from '@/api/v1';
 import { useI18n } from '@/i18n/composables';
+import { versionsMismatch } from '@/utils/versionCompare.mjs';
 
 type StartTimeData = {
   start_time?: number | string | null;
@@ -83,23 +84,9 @@ let restartTimer: ReturnType<typeof setInterval> | null = null;
 let detecting = false;
 const recoveryClient = axios.create();
 
-function normalizeVersion(version?: string | null) {
-  return (version || '').trim().replace(/^v/i, '');
-}
-
 function displayVersion(version?: string | null) {
-  const normalized = normalizeVersion(version);
-  return normalized ? `v${normalized}` : 'unknown';
-}
-
-function versionsMismatch(core?: string | null, dashboard?: string | null) {
-  const normalizedCore = normalizeVersion(core);
-  const normalizedDashboard = normalizeVersion(dashboard);
-  return Boolean(
-    normalizedCore &&
-      normalizedDashboard &&
-      normalizedCore !== normalizedDashboard,
-  );
+  const trimmed = (version || '').trim().replace(/^v/i, '');
+  return trimmed ? `v${trimmed}` : 'unknown';
 }
 
 function isMissingApiKeyResponse(response: {

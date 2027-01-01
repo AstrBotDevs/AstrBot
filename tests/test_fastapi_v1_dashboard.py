@@ -1993,6 +1993,27 @@ async def test_v1_system_config_returns_system_metadata(
 
 
 @pytest.mark.asyncio
+async def test_v1_system_config_save_returns_clock_and_persistent_restart_hint(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle,
+):
+    url = "/api/v1/system-config"
+    headers = _jwt_headers()
+    config = fake_core_lifecycle.astrbot_config
+    config["agent"] = {"runtime": "astrbot"}
+    payload = {**config, "timezone": "UTC", "log_file_enable": not config.get("log_file_enable")}
+    response = await asgi_client.put(url, headers=headers, json=payload)
+    assert response.status_code == 200, response.text
+    status = response.json()["data"]
+    assert "server_utc_time" in status
+    assert status["server_utc_offset_minutes"] == 0
+    assert status["restart_required"] is True
+    assert "config" not in status
+
+    reloaded = await asgi_client.get(url, headers=headers)
+    assert reloaded.json()["data"]["restart_required"] is True
+
+
+@pytest.mark.asyncio
 async def test_v1_providers_matches_dashboard_provider_alias_list(
     asgi_client: httpx.AsyncClient,
 ):

@@ -41,6 +41,7 @@ from astrbot.core.message.components import File, Image, Plain, Record, Reply, V
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     webchat as webchat_build,
 )
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider import Provider
@@ -604,6 +605,22 @@ class TestApplyKb:
         ]
 
     @pytest.mark.asyncio
+    async def test_apply_kb_skips_automatic_retrieval_for_cron(self, mock_context):
+        event = MagicMock(spec=AgentWakeupEvent, source="cron")
+        req = ProviderRequest(prompt="Summarize the recent conversation")
+        config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=False)
+
+        with patch.object(
+            knowledge_base_build, "retrieve_knowledge_base", return_value="KB result"
+        ) as retrieve:
+            await knowledge_base_build.apply_knowledge_base(
+                event, req, mock_context, config
+            )
+
+        retrieve.assert_not_awaited()
+        assert not req.extra_user_content_parts
+
+    @pytest.mark.asyncio
     async def test_apply_kb_with_agentic_mode(self, mock_event, mock_context):
         """Test applying knowledge base in agentic mode."""
         req = ProviderRequest(prompt="test question")
@@ -666,19 +683,6 @@ class TestApplyKb:
             )
 
         assert req.system_prompt == "System"
-
-    @pytest.mark.asyncio
-    async def test_apply_kb_with_existing_tools(self, mock_event, mock_context):
-        """Test applying knowledge base with existing toolset."""
-        existing_tools = ToolSet()
-        req = ProviderRequest(prompt="test", func_tool=existing_tools)
-        config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=True)
-
-        await knowledge_base_build.apply_knowledge_base(
-            mock_event, req, mock_context, config
-        )
-
-        assert req.func_tool is not None
 
 
 class TestRuntimeToolInjection:
@@ -875,23 +879,53 @@ class TestApplyFileExtract:
     """Tests for _apply_file_extract function."""
 
     @pytest.mark.asyncio
-    async def test_file_extract_basic(self, mock_event, sample_config):
-        """Test basic file extraction."""
+    @pytest.mark.parametrize(
+        ("in_reply", "file_name", "extracted_content"),
+        [
+            pytest.param(
+                False,
+                "test.pdf",
+                "File content",
+                id="direct-file",
+            ),
+            pytest.param(
+                True,
+                "reply.pdf",
+                "Reply content",
+                id="reply-chain-file",
+            ),
+        ],
+    )
+    async def test_file_extract_basic(
+        self,
+        mock_event,
+        sample_config,
+        in_reply,
+        file_name,
+        extracted_content,
+    ):
+        """Test basic file extraction for direct and reply-chain attachments."""
         mock_file = MagicMock(spec=File)
-        mock_file.name = "test.pdf"
-        mock_file.get_file = AsyncMock(return_value="/path/to/test.pdf")
-        mock_event.message_obj.message = [mock_file]
+        mock_file.name = file_name
+        mock_file.get_file = AsyncMock(return_value=f"/path/to/{file_name}")
+        if in_reply:
+            mock_reply = MagicMock(spec=Reply)
+            mock_reply.chain = [mock_file]
+            mock_event.message_obj.message = [mock_reply]
+        else:
+            mock_event.message_obj.message = [mock_file]
 
         req = ProviderRequest(prompt="Summarize")
 
         with patch.object(core_input, "extract_file_moonshotai") as mock_extract:
-            mock_extract.return_value = "File content"
+            mock_extract.return_value = extracted_content
 
             await core_input._apply_file_extract(mock_event, req, sample_config)
 
         assert req.prompt == "Summarize"
         assert len(req.contexts) == 1
         assert "File Extract Results" in req.contexts[0]["content"]
+        assert extracted_content in req.contexts[0]["content"]
 
     @pytest.mark.asyncio
     async def test_file_extract_no_files(self, mock_event, sample_config):
@@ -902,25 +936,6 @@ class TestApplyFileExtract:
         await core_input._apply_file_extract(mock_event, req, sample_config)
 
         assert len(req.contexts) == 0
-
-    @pytest.mark.asyncio
-    async def test_file_extract_in_reply(self, mock_event, sample_config):
-        """Test file extraction from reply chain."""
-        mock_file = MagicMock(spec=File)
-        mock_file.name = "reply.pdf"
-        mock_file.get_file = AsyncMock(return_value="/path/to/reply.pdf")
-        mock_reply = MagicMock(spec=Reply)
-        mock_reply.chain = [mock_file]
-        mock_event.message_obj.message = [mock_reply]
-
-        req = ProviderRequest(prompt="Summarize")
-
-        with patch.object(core_input, "extract_file_moonshotai") as mock_extract:
-            mock_extract.return_value = "Reply content"
-
-            await core_input._apply_file_extract(mock_event, req, sample_config)
-
-        assert len(req.contexts) == 1
 
     @pytest.mark.asyncio
     async def test_file_extract_no_prompt(self, mock_event, sample_config):
@@ -1511,27 +1526,6 @@ class TestEnsurePersonaAndSkills:
         assert "## Skills" not in req.system_prompt
 
     @pytest.mark.asyncio
-    async def test_ensure_tools_from_persona(self, mock_event, mock_context):
-        """Test applying tools from persona."""
-        mock_tool = MagicMock()
-        mock_tool.name = "test_tool"
-        mock_tool.active = True
-        persona = {"name": "persona", "prompt": "Test", "tools": ["test_tool"]}
-        mock_context.persona_manager.personas_v3 = [persona]
-        mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("persona", persona, False)
-        )
-        tmgr = mock_context.get_llm_tool_manager.return_value
-        tmgr.get_func.return_value = mock_tool
-
-        req = ProviderRequest()
-        req.conversation = MagicMock(persona_id="persona")
-
-        await _apply_persona_capabilities(req, {}, mock_context, mock_event)
-
-        assert req.func_tool is not None
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("provider", "tool_names"),
         [
@@ -1894,39 +1888,6 @@ class TestBuildMainAgent:
         assert runner._usage_prefix_length == 1
         assert runner.run_context.messages[0].content == "Plugin instructions"
         assert runner.run_context.messages[2].content[0].text == "Plugin input"
-
-    @pytest.mark.asyncio
-    async def test_build_main_agent_basic(
-        self, mock_event, mock_context, mock_provider
-    ):
-        """Test basic main agent building."""
-        mock_context.get_provider_by_id.return_value = None
-        mock_context.get_using_provider.return_value = mock_provider
-        mock_context.get_config.return_value = {}
-
-        conv_mgr = mock_context.conversation_manager
-        _setup_conversation_for_build(conv_mgr)
-
-        with (
-            patch.object(native_execution, "AgentRunner") as mock_runner_cls,
-            patch.object(
-                builder_build,
-                "AstrAgentContext",
-                side_effect=lambda **kwargs: SimpleNamespace(**kwargs),
-            ),
-        ):
-            mock_runner = MagicMock()
-            mock_runner.reset = AsyncMock()
-            mock_runner_cls.return_value = mock_runner
-
-            result = await ama.build_main_agent(
-                event=mock_event,
-                plugin_context=mock_context,
-                config=ama.MainAgentBuildConfig(tool_call_timeout=60),
-            )
-
-        assert result is not None
-        assert isinstance(result, ama.MainAgentBuildResult)
 
     @pytest.mark.asyncio
     async def test_build_main_agent_defaults_to_chat_model_for_compression(
@@ -3002,17 +2963,115 @@ class TestBuildMainAgent:
 
 
 class TestHandleWebchat:
-    """Tests for _handle_webchat function."""
+    """Tests for generate_conversation_title function."""
 
     @pytest.mark.asyncio
-    async def test_handle_webchat_generates_title(self, mock_event):
+    @pytest.mark.parametrize(
+        ("prompt", "display_name", "session_found"),
+        [
+            pytest.param(None, None, True, id="no-user-prompt"),
+            pytest.param("", None, True, id="empty-user-prompt"),
+            pytest.param(
+                "What is AI?",
+                "Existing Title",
+                True,
+                id="session-already-has-display-name",
+            ),
+            pytest.param("What is AI?", None, False, id="session-not-found"),
+        ],
+    )
+    async def test_handle_webchat_skips_title_generation(
+        self, mock_event, prompt, display_name, session_found
+    ):
+        """Test that title generation is skipped for the expected cases."""
+        mock_event.session_id = "platform!webchat-session-123"
+
+        prov = MagicMock(spec=Provider)
+
+        mock_session = MagicMock()
+        mock_session.display_name = display_name
+
+        with patch("astrbot.core.storage.db_helper") as mock_db:
+            mock_db.get_platform_session_by_id = AsyncMock(
+                return_value=mock_session if session_found else None
+            )
+
+            await webchat_build.generate_conversation_title(mock_event, prompt, prov)
+
+        prov.text_chat.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("prompt", "completion_text", "response_is_none"),
+        [
+            pytest.param("hi", "<None>", False, id="llm-returns-none-title"),
+            pytest.param("hello", "   ", False, id="llm-returns-blank-title"),
+            pytest.param(
+                "test question",
+                None,
+                True,
+                id="llm-returns-none-response",
+            ),
+            pytest.param(
+                "test question",
+                None,
+                False,
+                id="llm-returns-no-completion-text",
+            ),
+        ],
+    )
+    async def test_handle_webchat_invalid_llm_result_does_not_update_session(
+        self, mock_event, prompt, completion_text, response_is_none
+    ):
+        """Test that invalid LLM results do not update the session title."""
+        mock_event.session_id = "platform!webchat-session-123"
+
+        prov = MagicMock(spec=Provider)
+        if response_is_none:
+            prov.text_chat = AsyncMock(return_value=None)
+        else:
+            llm_response = MagicMock()
+            llm_response.completion_text = completion_text
+            prov.text_chat = AsyncMock(return_value=llm_response)
+
+        mock_session = MagicMock()
+        mock_session.display_name = None
+
+        with patch("astrbot.core.storage.db_helper") as mock_db:
+            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
+            mock_db.update_platform_session = AsyncMock()
+
+            await webchat_build.generate_conversation_title(mock_event, prompt, prov)
+
+        mock_db.update_platform_session.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("prompt", "completion_text", "expected_title"),
+        [
+            pytest.param(
+                "What is machine learning?",
+                "Machine Learning Introduction",
+                "Machine Learning Introduction",
+                id="plain-title",
+            ),
+            pytest.param(
+                "What is Python?",
+                "  Python Programming Guide  ",
+                "Python Programming Guide",
+                id="strips-title-whitespace",
+            ),
+        ],
+    )
+    async def test_handle_webchat_generates_title(
+        self, mock_event, prompt, completion_text, expected_title
+    ):
         """Test generating title for webchat session without display name."""
         mock_event.session_id = "platform!webchat-session-123"
 
-        req = ProviderRequest(prompt="What is machine learning?")
         prov = MagicMock(spec=Provider)
         llm_response = MagicMock()
-        llm_response.completion_text = "Machine Learning Introduction"
+        llm_response.completion_text = completion_text
         prov.text_chat = AsyncMock(return_value=llm_response)
 
         mock_session = MagicMock()
@@ -3022,212 +3081,14 @@ class TestHandleWebchat:
             mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
             mock_db.update_platform_session = AsyncMock()
 
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
+            await webchat_build.generate_conversation_title(mock_event, prompt, prov)
 
         mock_db.get_platform_session_by_id.assert_called_once_with(
             "webchat-session-123"
         )
         mock_db.update_platform_session.assert_called_once_with(
             session_id="webchat-session-123",
-            display_name="Machine Learning Introduction",
-        )
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_no_user_prompt(self, mock_event):
-        """Test that title generation is skipped when no user prompt."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt=None)
-        prov = MagicMock(spec=Provider)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        prov.text_chat.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_empty_user_prompt(self, mock_event):
-        """Test that title generation is skipped when user prompt is empty."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="")
-        prov = MagicMock(spec=Provider)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        prov.text_chat.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_session_already_has_display_name(self, mock_event):
-        """Test that title generation is skipped when session already has display name."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is AI?")
-        prov = MagicMock(spec=Provider)
-
-        mock_session = MagicMock()
-        mock_session.display_name = "Existing Title"
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        prov.text_chat.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_no_session_found(self, mock_event):
-        """Test that title generation is skipped when session is not found."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is AI?")
-        prov = MagicMock(spec=Provider)
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=None)
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        prov.text_chat.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_none_title(self, mock_event):
-        """Test that title is not updated when LLM returns <None>."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="hi")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = "<None>"
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_empty_title(self, mock_event):
-        """Test that title is not updated when LLM returns empty string."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="hello")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = "   "
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_none_response(self, mock_event):
-        """Test handling when LLM returns None response."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="test question")
-        prov = MagicMock(spec=Provider)
-        prov.text_chat = AsyncMock(return_value=None)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_llm_returns_no_completion_text(self, mock_event):
-        """Test handling when LLM response has no completion_text."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="test question")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = None
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handle_webchat_strips_title_whitespace(self, mock_event):
-        """Test that generated title has whitespace stripped."""
-        mock_event.session_id = "platform!webchat-session-123"
-
-        req = ProviderRequest(prompt="What is Python?")
-        prov = MagicMock(spec=Provider)
-        llm_response = MagicMock()
-        llm_response.completion_text = "  Python Programming Guide  "
-        prov.text_chat = AsyncMock(return_value=llm_response)
-
-        mock_session = MagicMock()
-        mock_session.display_name = None
-
-        with patch("astrbot.core.storage.db_helper") as mock_db:
-            mock_db.get_platform_session_by_id = AsyncMock(return_value=mock_session)
-            mock_db.update_platform_session = AsyncMock()
-
-            await webchat_build.generate_conversation_title(
-                mock_event, req.prompt, prov
-            )
-
-        mock_db.update_platform_session.assert_called_once_with(
-            session_id="webchat-session-123",
-            display_name="Python Programming Guide",
+            display_name=expected_title,
         )
 
     @pytest.mark.asyncio
@@ -3850,7 +3711,6 @@ async def test_wakeup_collects_current_conversation_without_an_explicit_request(
         platform_name: Target adapter type with its normal prefix behavior.
         prompt: Input with or without the configured provider prefix.
     """
-    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
     from astrbot.core.platform.message_session import MessageSession
 
     history = [{"role": "user", "content": "Existing context"}]

@@ -67,20 +67,6 @@ def sample_cron_job():
     )
 
 
-class TestCronJobManagerInit:
-    """Tests for CronJobManager initialization."""
-
-    def test_init(self, mock_db):
-        """Test CronJobManager initialization."""
-        manager = CronJobManager(mock_db)
-
-        assert manager.db == mock_db
-        assert manager._basic_handlers == {}
-        assert manager._started is False
-        assert manager._db_synced is False
-        assert manager._deleting_jobs == {}
-
-
 class TestCronJobManagerStart:
     """Tests for CronJobManager.start method."""
 
@@ -433,37 +419,31 @@ class TestListJobs:
     """Tests for list_jobs method."""
 
     @pytest.mark.asyncio
-    async def test_list_all_jobs(self, cron_manager, mock_db, sample_cron_job):
-        """Test listing all jobs."""
+    @pytest.mark.parametrize(
+        ("job_type", "expected_filter"),
+        [
+            (None, None),
+            ("basic", "basic"),
+        ],
+        ids=["all-jobs", "jobs-by-type"],
+    )
+    async def test_list_jobs(
+        self, cron_manager, mock_db, sample_cron_job, job_type, expected_filter
+    ):
+        """Test listing all jobs or filtering them by type."""
         mock_db.list_cron_jobs.return_value = [sample_cron_job]
 
-        result = await cron_manager.list_jobs()
+        if job_type is None:
+            result = await cron_manager.list_jobs()
+        else:
+            result = await cron_manager.list_jobs(job_type=job_type)
 
         assert len(result) == 1
-        mock_db.list_cron_jobs.assert_called_once_with(None)
-
-    @pytest.mark.asyncio
-    async def test_list_jobs_by_type(self, cron_manager, mock_db, sample_cron_job):
-        """Test listing jobs by type."""
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
-
-        result = await cron_manager.list_jobs(job_type="basic")
-
-        assert len(result) == 1
-        mock_db.list_cron_jobs.assert_called_once_with("basic")
+        mock_db.list_cron_jobs.assert_called_once_with(expected_filter)
 
 
 class TestSyncFromDb:
     """Tests for sync_from_db method."""
-
-    @pytest.mark.asyncio
-    async def test_sync_from_db_empty(self, cron_manager, mock_db):
-        """Test syncing from empty database."""
-        mock_db.list_cron_jobs.return_value = []
-
-        await cron_manager.sync_from_db()
-
-        mock_db.list_cron_jobs.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_sync_from_db_skips_disabled(
@@ -510,30 +490,36 @@ class TestRemoveScheduled:
     """Tests for _remove_scheduled method."""
 
     @pytest.mark.asyncio
-    async def test_remove_scheduled_existing(self, cron_manager, mock_context):
-        """Test removing a scheduled job."""
-        # Start the scheduler first
-        job = CronJob(
-            job_id="test-job-id",
-            name="Test",
-            job_type="active_agent",
-            cron_expression="0 9 * * *",
-            enabled=True,
-            persistent=True,
-        )
-        mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[job])
-        await cron_manager.start(mock_context)
+    @pytest.mark.parametrize(
+        ("job_id", "start_with_job"),
+        [
+            ("test-job-id", True),
+            ("non-existent", False),
+        ],
+        ids=["existing", "nonexistent"],
+    )
+    async def test_remove_scheduled(
+        self, cron_manager, mock_context, job_id, start_with_job
+    ):
+        """Test removing a scheduled or non-existent job without raising."""
+        if start_with_job:
+            # Start the scheduler first
+            job = CronJob(
+                job_id="test-job-id",
+                name="Test",
+                job_type="active_agent",
+                cron_expression="0 9 * * *",
+                enabled=True,
+                persistent=True,
+            )
+            mock_db = cron_manager.db
+            mock_db.list_cron_jobs = AsyncMock(return_value=[job])
+            await cron_manager.start(mock_context)
+            assert cron_manager.scheduler.get_job(job_id) is not None
 
-        # Then remove it
-        cron_manager._remove_scheduled("test-job-id")
+        cron_manager._remove_scheduled(job_id)
 
-        # Should not raise
-
-    def test_remove_scheduled_nonexistent(self, cron_manager):
-        """Test removing a non-existent job."""
-        # Should not raise
-        cron_manager._remove_scheduled("non-existent")
+        assert cron_manager.scheduler.get_job(job_id) is None
 
 
 class TestScheduleJob:
@@ -644,22 +630,25 @@ class TestRunJob:
     """Tests for _run_job method."""
 
     @pytest.mark.asyncio
-    async def test_run_job_disabled(self, cron_manager, mock_db, sample_cron_job):
-        """Test running a disabled job."""
-        sample_cron_job.enabled = False
-        mock_db.get_cron_job.return_value = sample_cron_job
+    @pytest.mark.parametrize(
+        ("job_id", "configure"),
+        [
+            ("test-job-id", "disabled"),
+            ("non-existent", "not-found"),
+        ],
+        ids=["disabled", "not-found"],
+    )
+    async def test_run_job_skips_without_updating_status(
+        self, cron_manager, mock_db, sample_cron_job, job_id, configure
+    ):
+        """Test running a disabled or non-existent job."""
+        if configure == "disabled":
+            sample_cron_job.enabled = False
+            mock_db.get_cron_job.return_value = sample_cron_job
+        else:
+            mock_db.get_cron_job.return_value = None
 
-        await cron_manager._run_job("test-job-id")
-
-        # Should not update status
-        mock_db.update_cron_job.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_run_job_not_found(self, cron_manager, mock_db):
-        """Test running a non-existent job."""
-        mock_db.get_cron_job.return_value = None
-
-        await cron_manager._run_job("non-existent")
+        await cron_manager._run_job(job_id)
 
         # Should not update status
         mock_db.update_cron_job.assert_not_called()

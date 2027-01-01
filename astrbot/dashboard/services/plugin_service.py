@@ -37,7 +37,8 @@ from astrbot.core.star.plugin_installation import (
     PendingPluginInstall,
     PluginInstallError,
 )
-from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.sdk_plugin_metadata import read_sdk_manifest
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.star.star_manager import (
     PluginDependencyError,
@@ -319,6 +320,42 @@ class PluginService:
                 continue
 
             logo_url = await self.resolve_plugin_logo_url(plugin, logo_token_resolver)
+            capabilities: list[dict] = []
+            metadata_dir = self.resolve_plugin_metadata_dir(plugin)
+            if (
+                plugin.runtime_kind is PluginRuntimeKind.SDK
+                and not plugin._external
+                and metadata_dir is not None
+            ):
+                from astrbot_plugin.errors import InvalidPluginMetadata
+
+                from astrbot.core.star.sdk_bridge.policy import preview_capabilities
+
+                try:
+                    declaration = read_sdk_manifest(metadata_dir)
+                    if declaration is None:
+                        logger.warning(
+                            "SDK manifest is missing or invalid for plugin %s",
+                            plugin.name,
+                        )
+                    else:
+                        capabilities = preview_capabilities(
+                            plugin,
+                            declaration,
+                            Path(self.plugin_manager.plugin_config_path),
+                        )
+                except (
+                    InvalidPluginMetadata,
+                    AttributeError,
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                ) as exc:
+                    logger.warning(
+                        "Failed to preview SDK permissions for %s: %s",
+                        plugin.name,
+                        exc,
+                    )
             return {
                 **self.serialize_plugin_base(
                     plugin,
@@ -329,6 +366,7 @@ class PluginService:
                         install_sources,
                     ),
                 ),
+                "capabilities": capabilities,
                 "components": await self.get_plugin_components_info(
                     plugin,
                     serialize_pages,
@@ -1269,10 +1307,7 @@ class PluginService:
         else:
             cache_file = os.path.join(data_dir, "plugins.json")
             md5_url = PLUGIN_DEFAULT_REGISTRY_URL.removesuffix(".json") + "-md5.json"
-            urls = [
-                PLUGIN_DEFAULT_REGISTRY_URL,
-                "https://github.com/AstrBotDevs/AstrBot_Plugins_Collection/raw/refs/heads/main/plugin_cache_original.json",
-            ]
+            urls = [PLUGIN_DEFAULT_REGISTRY_URL]
         return RegistrySource(urls=urls, cache_file=cache_file, md5_url=md5_url)
 
     @staticmethod

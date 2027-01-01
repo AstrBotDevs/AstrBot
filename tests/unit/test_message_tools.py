@@ -639,6 +639,45 @@ async def test_send_message_local_runtime_skips_sandbox_file_probe(
 
 
 @pytest.mark.asyncio
+async def test_send_message_none_runtime_enforces_local_permissions_without_booter(
+    tmp_path, monkeypatch
+):
+    """Default runtime='none' must raise PermissionError / FileNotFoundError instead of querying a disabled booter."""
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    allowed = temp_root / "allowed.png"
+    allowed.write_bytes(b"ok")
+    secret = tmp_path / "host-secret.png"
+    secret.write_bytes(b"secret")
+
+    async def mock_get_booter(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError("runtime='none' must not query a sandbox booter")
+
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
+        lambda: str(temp_root),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_booter",
+        mock_get_booter,
+    )
+
+    tool = SendMessageToUserTool()
+    ctx = _make_context(role="admin", runtime="none")
+
+    resolved, downloaded = await tool._resolve_path_from_sandbox(ctx, str(allowed))
+    assert resolved == str(allowed.resolve())
+    assert downloaded is False
+
+    with pytest.raises(PermissionError):
+        await tool._resolve_path_from_sandbox(ctx, str(secret))
+
+    with pytest.raises(FileNotFoundError):
+        await tool._resolve_path_from_sandbox(ctx, str(tmp_path / "missing.png"))
+
+
+@pytest.mark.asyncio
 async def test_member_cannot_send_to_other_session_when_sandbox_admin_off():
     tool = SendMessageToUserTool()
     ctx = _make_context(role="member", require_admin=False)

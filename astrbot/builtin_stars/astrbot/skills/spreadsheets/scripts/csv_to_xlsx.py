@@ -8,6 +8,7 @@ import csv
 import re
 import unicodedata
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import chardet
@@ -65,6 +66,14 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
         if len(unsigned) == 1 or not unsigned.startswith("0"):
             return int(stripped)
     if _FLOAT_RE.fullmatch(stripped) and any(char in stripped for char in ".eE"):
+        # Check the integer part before float() rounds IDs written with a
+        # decimal point or exponent, e.g. 1234567890123456.0 or 1.234567890123456e15.
+        try:
+            number = Decimal(stripped)
+        except InvalidOperation:
+            return stripped
+        if number.copy_abs() >= 10**_MAX_INTEGER_DIGITS:
+            return stripped
         return float(stripped)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", stripped):
         try:
@@ -73,7 +82,9 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
             pass
     if "T" in stripped:
         try:
-            return datetime.fromisoformat(stripped.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(stripped)
+            # Excel cannot store time zones. Keep the original offset in text.
+            return parsed if parsed.tzinfo is None else value
         except ValueError:
             pass
     return value

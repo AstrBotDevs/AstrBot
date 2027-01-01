@@ -6,5 +6,5 @@ lastUpdated: false
 ---
 
 ::: warning This guide has moved
-Continue with the [AstrBot Plugin Development Guide](./plugin-new.md).
+Continue with the [AstrBot Plugin Development Guide](./introduction.md).
 :::

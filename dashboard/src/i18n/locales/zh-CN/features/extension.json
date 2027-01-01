@@ -105,12 +105,20 @@
     "noPluginsDesc": "尝试安装插件或调整搜索条件"
   },
   "detail": {
-    "contents": "插件行为",
+    "contents": "行为",
     "noContents": "暂无行为",
     "notFound": "未找到该插件",
     "backToInstalled": "返回已安装",
     "backToMarket": "返回插件市场",
     "overview": "简介",
+    "permissions": {
+      "title": "权限",
+      "required": "必需",
+      "granted": "已授权",
+      "notGranted": "未授权",
+      "requiredDenied": "缺少此必需权限，相关功能不可用。",
+      "noTargets": "当前未配置允许的目标。"
+    },
     "documentUnavailable": "文档加载失败。",
     "retry": "重试",
     "changelogTitle": "更新日志",
