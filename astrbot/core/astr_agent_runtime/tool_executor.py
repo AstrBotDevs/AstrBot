@@ -360,9 +360,23 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
         run_context: ContextWrapper[AstrAgentContext],
         tools: list[str | FunctionTool] | None,
     ) -> ToolSet | None:
+        if tools == []:
+            return None
+
+        ctx = run_context.context.context
+        event = run_context.context.event
+        cfg = ctx.get_config(umo=event.unified_msg_origin)
+        provider_settings = cfg.get("provider_settings", {})
+        runtime = str(provider_settings.get("computer_use_runtime", "none"))
+        runtime_computer_tools = cls._get_runtime_computer_tools(
+            runtime,
+            provider_settings.get("sandbox", {}).get("booter"),
+        )
+
         toolset = ToolSet()
         if tools is not None:
             available_tools = run_context.tools
+            unavailable_names: list[str] = []
             for tool in tools:
                 if isinstance(tool, str):
                     resolved = (
@@ -370,25 +384,34 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                     )
                     if resolved is not None and resolved.active:
                         toolset.add_tool(resolved)
+                    else:
+                        unavailable_names.append(tool)
                 elif isinstance(tool, FunctionTool):
                     toolset.add_tool(tool)
+            if unavailable_names:
+                logger.warning(
+                    "Subagent requested unavailable or inactive tools: %s",
+                    ", ".join(unavailable_names),
+                )
+
+            # Persona selections filter plugins and MCP tools. Inherit only
+            # active runtime instances already available to the parent.
+            if available_tools:
+                for name, runtime_tool in runtime_computer_tools.items():
+                    candidate = available_tools.get_tool(name)
+                    if (
+                        isinstance(candidate, type(runtime_tool))
+                        and candidate.active
+                        and toolset.get_tool(name) is None
+                    ):
+                        toolset.add_tool(candidate)
             return None if toolset.empty() else toolset
 
-        ctx = run_context.context.context
-        event = run_context.context.event
-        cfg = ctx.get_config(umo=event.unified_msg_origin)
-        provider_settings = cfg.get("provider_settings", {})
-        runtime = str(provider_settings.get("computer_use_runtime", "none"))
         tool_mgr = (
             ctx.get_llm_tool_manager()
             if hasattr(ctx, "get_llm_tool_manager")
             else llm_tools
         )
-        runtime_computer_tools = cls._get_runtime_computer_tools(
-            runtime,
-            provider_settings.get("sandbox", {}).get("booter"),
-        )
-
         # Keep persona semantics aligned with the main agent: tools=None means
         # "all tools", including runtime computer-use tools.
         handoff_names = {
