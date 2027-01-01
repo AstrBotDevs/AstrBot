@@ -19,7 +19,13 @@ _LINE_BREAK = re.compile(r"\r\n|[" + _LINE_ENDINGS + "]")
 _BLOCK_WHITESPACE = " \t" + _LINE_ENDINGS
 _INDENTED_CODE = re.compile(r" {4}| {0,3}\t")
 _QUOTE_MARKER = re.compile(r" {0,3}>[ \t]?")
-_LIST_MARKER = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )|[ \t])")
+# Consume normal marker padding, including mixed spaces and tabs.  Treating
+# only the first space as padding makes ``-  >`` and ``-\t>`` leave a different
+# container from their indented quoted continuation lines.  Keep the original
+# four-space maximum for a plain space run so indented code remains excluded.
+_LIST_MARKER = re.compile(
+    r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?:\t[ \t]*)?(?! )|[ \t])"
+)
 _ATX_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 _SECTION_HEADING = re.compile(r" {0,3}(#{1,6})(?!#)[ \t]*(.+)")
 # Setext heading underlines and thematic breaks end inline parsing.
@@ -98,13 +104,26 @@ def _strip_quotes(
     """Leave quotes inside a list for after its continuation indent is removed."""
     depth = end = 0
     while match := _QUOTE_MARKER.match(line, end):
-        if (
-            list_indent
-            and depth == outer_depth
-            and line.startswith(" " * list_indent, end)
-        ):
-            break
+        if list_indent and depth == outer_depth:
+            padding_end = end
+            while padding_end < len(line) and line[padding_end] in " \t":
+                padding_end += 1
+            padding = line[end:padding_end]
+            if len(padding.expandtabs(4)) >= list_indent:
+                break
         end = match.end()
+        # A tab after a quote marker is commonly used as its spacing in a
+        # list continuation.  Consume adjacent tabs for recognition while
+        # leaving the source line unchanged.  Spaces remain governed by the
+        # one-space marker rule so four-space indented code stays excluded.
+        if list_indent and end < len(line) and line[end] == "\t":
+            tab_end = end
+            while tab_end < len(line) and line[tab_end] in " \t":
+                tab_end += 1
+            # Tabs before another quote marker are indentation, not spacing
+            # after the quote just consumed.
+            if tab_end == len(line) or line[tab_end] != ">":
+                end = tab_end
         depth += 1
     return line[end:], depth
 
@@ -782,7 +801,9 @@ class MarkdownChunker(BaseChunker):
                     list_indents.pop()
                     new_block = True
                 if list_indents[-1]:
-                    line, inner_depth = _strip_quotes(line[list_indents[-1] :])
+                    line, inner_depth = _strip_quotes(
+                        line[list_indents[-1] :], list_indent=list_indents[-1]
+                    )
 
             # A deeper quote marker inside literal content is just text.
             if (open_fence or html_end) and (
@@ -831,7 +852,9 @@ class MarkdownChunker(BaseChunker):
                         indent += -indent % 4
                     list_indents.append(indent)
                     marker = _LIST_MARKER.match(line, marker_end)
-                line, list_quote_depth = _strip_quotes(line[marker_end:])
+                line, list_quote_depth = _strip_quotes(
+                    line[marker_end:], list_indent=list_indents[-1]
+                )
                 new_block = True
                 in_paragraph = False
 

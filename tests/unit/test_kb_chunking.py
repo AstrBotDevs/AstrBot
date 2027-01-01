@@ -655,6 +655,109 @@ async def test_markdown_chunker_keeps_blockquoted_table_rows_with_header() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("header_marker", "continuation_marker"),
+    [
+        ("-  > ", "   > "),
+        ("-\t>\t", "\t>\t"),
+        ("- \t> \t", "\t> \t"),
+        ("> 10.\t> \t", ">     > \t"),
+        ("> > 1.\t>\t", "> >     >\t"),
+        ("> > > 10)\t>", "> > >     >"),
+    ],
+)
+async def test_markdown_chunker_keeps_list_nested_quote_table_rows_with_spacing_variants(
+    header_marker: str, continuation_marker: str
+) -> None:
+    header = f"{header_marker}| A | B |"
+    separator = f"{continuation_marker}| --- | --- |"
+    rows = [
+        f"{continuation_marker}| {index} | {'x' * 20} |"
+        for index in range(6)
+    ]
+
+    chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(
+        "\n".join([header, separator, *rows])
+    )
+
+    assert len(chunks) > 1
+    actual_rows = []
+    for chunk in chunks:
+        lines = chunk.splitlines()
+        assert lines[:2] == [header, separator]
+        assert len(lines) > 2
+        actual_rows.extend(lines[2:])
+    assert actual_rows == rows
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_excludes_indented_code_for_nested_quote_lookalike() -> None:
+    doc = (
+        "    - > | A | B |\n"
+        "      > | --- | --- |\n"
+        "      > | 1 | xxxxxxxxxxxxxxxxxxxx |\n"
+        "      > | 2 | yyyyyyyyyyyyyyyyyyyy |"
+    )
+
+    assert not list(MarkdownChunker()._find_table_ranges(doc))
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_rejects_heading_inside_list_nested_quote_table_candidate() -> None:
+    doc = (
+        "- > # A | B |\n"
+        "  > --- | --- |\n"
+        "  > | 1 | xxxxxxxxxxxxxxxxxxxx |\n"
+        "  > | 2 | yyyyyyyyyyyyyyyyyyyy |"
+    )
+
+    chunks = await MarkdownChunker(chunk_size=48, chunk_overlap=0).chunk(doc)
+
+    assert chunks == await RecursiveCharacterChunker(
+        chunk_size=48, chunk_overlap=0
+    ).chunk(doc)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "| A | B |\n| --- | --- |",
+        "| A | B |\n| --- | --- |\n\nFollowing prose",
+        "| A | B |\n| --- | :--x: |\n| 1 | x |",
+        "| A | B |\n| --- |\n| 1 | x |",
+        "| A | B |\n| 1 | x |\n| 2 | y |",
+        "| A | B |\n\n| --- | --- |\n| 1 | x |",
+        "- > | A | B |\n  > | --- | :--x: |\n  > | 1 | x |",
+    ],
+)
+async def test_markdown_chunker_keeps_empty_and_malformed_tables_as_prose(
+    doc: str,
+) -> None:
+    chunker = MarkdownChunker(chunk_size=48, chunk_overlap=0)
+
+    assert not list(chunker._find_table_ranges(doc))
+    assert await chunker.chunk(doc) == await RecursiveCharacterChunker(
+        chunk_size=48, chunk_overlap=0
+    ).chunk(doc)
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_repeats_header_for_table_with_empty_header_cell() -> None:
+    header = "||"
+    separator = "| --- |"
+    rows = ["| 1 | xxxxxxxxxx |", "| 2 | yyyyyyyyyy |"]
+    doc = "\n".join([header, separator, *rows])
+
+    chunks = await MarkdownChunker(chunk_size=24, chunk_overlap=0).chunk(doc)
+
+    assert chunks == [
+        f"{header}\n{separator}\n{rows[0]}",
+        f"{header}\n{separator}\n{rows[1]}",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("marker", "indent"),
     [
         ("- ", "  "),
