@@ -8,13 +8,20 @@
 <!-- #region create -->
 ## 创建插件 {#create}
 
-接下来，我们会在本地 AstrBot 项目的 `data/plugins/` 目录中创建和调试插件。
+本地已有 AstrBot 源码时，**无需重新克隆**。请在 AstrBot 项目根目录打开终端。这里应该能看到 `main.py` 和 `pyproject.toml`。
 
-请先安装 Git、Python 3.12 或更高版本和 uv。我们先把 AstrBot 克隆到本地，再为插件创建一个目录。如果你已经有了 AstrBot 的源码，在项目根目录下执行最后一条命令就可以了。
+::: details 还没有 AstrBot 源码？展开查看克隆命令
+安装 Git 后，进入你想存放项目的目录，执行以下命令下载源码并进入项目根目录。
 
 ```sh
 git clone https://github.com/AstrBotDevs/AstrBot
 cd AstrBot
+```
+:::
+
+从项目根目录运行以下命令，创建插件目录。
+
+```sh
 mkdir -p data/plugins/astrbot_plugin_hello
 ```
 <!-- #endregion create -->
@@ -32,7 +39,7 @@ AstrBot/data/plugins/astrbot_plugin_hello/
 <!-- #region run -->
 ## 运行和调试 {#run}
 
-回到 AstrBot 项目根目录，按[源码部署指南](../../deploy/astrbot/cli.md)启动 AstrBot。首次运行可使用以下命令。
+本地调试需要 Python 3.12 或更高版本和 uv。准备好环境后，回到 AstrBot 项目根目录，[安装依赖并启动 AstrBot](../../deploy/astrbot/cli.md#安装依赖并运行)。
 
 ```sh
 uv sync

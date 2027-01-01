@@ -8,13 +8,20 @@ Welcome to the AstrBot Plugin Development Guide! We'll walk you through building
 <!-- #region create -->
 ## Create a plugin {#create}
 
-You'll create and test the plugin under `data/plugins/` in a local AstrBot checkout.
+If you already have the AstrBot source, **skip the clone step**. Open a terminal in the AstrBot project root. You should see both `main.py` and `pyproject.toml` there.
 
-Prepare Git, Python 3.12 or later and uv. If you already have the AstrBot source, just create the plugin directory in the project root.
+::: details Need the AstrBot source? Expand for clone instructions
+Install Git, then open a terminal where you want to keep the project. Run these commands to download the source and enter the project root.
 
 ```sh
 git clone https://github.com/AstrBotDevs/AstrBot
 cd AstrBot
+```
+:::
+
+From the project root, create the plugin directory under `data/plugins/`.
+
+```sh
 mkdir -p data/plugins/astrbot_plugin_hello
 ```
 <!-- #endregion create -->
@@ -32,7 +39,7 @@ AstrBot/data/plugins/astrbot_plugin_hello/
 <!-- #region run -->
 ## Run and debug {#run}
 
-Return to the AstrBot project root and follow the [source installation guide](../../deploy/astrbot/cli.md). For the first run, use the following commands.
+Local testing requires Python 3.12 or later and uv. From the AstrBot project root, [install the dependencies and start AstrBot](../../deploy/astrbot/cli.md#install-dependencies-and-run).
 
 ```sh
 uv sync
