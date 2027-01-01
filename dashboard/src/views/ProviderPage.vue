@@ -441,7 +441,9 @@ const legacyConfigSchema = computed(() => {
   }
   const isDecisionProvider = decisionProviderTypes.has(providerType)
   const speechHintKey = speechHintKeys[providerType]
-  if (!isDecisionProvider && !speechHintKey) return schema
+  const hideDefaultModelHint =
+    isDecisionProvider || providerType === 'openai_realtime_tts_api'
+  if (!hideDefaultModelHint && !speechHintKey) return schema
 
   const items = schema.provider?.items
   if (!items) return schema
@@ -454,10 +456,12 @@ const legacyConfigSchema = computed(() => {
     for (const field of ['total_timeout', 'max_concurrency']) {
       if (items[field]) delete items[field].condition
     }
-    if (items.model) delete items.model.hint
     if (items.custom_headers) {
       items.custom_headers.hint = tm('providers.decisionHints.customHeaders')
     }
+  }
+  if (hideDefaultModelHint && items.model) {
+    delete items.model.hint
   }
   if (speechHintKey && items.api_base) {
     items.api_base.hint = tm(`providers.${speechHintKey}.apiBase`)
