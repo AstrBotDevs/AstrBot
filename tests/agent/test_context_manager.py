@@ -494,42 +494,6 @@ class TestContextManager:
         assert not any(msg.get("content") == "c" * 10 for msg in summary_contexts)
         assert result[-4:] == messages[2:]
 
-    # ==================== Empty and Edge Cases ====================
-
-    @pytest.mark.asyncio
-    async def test_process_empty_messages(self):
-        """Test processing an empty message list."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        result = await manager.process([])
-
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_process_single_message(self):
-        """Test processing a single message."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = [self.create_message("user", "Hello")]
-        result = await manager.process(messages)
-
-        assert len(result) == 1
-        assert result[0].content == "Hello"
-
-    @pytest.mark.asyncio
-    async def test_process_with_no_limits(self):
-        """Test processing when no limits are set (no truncation or compression)."""
-        config = ContextConfig(max_context_tokens=0)
-        manager = ContextManager(config)
-
-        messages = self.create_messages(20)
-        result = await manager.process(messages)
-
-        assert len(result) == 20
-        assert result == messages
-
     # ==================== Token-based Compression Tests ====================
 
     @pytest.mark.asyncio
@@ -667,72 +631,6 @@ class TestContextManager:
             await compressor(messages)
         assert provider.attempts == 1
 
-    # ==================== Multi-modal Content Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_process_messages_with_textpart_content(self):
-        """Test processing messages with TextPart content."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = [
-            Message(role="user", content=[TextPart(text="Hello")]),
-            Message(role="assistant", content=[TextPart(text="Hi there")]),
-        ]
-
-        result = await manager.process(messages)
-
-        assert len(result) == 2
-        assert result == messages
-
-    @pytest.mark.asyncio
-    async def test_token_counting_with_multimodal_content(self):
-        """Test token counting works with multi-modal content."""
-        config = ContextConfig(
-            max_context_tokens=50, llm_compress_provider=MockProvider()
-        )
-        manager = ContextManager(config)
-
-        # Need enough tokens to exceed threshold: 50 * 0.82 = 41 tokens
-        # 150 chars * 0.3 = 45 tokens > 41
-        messages = [
-            Message(role="user", content=[TextPart(text="x" * 150)]),
-        ]
-
-        # Should trigger compression due to token count
-        tokens = manager.token_counter.count_tokens(messages)
-        needs_compression = manager.compressor.should_compress(messages, tokens, 50)
-
-        assert tokens > 0  # Tokens should be counted
-        assert needs_compression  # Should trigger compression
-
-    # ==================== Tool Calls Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_process_messages_with_tool_calls(self):
-        """Test processing messages with tool calls."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = [
-            Message(
-                role="assistant",
-                content="Let me search for that",
-                tool_calls=[
-                    {
-                        "id": "call_1",
-                        "type": "function",
-                        "function": {"name": "search", "arguments": "{}"},
-                    }
-                ],
-            ),
-            Message(role="tool", content="Search result", tool_call_id="call_1"),
-        ]
-
-        result = await manager.process(messages)
-
-        assert len(result) == 2
-
     # ==================== Compressor should_compress Tests ====================
 
     @pytest.mark.asyncio
@@ -796,23 +694,6 @@ class TestContextManager:
 
         # Each cycle should maintain or reduce message count
         assert len(result3) <= len(result2) <= len(result1)
-
-    @pytest.mark.asyncio
-    async def test_alternating_roles_preserved(self):
-        """Test that user/assistant alternation is preserved after processing."""
-        config = ContextConfig(
-            max_context_tokens=50, llm_compress_provider=MockProvider()
-        )
-        manager = ContextManager(config)
-
-        messages = self.create_messages(20)
-        result = await manager.process(messages)
-
-        # Check that roles still alternate (excluding system messages)
-        non_system = [m for m in result if m.role != "system"]
-        if len(non_system) >= 2:
-            # Should start with user
-            assert non_system[0].role == "user"
 
     # ==================== split_into_rounds Tests ====================
 

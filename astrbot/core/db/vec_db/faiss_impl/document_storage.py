@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -281,10 +282,11 @@ class DocumentStorage:
                     text(f"json_extract(metadata, '$.{key}') = :filter_{key}"),
                 ).params(**{f"filter_{key}": val})
 
-            if ids is not None and len(ids) > 0:
+            if ids is not None:
                 valid_ids = [int(i) for i in ids if i != -1]
-                if valid_ids:
-                    query = query.where(col(Document.id).in_(valid_ids))
+                if not valid_ids:
+                    return []
+                query = query.where(col(Document.id).in_(valid_ids))
 
             if limit is not None:
                 query = query.limit(limit)
@@ -505,30 +507,34 @@ class DocumentStorage:
 
     async def ensure_fts_index(self) -> bool:
         """Ensure the FTS5 sparse index exists and matches the documents table."""
-        if not self.fts5_available:
-            return False
-        if self._fts_index_ready:
-            return True
+        async with self._fts_snapshot() as session:
+            return session is not None
 
-        assert self.engine is not None, "Database connection is not initialized."
+    @asynccontextmanager
+    async def _fts_snapshot(self) -> AsyncIterator[AsyncSession | None]:
+        """Read the dirty marker and MATCH results from one SQLite snapshot."""
+        for attempt in range(2):
+            if not self.fts5_available:
+                break
+            async with self.get_session() as session:
+                # SQLite's legacy transaction mode does not BEGIN for SELECT.
+                # A concurrent edit can skip an FTS write without changing counts.
+                await session.execute(text("BEGIN"))
+                if await session.get(PendingFTSRebuild, 1) is None:
+                    if not self._fts_index_ready:
+                        doc_count = await self._count_documents_in_session(session)
+                        fts_count = await self._count_fts_rows(session)
+                        self._fts_index_ready = doc_count == fts_count
+                    if self._fts_index_ready:
+                        yield session
+                        return
 
-        async with self.get_session() as session:
-            doc_count = await self._count_documents_in_session(session)
-            fts_count = await self._count_fts_rows(session)
-            # Editing text can leave stale tokens without changing either count.
-            if (
-                doc_count == fts_count
-                and await session.get(PendingFTSRebuild, 1) is None
-            ):
-                self._fts_index_ready = True
-                return True
-
-        logger.info(
-            f"Rebuilding FTS5 sparse index for {self.db_path}: "
-            f"documents={doc_count}, fts_rows={fts_count}",
-        )
-        await self.rebuild_fts_index()
-        return self.fts5_available
+            # Release the reader before rebuilding. Fall back to BM25 if a
+            # second missed write races the rebuild.
+            if attempt == 0:
+                logger.info(f"Rebuilding FTS5 sparse index for {self.db_path}")
+                await self.rebuild_fts_index()
+        yield None
 
     async def rebuild_fts_index(self) -> None:
         """Rebuild the contentless FTS5 sparse index from documents."""
@@ -581,15 +587,17 @@ class DocumentStorage:
         """
         if limit <= 0:
             return []
-        if not await self.ensure_fts_index():
+        if not self.fts5_available:
             return None
 
         match_query = build_fts5_or_query(query_tokens)
         if not match_query:
             return []
 
-        async with self.get_session() as session:
-            try:
+        try:
+            async with self._fts_snapshot() as session:
+                if session is None:
+                    return None
                 result = await session.execute(
                     text(
                         f"""
@@ -610,27 +618,27 @@ class DocumentStorage:
                     ),
                     {"query": match_query, "limit": int(limit)},
                 )
-            except Exception as e:
-                logger.warning(
-                    f"FTS5 sparse search failed for {self.db_path}; "
-                    f"falling back to in-memory BM25: {e}",
-                )
-                self.fts5_available = False
-                return None
+        except Exception as e:
+            logger.warning(
+                f"FTS5 sparse search failed for {self.db_path}; "
+                f"falling back to in-memory BM25: {e}",
+            )
+            self.fts5_available = False
+            return None
 
-            rows = result.mappings().all()
-            return [
-                {
-                    "id": row["id"],
-                    "doc_id": row["doc_id"],
-                    "text": row["text"],
-                    "metadata": row["metadata"],
-                    "created_at": row["created_at"],
-                    "updated_at": row["updated_at"],
-                    "score": float(row["score"]),
-                }
-                for row in rows
-            ]
+        rows = result.mappings().all()
+        return [
+            {
+                "id": row["id"],
+                "doc_id": row["doc_id"],
+                "text": row["text"],
+                "metadata": row["metadata"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "score": float(row["score"]),
+            }
+            for row in rows
+        ]
 
     async def _count_documents_in_session(self, session: AsyncSession) -> int:
         result = await session.execute(select(func.count(col(Document.id))))

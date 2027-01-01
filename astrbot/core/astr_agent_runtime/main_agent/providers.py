@@ -66,6 +66,41 @@ async def select_chat_provider(
         return None
 
 
+def validate_request_provider(provider: object, req: ProviderRequest) -> Provider:
+    """Validate a provider selected by a request hook after input preparation.
+
+    Args:
+        provider: Registry lookup result for the requested provider ID.
+        req: Candidate request including additions from the hook.
+
+    Returns:
+        The selected chat provider.
+
+    Raises:
+        ValueError: The provider is unavailable, blocked, or incompatible with
+            the current user input.
+    """
+    if not isinstance(provider, Provider):
+        raise ValueError("The requested chat provider is unavailable.")
+    api_base = provider.provider_config.get("api_base") or ""
+    if any(host in api_base for host in decoded_blocked):
+        raise ValueError("The requested provider endpoint is blocked.")
+
+    # Only check the current input. The runner handles historical content.
+    extra_types = {
+        part.get("type") if isinstance(part, dict) else part.type
+        for part in req.extra_user_content_parts or ()
+    }
+    for modality, urls in (("image", req.image_urls), ("audio", req.audio_urls)):
+        if (urls or f"{modality}_url" in extra_types) and not supports_modality(
+            provider, modality
+        ):
+            raise ValueError(
+                f"The requested provider does not support {modality} input."
+            )
+    return provider
+
+
 def resolve_fallback_providers(
     provider: Provider, plugin_context: Context, fallback_ids: list[str]
 ) -> list[Provider]:

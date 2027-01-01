@@ -1,6 +1,10 @@
 import asyncio
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from weakref import WeakValueDictionary
 
 import numpy as np
 from sqlmodel import select
@@ -12,6 +16,45 @@ from astrbot.core.provider.provider import EmbeddingProvider, RerankProvider
 from ..base import BaseVecDB, Result
 from .document_storage import Document, DocumentStorage, PendingVectorRestore
 from .embedding_storage import EmbeddingStorage
+
+
+class _StoreLock(asyncio.Lock):
+    """Keep recovery state shared by handles to the same index."""
+
+    needs_recovery = False
+
+
+_DB_LOCKS: WeakValueDictionary[tuple[asyncio.AbstractEventLoop, Path], _StoreLock] = (
+    WeakValueDictionary()
+)
+
+
+async def _await_uninterruptible(awaitable):
+    """Run an awaitable to completion even if the caller is cancelled repeatedly.
+
+    Args:
+        awaitable: Coroutine or awaitable whose completion must not be abandoned.
+
+    Returns:
+        The result returned by ``awaitable``.
+
+    Raises:
+        asyncio.CancelledError: Re-raised after ``awaitable`` completes if the
+            caller was cancelled while waiting.
+    """
+    task = asyncio.ensure_future(awaitable)
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            cancelled = True
+            if task.done():
+                break
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
 
 
 class FaissVecDB(BaseVecDB):
@@ -34,40 +77,54 @@ class FaissVecDB(BaseVecDB):
         )
         self.embedding_provider = embedding_provider
         self.rerank_provider = rerank_provider
-        self._io_lock: asyncio.Lock | None = asyncio.Lock()
+        self._io_lock: _StoreLock | None = _StoreLock()
 
     @property
-    def io_lock(self) -> asyncio.Lock:
+    def io_lock(self) -> _StoreLock:
         """Lock serializing local DocumentStorage and FAISS mutations/snapshots."""
         lock = self.__dict__.get("_io_lock")
         if lock is None:
-            lock = asyncio.Lock()
+            lock = _StoreLock()
             self.__dict__["_io_lock"] = lock
         return lock
 
     async def initialize(self) -> None:
-        """Recover interrupted edits before serving any searches."""
-        await self.document_storage.initialize()
-        async with (
-            self.io_lock,
-            self.document_storage.get_session() as session,
-            session.begin(),
-        ):
+        """Load and migrate the index before recovering interrupted edits."""
+        if self.index_store_path:
+            # FAISS serializes individual worker calls. Share the outer lock too
+            # so another instance cannot see a half-committed SQLite/FAISS pair.
+            key = (asyncio.get_running_loop(), Path(self.index_store_path).resolve())
+            self._io_lock = _DB_LOCKS.setdefault(key, self.io_lock)
+
+        async with self.io_lock:
+            await self.document_storage.initialize()
+            await self.embedding_storage.initialize()
+            await self._recover_pending_edits()
+
+    async def _recover_pending_edits(self) -> None:
+        # If repair itself fails, every live handle must retry before reading
+        # or modifying the index. The journal also survives a process restart.
+        self.io_lock.needs_recovery = True
+        async with self.document_storage.get_session() as session, session.begin():
             pending = await session.scalars(select(PendingVectorRestore))
             for undo in pending.all():
                 document = await session.get(Document, undo.id)
-                await session.delete(undo)
                 # A deleted row's integer ID may now belong to another chunk.
-                if document is None or document.doc_id != undo.doc_id:
-                    continue
-                previous = np.frombuffer(undo.vector, dtype=np.float32)
-                current = self.embedding_storage.get_vector(undo.id)
-                if np.array_equal(current, previous):
-                    continue
-                async with self.embedding_storage.replace_vector(
-                    undo.id, previous, current
-                ):
-                    await session.flush()
+                if document is not None and document.doc_id == undo.doc_id:
+                    await self.embedding_storage.replace_vector(
+                        undo.id,
+                        np.frombuffer(undo.vector, dtype=np.float32),
+                        restoring=True,
+                    )
+                await session.delete(undo)
+        self.io_lock.needs_recovery = False
+
+    @asynccontextmanager
+    async def _locked_store(self) -> AsyncIterator[None]:
+        async with self.io_lock:
+            if self.io_lock.needs_recovery:
+                await self._recover_pending_edits()
+            yield
 
     async def insert(
         self,
@@ -91,13 +148,22 @@ class FaissVecDB(BaseVecDB):
         vector = await self.embedding_provider.get_embedding(content)
         vector = np.array(vector, dtype=np.float32)
 
-        async with self.io_lock:
+        async with self._locked_store():
             # Let SQLite assign the integer ID that FAISS will use.
             int_id = await self.document_storage.insert_document(
                 str_id, content, metadata
             )
 
-            await self.embedding_storage.insert(vector, int_id)
+            try:
+                await self.embedding_storage.insert(vector, int_id)
+            except BaseException:
+                try:
+                    await _await_uninterruptible(
+                        self._rollback_partial_insert(ids=[str_id], int_ids=[int_id])
+                    )
+                except asyncio.CancelledError:
+                    pass
+                raise
             return int_id
 
     async def insert_batch(
@@ -246,7 +312,7 @@ class FaissVecDB(BaseVecDB):
         # DocumentStorage and FAISS cannot share a transaction. Hold _io_lock
         # across the local dual-store write and rollback so concurrent readers
         # (such as backup export) see a consistent document/vector pair.
-        async with self.io_lock:
+        async with self._locked_store():
             int_ids = await self.document_storage.insert_documents_batch(
                 ids,
                 contents,
@@ -266,8 +332,13 @@ class FaissVecDB(BaseVecDB):
                         },
                     )
                 await self.embedding_storage.insert_batch(vectors_array, int_ids)
-            except Exception:
-                await self._rollback_partial_insert(ids=ids, int_ids=int_ids)
+            except BaseException:
+                try:
+                    await _await_uninterruptible(
+                        self._rollback_partial_insert(ids=ids, int_ids=int_ids)
+                    )
+                except asyncio.CancelledError:
+                    pass
                 raise
             return int_ids
 
@@ -287,25 +358,23 @@ class FaissVecDB(BaseVecDB):
             raise ValueError("向量化失败：返回向量无效或维度与知识库索引不一致")
 
         async def persist() -> None:
-            async with self.document_storage.get_session() as session:
-                previous = self.embedding_storage.get_vector(original["id"])
-                await self.document_storage.update_document_text(
-                    session, original, content, previous.tobytes()
-                )
-                async with self.embedding_storage.replace_vector(
-                    original["id"], vector, previous
-                ):
-                    await session.commit()
-
-        async with self.io_lock:
-            # A disconnected request must not release the lock while a background
-            # index write or SQLite commit is still in flight.
-            task = asyncio.create_task(persist())
+            row_id = original["id"]
+            previous = await self.embedding_storage.get_vector(row_id)
             try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                await task
+                async with self.document_storage.get_session() as session:
+                    await self.document_storage.update_document_text(
+                        session, original, content, previous.tobytes()
+                    )
+                    await self.embedding_storage.replace_vector(row_id, vector)
+                    await session.commit()
+            except BaseException:
+                # Close the failed transaction first. Only a still-committed undo
+                # row means the new text did not commit.
+                await self._recover_pending_edits()
                 raise
+
+        async with self._locked_store():
+            await _await_uninterruptible(persist())
 
     async def retrieve(
         self,
@@ -340,18 +409,20 @@ class FaissVecDB(BaseVecDB):
 
         embedding = await self.embedding_provider.get_embedding(query)
         # Read scores and text from the same side of a concurrent edit.
-        async with self.io_lock:
+        async with self._locked_store():
             scores, indices = await self.embedding_storage.search(
                 vector=np.array(embedding).astype("float32"),
                 k=fetch_k if metadata_filters else top_k,
             )
             if len(indices[0]) == 0 or indices[0][0] == -1:
                 return []
-            # normalize scores
-            scores[0] = 1.0 - (scores[0] / 2.0)
+            # Convert squared L2 distance of unit vectors to cosine similarity,
+            # clamping float32 rounding noise to [-1.0, 1.0].
+            scores[0] = np.clip(1.0 - (scores[0] / 2.0), -1.0, 1.0)
             fetched_docs = await self.document_storage.get_documents(
                 metadata_filters=metadata_filters or {},
                 ids=indices[0],
+                offset=None,
                 # The ids already bound the result set. Without this, the storage
                 # default limit silently drops ranked candidates when fetch_k > 100.
                 limit=None,
@@ -428,15 +499,18 @@ class FaissVecDB(BaseVecDB):
         Returns:
             True if the chunk was deleted, or False if it did not exist.
         """
-        async with self.io_lock:
+        async with self._locked_store():
             # Resolve the FAISS ID before deleting the SQLite row that holds it.
             result = await self.document_storage.get_document_by_doc_id(doc_id)
             int_id = result["id"] if result else None
             if int_id is None:
                 return False
 
-            await self.document_storage.delete_document_by_doc_id(doc_id)
-            await self.embedding_storage.delete([int_id])
+            async def _commit_delete() -> None:
+                await self.embedding_storage.delete([int_id])
+                await self.document_storage.delete_document_by_doc_id(doc_id)
+
+            await _await_uninterruptible(_commit_delete())
             return True
 
     async def close(self) -> None:
@@ -462,14 +536,18 @@ class FaissVecDB(BaseVecDB):
         Args:
             metadata_filters: Metadata constraints that select documents to delete.
         """
-        async with self.io_lock:
+        async with self._locked_store():
             docs = await self.document_storage.get_documents(
                 metadata_filters=metadata_filters,
                 offset=None,
                 limit=None,
             )
             doc_ids: list[int] = [doc["id"] for doc in docs]
-            await self.embedding_storage.delete(doc_ids)
-            await self.document_storage.delete_documents(
-                metadata_filters=metadata_filters
-            )
+
+            async def _commit_delete() -> None:
+                await self.embedding_storage.delete(doc_ids)
+                await self.document_storage.delete_documents(
+                    metadata_filters=metadata_filters
+                )
+
+            await _await_uninterruptible(_commit_delete())

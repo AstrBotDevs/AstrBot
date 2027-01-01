@@ -2,8 +2,7 @@ import asyncio
 from collections import OrderedDict
 from time import monotonic
 
-from botpy import Client
-from botpy.http import Route
+from qqbot import Client
 
 from astrbot import logger
 from astrbot.api.platform import Group
@@ -44,13 +43,8 @@ async def get_qq_group(bot: Client, group: Group) -> Group:
             if cached is None or cached[0] <= monotonic():
                 payload = {}
                 try:
-                    route = Route(
-                        "GET",
-                        "/v2/groups/{group_openid}/info",
-                        group_openid=group.group_id,
-                    )
                     response = await asyncio.wait_for(
-                        bot.api._http.request(route),
+                        bot.groups.get(group.group_id),
                         timeout=GROUP_INFO_REQUEST_TIMEOUT,
                     )
                     if isinstance(response, dict):

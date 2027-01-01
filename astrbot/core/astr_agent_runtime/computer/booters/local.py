@@ -23,6 +23,7 @@ if sys.version_info < (3, 14):
     from python_ripgrep import search
 
 from astrbot.api import logger
+from astrbot.core.agent.runtime import Principal
 from astrbot.core.astr_agent_runtime.computer.file_read_utils import (
     detect_text_encoding,
     read_local_text_range_sync,
@@ -135,7 +136,7 @@ class _LocalShellSession:
 
     session_id: str
     owner_id: str
-    creator_id: str
+    creator_id: str | Principal
     creator_is_admin: bool
     sandboxed: bool
     process: SandboxProcess | asyncio.subprocess.Process
@@ -264,7 +265,7 @@ class LocalShellComponent(ShellComponent):
         command: str,
         *,
         owner_id: str,
-        creator_id: str,
+        creator_id: str | Principal,
         creator_is_admin: bool,
         sandboxed: bool,
         permission_check: Callable[[], bool],
@@ -285,7 +286,7 @@ class LocalShellComponent(ShellComponent):
         Args:
             command: Shell command to execute.
             owner_id: Unified message origin containing the process.
-            creator_id: Sender ID that created the session.
+            creator_id: User ID or non-user principal that created the session.
             creator_is_admin: Whether the creator was an administrator.
             sandboxed: Whether the process is isolated from the host.
             permission_check: Check that the creation permissions still apply.
@@ -517,14 +518,14 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
     ) -> dict[str, Any]:
         """List managed shell sessions visible to one requester.
 
         Args:
             owner_id: Unified message origin containing the sessions.
-            requester_id: Sender ID requesting the session list.
+            requester_id: User ID or non-user principal requesting the session list.
             requester_is_admin: Whether the requester is an administrator.
 
         Returns:
@@ -585,7 +586,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         cursor: int | None = None,
@@ -596,7 +597,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID requesting the output.
+            requester_id: User ID or non-user principal requesting the output.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             cursor: Byte offset to read from. Defaults to the last returned offset.
@@ -714,7 +715,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         chars: str,
@@ -723,7 +724,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID writing to the process.
+            requester_id: User ID or non-user principal writing to the process.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             chars: Text to write verbatim.
@@ -759,7 +760,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         yield_time_ms: int = 1_000,
@@ -769,7 +770,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID requesting the interrupt.
+            requester_id: User ID or non-user principal requesting the interrupt.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             yield_time_ms: Maximum wait for output or exit after the signal.
@@ -809,7 +810,7 @@ class LocalShellComponent(ShellComponent):
         self,
         *,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
         max_output_chars: int = 10_000,
@@ -818,7 +819,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin containing the session.
-            requester_id: Sender ID requesting termination.
+            requester_id: User ID or non-user principal requesting termination.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
             max_output_chars: Maximum remaining output bytes to return.
@@ -880,7 +881,7 @@ class LocalShellComponent(ShellComponent):
     async def _get_owned_session(
         self,
         owner_id: str,
-        requester_id: str,
+        requester_id: str | Principal,
         requester_is_admin: bool,
         session_id: str,
     ) -> _LocalShellSession:
@@ -888,7 +889,7 @@ class LocalShellComponent(ShellComponent):
 
         Args:
             owner_id: Unified message origin that must contain the session.
-            requester_id: Sender ID requesting access.
+            requester_id: User ID or non-user principal requesting access.
             requester_is_admin: Whether the requester is an administrator.
             session_id: Managed shell session identifier.
 

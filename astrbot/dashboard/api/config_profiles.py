@@ -219,7 +219,7 @@ async def update_system_config(
         allow_admin_id_change=_can_edit_admin_ids(auth),
         allow_dashboard_edit=_can_edit_dashboard_config(auth),
     )
-    return ok(message=message or "保存成功")
+    return ok(service.get_system_status(), message=message or "保存成功")
 
 
 @router.get("/config-routes")

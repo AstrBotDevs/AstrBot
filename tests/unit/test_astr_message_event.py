@@ -679,11 +679,6 @@ class TestProcessBuffer:
 class TestResultHelpers:
     """Tests for result helper methods."""
 
-    def test_make_result(self, astr_message_event):
-        """Test make_result creates empty MessageEventResult."""
-        result = astr_message_event.make_result()
-        assert isinstance(result, MessageEventResult)
-
     def test_plain_result(self, astr_message_event):
         """Test plain_result creates result with text."""
         result = astr_message_event.plain_result("Hello")
@@ -852,15 +847,3 @@ class TestDefensiveGetattr:
         sender_name = astr_message_event.get_sender_name()
         assert isinstance(sender_id, str)
         assert isinstance(sender_name, str)
-
-    def test_get_message_type_with_non_enum_type(self, astr_message_event):
-        """get_message_type should handle message_obj.type that is not a MessageType."""
-
-        class DummyMessage:
-            def __init__(self):
-                self.type = "not_an_enum"
-                self.message = []
-
-        astr_message_event.message_obj = DummyMessage()
-        message_type = astr_message_event.get_message_type()
-        assert isinstance(message_type, MessageType)

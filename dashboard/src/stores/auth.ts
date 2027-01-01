@@ -3,6 +3,7 @@ import { clampChatSidebarWidth, useCustomizerStore } from '@/stores/customizer';
 import { chatPreferences } from '@/utils/chatPreferences';
 import { router } from '@/router';
 import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
+import { versionsMismatch } from '@/utils/versionCompare.mjs';
 import {
   authApi,
   providerApi,
@@ -106,17 +107,9 @@ export const useAuthStore = defineStore("auth", {
             },
           );
           const versionData = versionRes.data?.data || {};
-          const coreVersion = String(versionData.version || '')
-            .trim()
-            .replace(/^v/i, '');
-          const dashboardVersion = String(versionData.dashboard_version || '')
-            .trim()
-            .replace(/^v/i, '');
           if (
             versionRes.status < 400 &&
-            coreVersion &&
-            dashboardVersion &&
-            coreVersion !== dashboardVersion
+            versionsMismatch(versionData.version, versionData.dashboard_version)
           ) {
             sessionStorage.setItem(UPGRADE_RECOVERY_TOKEN_KEY, legacyToken);
             window.dispatchEvent(
