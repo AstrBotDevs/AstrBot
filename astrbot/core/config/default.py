@@ -1,16 +1,32 @@
 """如需修改配置，请在 `data/cmd_config.json` 中修改或者在管理面板中可视化修改。"""
 
-import os
-
 from astrbot import __version__
 from astrbot.core.astr_agent_runtime.computer.booters.cua_defaults import (
     CUA_DEFAULT_CONFIG,
 )
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+from astrbot.core.utils.astrbot_path import get_astrbot_db_path
 
 from .agent import get_runtime_config_default
 
 PLUGIN_DEFAULT_REGISTRY_URL = "https://cloud.astrbot.app/api/v1/market/plugins.json"
+
+# Preserve the original spacing for built-in patterns while showing editable labels.
+_LOCAL_SHELL_PATTERNS = (
+    " rm -rf ",
+    " rm -fr ",
+    " rm -r ",
+    " mkfs",
+    " dd if=",
+    " shutdown",
+    " reboot",
+    " poweroff",
+    " halt",
+    " sudo ",
+    ":(){:|:&};:",
+    " kill -9 ",
+    " killall ",
+)
+DEFAULT_SHELL_BLOCKLIST = {item.strip(): item for item in _LOCAL_SHELL_PATTERNS}
 
 
 def get_local_permission_defaults(system: str | None = None) -> dict:
@@ -20,18 +36,24 @@ def get_local_permission_defaults(system: str | None = None) -> dict:
         system: Retained for callers supplying an operating system name.
 
     Returns:
-        Workspace files without execution for members and unrestricted local
-        execution for administrators. Neither policy requires process isolation.
+        Workspace files for members and host execution for administrators.
+        Both roles use the same initial Shell blocklist.
     """
     return {
         "member": {
             "allow_execution": False,
             "allow_network": False,
+            "shell_command_mode": "blocklist",
+            "shell_command_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
+            "shell_command_allowlist": [],
             "filesystem_scope": "workspace",
         },
         "admin": {
             "allow_execution": True,
             "allow_network": True,
+            "shell_command_mode": "blocklist",
+            "shell_command_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
+            "shell_command_allowlist": [],
             "filesystem_scope": "host",
         },
     }
@@ -39,7 +61,7 @@ def get_local_permission_defaults(system: str | None = None) -> dict:
 
 VERSION = __version__
 
-DB_PATH = os.path.join(get_astrbot_data_path(), "data_v4.db")
+DB_PATH = get_astrbot_db_path()
 PERSONAL_WECHAT_CONFIG_METADATA = {
     "weixin_oc_base_url": {
         "description": "Base URL",
@@ -1782,6 +1804,20 @@ CONFIG_METADATA_2 = {
                         "stt_model": "iic/SenseVoiceSmall",
                         "is_emotion": False,
                     },
+                    "OpenAI Realtime TTS(API)": {
+                        "id": "openai_realtime_tts",
+                        "type": "openai_realtime_tts_api",
+                        "provider": "openai",
+                        "provider_type": "text_to_speech",
+                        "enable": False,
+                        "api_key": "",
+                        "api_base": "https://api.openai.com/v1",
+                        "model": "gpt-realtime-2.1-mini",
+                        "openai-realtime-tts-voice": "alloy",
+                        "timeout": "20",
+                        "proxy": "",
+                        "custom_headers": {},
+                    },
                     "OpenAI TTS(API)": {
                         "id": "openai_tts",
                         "type": "openai_tts_api",
@@ -2270,6 +2306,21 @@ CONFIG_METADATA_2 = {
                         "proxy": "",
                         "custom_headers": {},
                     },
+                    "Gemini Decisions": {
+                        "id": "gemini_decision",
+                        "type": "gemini_decision",
+                        "provider": "google",
+                        "provider_type": "decision",
+                        "enable": True,
+                        "key": "",
+                        "api_base": "https://generativelanguage.googleapis.com/v1beta",
+                        "model": "gemini-decision-2",
+                        "timeout": 5,
+                        "total_timeout": 10,
+                        "max_concurrency": 4,
+                        "proxy": "",
+                        "custom_headers": {},
+                    },
                     "Xinference STT": {
                         "id": "xinference_stt",
                         "type": "xinference_stt",
@@ -2726,7 +2777,7 @@ CONFIG_METADATA_2 = {
                     "gm_resp_image_modal": {
                         "description": "启用图片模态",
                         "type": "bool",
-                        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。",
+                        "hint": "启用后，将支持返回图片内容。需要模型支持，否则会报错。具体支持模型请查看 Google Gemini 官方网站。开启后该供应商将自动使用非流式请求。温馨提示，如果您需要生成图片，请关闭 `启用群员识别` 配置获得更好的效果。",
                     },
                     "gm_native_search": {
                         "description": "启用原生搜索功能",
@@ -2984,6 +3035,11 @@ CONFIG_METADATA_2 = {
                         "type": "int",
                         "hint": "超时时间，单位为秒。",
                     },
+                    "streaming_request": {
+                        "description": "流式请求",
+                        "type": "bool",
+                        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。",
+                    },
                     "total_timeout": {
                         "description": "总超时时间",
                         "type": "float",
@@ -3000,6 +3056,11 @@ CONFIG_METADATA_2 = {
                         "description": "voice",
                         "type": "string",
                         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'",
+                    },
+                    "openai-realtime-tts-voice": {
+                        "description": "音色",
+                        "type": "string",
+                        "hint": "OpenAI Realtime TTS 音色。内置支持：'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'。",
                     },
                     "stepfun-tts-voice": {
                         "description": "音色 ID",
@@ -4045,30 +4106,27 @@ CONFIG_METADATA_3 = {
                         "description": "本地权限策略",
                         "type": "object",
                         "_special": "local_permission_matrix",
+                        "default_shell_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
                         "full_width": True,
                         "items": {
-                            "member": {
+                            role: {
                                 "type": "object",
                                 "items": {
                                     "allow_execution": {"type": "bool"},
                                     "allow_network": {"type": "bool"},
+                                    "shell_command_mode": {
+                                        "type": "string",
+                                        "options": ["blocklist", "allowlist", "none"],
+                                    },
+                                    "shell_command_blocklist": {"type": "list"},
+                                    "shell_command_allowlist": {"type": "list"},
                                     "filesystem_scope": {
                                         "type": "string",
                                         "options": ["none", "workspace", "host"],
                                     },
                                 },
-                            },
-                            "admin": {
-                                "type": "object",
-                                "items": {
-                                    "allow_execution": {"type": "bool"},
-                                    "allow_network": {"type": "bool"},
-                                    "filesystem_scope": {
-                                        "type": "string",
-                                        "options": ["none", "workspace", "host"],
-                                    },
-                                },
-                            },
+                            }
+                            for role in ("member", "admin")
                         },
                         "condition": {
                             "provider_settings.computer_use_runtime": "local",

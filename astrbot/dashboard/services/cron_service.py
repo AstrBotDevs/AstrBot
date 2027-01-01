@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import traceback
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from apscheduler.triggers.date import DateTrigger
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -25,7 +28,7 @@ class CronService:
 
     @staticmethod
     def serialize_job(job) -> dict:
-        data = job.model_dump() if hasattr(job, "model_dump") else job.__dict__
+        data = job.model_dump() if hasattr(job, "model_dump") else vars(job).copy()
         for key in [
             "created_at",
             "updated_at",
@@ -41,8 +44,40 @@ class CronService:
 
         payload = data.get("payload") or {}
         data["note"] = payload.get("note") or data.get("description") or ""
-        data["run_at"] = payload.get("run_at")
+        # SQLite may return bytes that neither ZoneInfo nor JSON can handle.
+        name = data.get("timezone")
+        if name is not None and not isinstance(name, str):
+            data["timezone"] = name = None
         data["run_once"] = data.get("run_once", False)
+        run_at = payload.get("run_at") or (
+            data.get("cron_expression") if data["run_once"] else None
+        )
+        if data["run_once"] and isinstance(run_at, str):
+            try:
+                deadline = datetime.fromisoformat(run_at)
+                normalized = False
+                if deadline.tzinfo is None:
+                    # Match the scheduler before the browser applies its own timezone.
+                    try:
+                        zone = ZoneInfo(name) if name else None
+                    except (ZoneInfoNotFoundError, ValueError, OSError):
+                        zone = None
+                    if zone is not None:
+                        deadline = deadline.replace(tzinfo=zone)
+                    else:
+                        deadline = DateTrigger(run_date=deadline).run_date
+                    normalized = True
+                # JavaScript Date cannot parse historical offsets with seconds.
+                offset = deadline.utcoffset()
+                if offset and offset.total_seconds() % 60:
+                    deadline = deadline.astimezone(UTC)
+                    normalized = True
+                if normalized:
+                    run_at = deadline.isoformat()
+            except (ValueError, OSError, OverflowError):
+                # Keep legacy jobs with unsupported dates editable.
+                pass
+        data["run_at"] = run_at
         data.pop("status", None)
         return data
 

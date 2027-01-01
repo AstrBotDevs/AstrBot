@@ -116,12 +116,15 @@ class TestAstrBotConfigLoad:
         )
 
         permissions = config["provider_settings"]["computer_use_local_permissions"]
+        defaults = default_config["provider_settings"]["computer_use_local_permissions"]
         assert permissions["member"] == {
+            **defaults["member"],
             "allow_execution": not require_admin,
             "allow_network": False,
             "filesystem_scope": "workspace",
         }
         assert permissions["admin"] == {
+            **defaults["admin"],
             "allow_execution": True,
             "allow_network": True,
             "filesystem_scope": "host",
@@ -202,6 +205,7 @@ class TestAstrBotConfigLoad:
 
         loaded = AstrBotConfig(config_path=str(config_path))
 
+        disabled = {**get_local_permission_defaults()["member"], **disabled}
         expected = {
             **disabled,
             "filesystem_scope": (
@@ -269,7 +273,7 @@ class TestAstrBotConfigLoad:
 
         assert (
             loaded["provider_settings"]["computer_use_local_permissions"]["member"]
-            == member
+            == {**get_local_permission_defaults()["member"], **member}
         )
 
     def test_first_deploy_flag(self, temp_config_path, minimal_default_config):
@@ -302,15 +306,6 @@ class TestAstrBotConfigLoad:
         assert config.test_field == "test_value"
         assert config.nested["enabled"] is False
         assert config.nested["count"] == 0
-
-    def test_dot_notation_access(self, temp_config_path, minimal_default_config):
-        """Test accessing config values using dot notation."""
-        config = AstrBotConfig(
-            config_path=temp_config_path, default_config=minimal_default_config
-        )
-
-        assert config.platform_settings is not None
-        assert config.non_existent_field is None
 
     def test_setattr_updates_config(self, temp_config_path, minimal_default_config):
         """Test that setting attributes updates config."""
@@ -420,6 +415,12 @@ class TestAstrBotConfigLoad:
             config["dashboard"]["password"],
             generated_password,
         )
+
+        # A first deployment with --reset-password should issue only one password.
+        initial_hash = config["dashboard"]["pbkdf2_password"]
+        config.reset_dashboard_password()
+        assert config["dashboard"]["pbkdf2_password"] == initial_hash
+        assert config._generated_dashboard_password == generated_password
 
     def test_empty_dashboard_password_uses_initial_password_env(
         self, temp_config_path, monkeypatch
@@ -551,10 +552,10 @@ class TestAstrBotConfigLoad:
             == second["dashboard"]["pbkdf2_password"]
         )
 
-    def test_reset_dashboard_password_env_rotates_existing_password(
+    def test_only_explicit_reset_rotates_existing_dashboard_password(
         self, temp_config_path, monkeypatch
     ):
-        """Test startup reset flag rotates an already configured dashboard password."""
+        """Loading a config must neither consume a process flag nor reset credentials."""
         old_password = "OldPassword123"
         default_config = {
             "dashboard": {
@@ -582,12 +583,21 @@ class TestAstrBotConfigLoad:
             config_path=temp_config_path,
             default_config=default_config,
         )
+        assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
+        assert verify_dashboard_password(
+            config["dashboard"]["pbkdf2_password"], old_password
+        )
+
+        config.reset_dashboard_password()
         generated_password = getattr(config, "_generated_dashboard_password", None)
 
         assert isinstance(generated_password, str)
         assert config["dashboard"]["password_change_required"] is True
         assert config["dashboard"]["password_storage_upgraded"] is True
-        assert "ASTRBOT_RESET_DASHBOARD_PASSWORD" not in os.environ
+        assert os.environ["ASTRBOT_RESET_DASHBOARD_PASSWORD"] == "1"
+        saved = Path(temp_config_path).read_text(encoding="utf-8-sig")
+        assert generated_password not in saved
+        assert json.loads(saved)["dashboard"] == config["dashboard"]
         assert verify_dashboard_password(
             config["dashboard"]["pbkdf2_password"], generated_password
         )

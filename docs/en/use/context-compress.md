@@ -33,6 +33,8 @@ The default summary focuses on the user's goal, task progress, conclusions, usef
 
 AstrBot checks context **before every model request**, including follow-up requests after an Agent calls tools. When usage exceeds approximately **82%** of the model's context window, AstrBot tries to summarize earlier messages.
 
+When using Gemini's reported usage to decide whether to compress, AstrBot excludes separately reported internal thinking tokens. They still count toward model usage.
+
 If you remove or disable the configured model, select another one or clear **Compression Model**. Otherwise, AstrBot reports the unavailable model when preparing a chat request.
 
 If the compression model fails or returns an empty summary, AstrBot stops the request, reports the error, and keeps the original conversation history. Check that the **Compression Model** is configured and available before retrying.

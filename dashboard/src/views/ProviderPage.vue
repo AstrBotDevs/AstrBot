@@ -411,16 +411,23 @@ const {
   showMessage
 })
 
-const decisionHintKeys = {
-  system_one_decision: 'decisionHints',
-  openai_decision: 'openaiDecisionHints'
-}
+const decisionProviderTypes = new Set([
+  'system_one_decision',
+  'openai_decision',
+  'gemini_decision'
+])
 
 const speechHintKeys = {
+  openai_tts_api: 'openaiTtsHints',
   deepseek_tts_api: 'deepseekTtsHints',
   deepseek_stt_api: 'deepseekSttHints',
   stepfun_tts_api: 'stepfunTtsHints'
 }
+
+const speechModelHintTypes = new Set([
+  'openai_tts_api',
+  'stepfun_tts_api'
+])
 
 const legacyConfigSchema = computed(() => {
   const schema = JSON.parse(JSON.stringify(configSchema.value || {}))
@@ -432,13 +439,15 @@ const legacyConfigSchema = computed(() => {
     }
     return schema
   }
-  const hintKey = decisionHintKeys[providerType]
+  const isDecisionProvider = decisionProviderTypes.has(providerType)
   const speechHintKey = speechHintKeys[providerType]
-  if (!hintKey && !speechHintKey) return schema
+  const hideDefaultModelHint =
+    isDecisionProvider || providerType === 'openai_realtime_tts_api'
+  if (!hideDefaultModelHint && !speechHintKey) return schema
 
   const items = schema.provider?.items
   if (!items) return schema
-  if (hintKey) {
+  if (isDecisionProvider) {
     if (items.key) {
       items.key.type = 'string'
       delete items.key.items
@@ -447,21 +456,18 @@ const legacyConfigSchema = computed(() => {
     for (const field of ['total_timeout', 'max_concurrency']) {
       if (items[field]) delete items[field].condition
     }
-    if (items.api_base) items.api_base.hint = tm(`providers.${hintKey}.apiBase`)
-    if (items.model && providerType === 'openai_decision') {
-      items.model.hint = tm('providers.openaiDecisionHints.model')
-    } else if (items.model) {
-      items.model.hint = tm('providers.decisionHints.model')
-    }
     if (items.custom_headers) {
       items.custom_headers.hint = tm('providers.decisionHints.customHeaders')
     }
   }
+  if (hideDefaultModelHint && items.model) {
+    delete items.model.hint
+  }
   if (speechHintKey && items.api_base) {
     items.api_base.hint = tm(`providers.${speechHintKey}.apiBase`)
   }
-  if (providerType === 'stepfun_tts_api' && items.model) {
-    items.model.hint = tm('providers.stepfunTtsHints.model')
+  if (speechHintKey && speechModelHintTypes.has(providerType) && items.model) {
+    items.model.hint = tm(`providers.${speechHintKey}.model`)
   }
   return schema
 })
@@ -477,7 +483,7 @@ const loading = ref(false)
 const isLegacyProviderModified = ref(false)
 const legacyConfigSections = computed(() => {
   const config = newSelectedProviderConfig.value
-  if (!decisionHintKeys[config.type]) return { basic: config, advanced: null }
+  if (!decisionProviderTypes.has(config.type)) return { basic: config, advanced: null }
 
   const advancedFields = new Set([
     'timeout', 'total_timeout', 'max_concurrency',

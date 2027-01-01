@@ -1,76 +1,78 @@
 # 插件间服务调用 <Badge type="warning" text="beta" />
 
-通过 `ctx.service` 调用同一个 AstrBot 实例中其他插件提供的异步方法。以下示例使用一个原样返回文本的 `echo-me` 服务。
+<!--@include: ../../_shared/plugin-services.md#intro-->
 
-## 提供服务
+在 `astrbot_plugin_catalog/metadata.yaml` 中填写提供方信息。
 
-### 定义契约
+```yaml
+name: astrbot_plugin_catalog
+desc: Provide a product lookup service
+author: acme
+version: 1.0.0
+```
 
-在插件根目录的 `service_protocol.py` 中定义服务契约。用 `@service_contract(...)` 声明服务 ID，并在 `Protocol` 中声明至少一个公开的异步方法。
-
-**协议类及其所有公开方法都要写文档字符串（docstring）。** 在类上说明服务用途，在方法上说明行为、参数含义和返回值约定。调用方需要处理的异常或留意的副作用也应注明。发布类型存根时，在存根里保留这些文档字符串。
-
-**契约方法的参数和返回值都必须可序列化。** 建议使用可用 JSON 表示的数据，例如字符串、数值、布尔值、`None`、列表和键为字符串的字典。复杂对象应先转换为普通数据。回调使用插件 ID 和服务 ID 登记，函数、绑定方法和服务句柄不能作为契约数据传递。
-
-`service_id` 以小写英文字母开头，可包含小写字母和数字，片段之间用单个连字符分隔。`echo-me` 和 `echo-2` 都合法。给 `@service_contract` 传入 `echo_me` 或 `EchoMe` 等不合规的 ID 时会抛出 `ValueError`。
-
-下面的契约声明了 `echo()`。
+<!--@include: ../../_shared/plugin-services.md#contract-->
 
 ```python
 from typing import Protocol
 
-from astrbot.api.star import service_contract
+from astrbot.api.star import Star, service_contract
 
 
-@service_contract("echo-me")
-class EchoService(Protocol):
-    """A text round-trip service for checking plugin connectivity."""
+@service_contract("lookup")
+class Lookup(Protocol):
+    """Look up prices in the catalog."""
 
-    async def echo(self, text: str) -> str:
-        """Return the supplied text unchanged."""
+    async def price(self, item: str) -> int | None:
+        """Return the unit price for an item, or None for an unknown item."""
         ...
+
+
+class Main(Star):
+    async def initialize(self):
+        self.context.service.provide((Lookup, self))
+
+    async def price(self, item: str) -> int | None:
+        return {"tea": 3, "coffee": 4}.get(item)
 ```
 
-保持已发布的服务契约稳定。同一个插件主版本内，保留既有服务 ID，并让已有调用继续兼容。删除方法、新增必填参数或以不兼容的方式改变返回值结构时，应提升**提供方插件的主版本号**，并在更新说明里给出迁移方式。
+<!--@include: ../../_shared/plugin-services.md#consume-->
 
-### 注册实现
+在 `astrbot_plugin_shop/metadata.yaml` 中填写消费方信息。
 
-编写独立的 `EchoServiceImpl` 类继承 `EchoService`。在插件的 `initialize()` 中将协议类和实现实例配成元组传给 `provide()`，注册表会从协议中读取服务 ID。服务会在 `initialize()` 成功返回后发布。
+```yaml
+name: astrbot_plugin_shop
+desc: Query product prices
+author: acme
+version: 1.0.0
+```
+
+在 `astrbot_plugin_shop/main.py` 中，按插件 ID 和服务 ID 获取句柄。`timeout=2` 限制等待服务可用的秒数。
 
 ```python
-from astrbot.api.star import Star
-
-from .service_protocol import EchoService
-
-
-class EchoServiceImpl(EchoService):
-    async def echo(self, text: str) -> str:
-        return text
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import ServiceUnavailableError, Star
 
 
-class EchoProvider(Star):
-    async def initialize(self) -> None:
-        self.context.service.provide((EchoService, EchoServiceImpl()))
+class Main(Star):
+    @filter.command("price")
+    async def price(self, event: AstrMessageEvent, item: str):
+        try:
+            catalog = await self.context.service.require(
+                "acme/astrbot_plugin_catalog", "lookup", timeout=2
+            )
+            value = await catalog.price(item)
+        except ServiceUnavailableError:
+            yield event.plain_result("Catalog unavailable.")
+            return
+        yield event.plain_result("Unknown item." if value is None else str(value))
 ```
 
-示例提供方的 `metadata.yaml` 使用 `author: Team-Alpha` 和 `name: image-tools`。
+<!--@include: ../../_shared/plugin-services.md#test-->
 
-传多个元组可一次登记多个服务。注册表先校验这一批的全部条目，再统一登记。已有元组列表时，可用 `provide(*registrations)` 展开。
+在生命周期回调中，服务不可用时 `require()` 会立即抛出 `ServiceUnavailableError`。只需检查状态时，使用同步调用 `self.context.service.probe("acme/astrbot_plugin_catalog", "lookup")`。
 
-## 调用服务
-
-### 调用方式
-
-安装并启用服务提供方。常驻组件用 `attach()` 绑定依赖，指令等临时调用用 `require()` 获取句柄。两种方式都用插件 ID 和服务 ID 找到提供方。
-
-| 参数 | 在哪里找 |
-| --- | --- |
-| `plugin_id` | 提供方 `metadata.yaml` 中的 `author` 和 `name`，转成小写后拼成 `author/name`。 |
-| `service_id` | 提供方 `@service_contract(...)` 声明的 ID，例如 `echo-me`。 |
-
-#### 绑定组件依赖
-
-在 `@requires_services([...])` 中声明依赖，再在 `Star.initialize()` 里挂载组件。示例使用 [Echo 类型存根](#类型提示和代码补全)。
+<!--@include: ../../_shared/plugin-services.md#dependencies-->
 
 ```python
 from typing import TYPE_CHECKING
@@ -78,34 +80,32 @@ from typing import TYPE_CHECKING
 from astrbot.api.star import ServiceRequirement, Star, requires_services
 
 if TYPE_CHECKING:
-    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
+    from catalog_contract import Lookup  # pyright: ignore[reportMissingModuleSource]
 
 
 @requires_services([
-    ServiceRequirement("_echo", "team-alpha/image-tools", "echo-me"),
+    ServiceRequirement("_catalog", "acme/astrbot_plugin_catalog", "lookup"),
 ])
-class EchoConsumer:
-    _echo: "EchoService"
-    reply: str | None = None
+class PriceCache:
+    _catalog: "Lookup"
+    tea: int | None = None
 
     async def on_services_ready(self) -> None:
-        self.reply = await self._echo.echo("hello")
+        self.tea = await self._catalog.price("tea")
 
     async def on_services_lost(self) -> None:
-        self.reply = None
+        self.tea = None
 
 
-class EchoPlugin(Star):
+class Main(Star):
     async def initialize(self) -> None:
-        self.consumer = EchoConsumer()
-        self.context.service.attach(self.consumer)
+        self.cache = PriceCache()
+        self.context.service.attach(self.cache)
 ```
 
 `attach()` 只登记组件，等 `initialize()` 成功返回后，框架才开始绑定。同一个插件可以挂载多个实例，同一实例重复挂载只登记一次。
 
-- 每项依赖对应一个字段。所有字段注入后，框架调用可选的异步钩子 `on_services_ready()`。
-- 任一依赖下线时，框架清除注入字段并调用可选的异步钩子 `on_services_lost()`。服务恢复后，框架注入新句柄并再次调用就绪钩子。
-- 消费插件卸载时，框架解除挂载。后台任务可以在就绪钩子里启动，在失效钩子里停止。
+<!--@include: ../../_shared/plugin-services.md#types-->
 
 #### 按需调用
 
@@ -117,57 +117,19 @@ from typing import TYPE_CHECKING, cast
 from astrbot.api.star import Context
 
 if TYPE_CHECKING:
-    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
+    from catalog_contract import Lookup  # pyright: ignore[reportMissingModuleSource]
 
 
-async def echo_from_provider(ctx: Context, text: str) -> str:
+async def price_from_provider(ctx: Context, item: str) -> int | None:
     service = cast(
-        "EchoService",
+        "Lookup",
         await ctx.service.require(
-            plugin_id="team-alpha/image-tools",
-            service_id="echo-me",
+            plugin_id="acme/astrbot_plugin_catalog",
+            service_id="lookup",
         ),
     )
-    return await service.echo(text)
+    return await service.price(item)
 ```
-
-### 声明提供方插件依赖（可选）
-
-如果消费方必须依赖某个提供方才能工作，可以在消费方的 `metadata.yaml` 中声明 [AstrBot 插件依赖](../plugin-new.md#声明-astrbot-插件依赖)。键使用提供方的插件 ID，值使用加引号的 PEP 440 版本范围。
-
-```yaml
-dependencies:
-  team-alpha/image-tools: ">=1.2,<2"
-```
-
-版本范围由消费方根据实际兼容性选择。例如，如果所需契约从 `1.2` 开始提供，而目前只确认兼容 `1.x`，可以把 `>=1.2,<2` 作为参考。已确认兼容其他主版本时，也可以声明更宽的范围。
-
-声明后，AstrBot 会先检查提供方是否启用并满足版本要求，再加载消费方。可降级的功能可以按需调用服务，并在服务不可用时提供替代行为。
-
-### 处理服务不可用
-
-- `require()` 默认等待最多 5 秒。传入 `timeout=0` 可立即尝试获取句柄。服务不可用时会抛出 `astrbot.api.star.ServiceUnavailableError`。
-- `probe(plugin_id, service_id)` 立即返回服务当前是否已注册。探测成功后，提供方仍可能在实际调用前卸载。
-- 在插件生命周期回调中，`require()` 遇到尚未注册的服务会立即抛出 `ServiceUnavailableError`。需要等待服务时，在事件处理函数中获取句柄。
-- 提供方卸载或重载时，旧句柄失效。重新调用 `require()` 获取新的句柄。
-
-### 类型提示和代码补全
-
-提供方可以通过 `contract/echo-me/__init__.pyi` 附带类型存根。存根保留协议的方法签名和文档字符串。
-
-```python
-from typing import Protocol
-
-
-class EchoService(Protocol):
-    """A text round-trip service for checking plugin connectivity."""
-
-    async def echo(self, text: str) -> str:
-        """Return the supplied text unchanged."""
-        ...
-```
-
-消费方可将存根放到类型检查器的搜索路径，例如 Pyright 使用的 `typings/echo_contract/__init__.pyi`。在 `TYPE_CHECKING` 中导入协议，用它标注注入字段或转换 `require()` 返回的句柄。
 
 ## 实践
 

@@ -10,7 +10,7 @@ from astrbot.core.skills.skill_manager import SkillInfo
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("persona_id", [None, "default", "missing"])
-async def test_persona_resolution_occurs_in_native_runtime(environment, persona_id):
+async def test_child_persona_is_resolved_before_the_first_turn(environment, persona_id):
     env = environment
     dialogs = [{"role": "assistant", "content": "Opening"}]
     persona = {
@@ -30,26 +30,29 @@ async def test_persona_resolution_occurs_in_native_runtime(environment, persona_
     env.context.get_config = lambda **kwargs: profile
     selected = await env.save_agent("planner", persona_id=persona_id)
     if persona_id == "missing":
+        before = set(env.native._sessions)
         with pytest.raises(ValueError, match="persona"):
-            await env.native.spawn_agent(
+            await env.service.spawn_configured(
                 env.root,
                 [{"type": "plain", "text": "Task"}],
                 config_id=selected.config_id,
             )
+        assert set(env.native._sessions) == before
         return
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     session = await env.native.open_session(
-        env.scope.umo,
         session_id=agent["conversation_id"],
         options={"profile": "subagent"},
     )
     assert session.conversation.instructions == (
         "Persona instructions" if persona_id == "default" else "Parent instructions"
     )
-    assert session.conversation.tools == (None if persona_id == "default" else ["tool_a"])
+    assert session.conversation.tools == (
+        None if persona_id == "default" else ["tool_a"]
+    )
     assert dump_messages(session.conversation.initial_dialogs) == (
         dialogs if persona_id == "default" else []
     )
@@ -65,7 +68,7 @@ async def test_expert_changes_take_effect_when_the_conversation_reopens(environm
     selected = await env.save_agent(
         "researcher", persona_id="researcher", provider_id="alternate"
     )
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Initial"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
@@ -86,7 +89,6 @@ async def test_expert_changes_take_effect_when_the_conversation_reopens(environm
         env.provider.text_chat.call_args.kwargs["contexts"]
     )
     session = await env.native.open_session(
-        env.scope.umo,
         session_id=agent["conversation_id"],
         options={"profile": "subagent"},
     )
@@ -116,7 +118,7 @@ async def test_temporary_persona_dialogue_is_used_once_but_not_saved_as_history(
         ],
     }
     selected = await env.save_agent("expert", persona_id="default")
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Initial"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
@@ -179,7 +181,7 @@ async def test_native_skills_combine_runtime_and_authorized_plugin_selection(
         "skills": selection,
     }
     selected = await env.save_agent("expert", persona_id="default")
-    agent = await env.native.spawn_agent(
+    agent = await env.service.spawn_configured(
         env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")

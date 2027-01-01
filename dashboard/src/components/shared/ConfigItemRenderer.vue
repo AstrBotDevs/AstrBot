@@ -64,6 +64,7 @@
     <template v-else-if="itemMeta?._special === 'local_permission_matrix'">
       <LocalPermissionMatrix
         :model-value="modelValue"
+        :default-blocklist="itemMeta.default_shell_blocklist"
         @update:model-value="emitUpdate"
       />
     </template>
@@ -194,7 +195,9 @@
       density="compact"
       variant="outlined"
       class="config-field"
-      hide-details
+      :rules="itemMeta.validationRules"
+      :validate-on="itemMeta.validationRules ? 'blur' : undefined"
+      :hide-details="itemMeta.validationRules ? 'auto' : true"
     ></v-text-field>
 
     <ConfigNumberInput

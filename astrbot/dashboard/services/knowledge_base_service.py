@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import time
 import traceback
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,8 @@ class KnowledgeBaseServiceError(Exception):
 
 
 class KnowledgeBaseService:
+    _FINISHED_TASK_TTL_SECONDS: float = 300.0
+
     def __init__(self, core_lifecycle: AstrBotCoreLifecycle) -> None:
         self.core_lifecycle = core_lifecycle
         self.upload_progress: dict[str, dict[str, Any]] = {}
@@ -47,12 +51,43 @@ class KnowledgeBaseService:
     def get_kb_manager(self):
         return self.core_lifecycle.kb_manager
 
-    def init_task(self, task_id: str, status: str = "pending") -> None:
-        self.upload_tasks[task_id] = {
-            "status": status,
-            "result": None,
-            "error": None,
-        }
+    def _prune_finished_tasks(self) -> None:
+        now = time.monotonic()
+        expired = [
+            task_id
+            for task_id, task_info in self.upload_tasks.items()
+            if isinstance(task_info.get("finished_at"), float)
+            and now - task_info["finished_at"] > self._FINISHED_TASK_TTL_SECONDS
+        ]
+        for task_id in expired:
+            self.upload_tasks.pop(task_id, None)
+            self.upload_progress.pop(task_id, None)
+
+    def init_task(
+        self,
+        task_id: str,
+        status: str = "pending",
+        *,
+        kb_id: str | None = None,
+        files: Sequence[str] | None = None,
+    ) -> None:
+        """Initialize or transition an in-memory upload task record.
+
+        Args:
+            task_id: Unique task identifier.
+            status: Initial or updated task status.
+            kb_id: Knowledge base ID owning the task. Preserved if already set.
+            files: Ordered list of file names or URLs. Preserved if already set.
+        """
+        self._prune_finished_tasks()
+        task = self.upload_tasks.setdefault(task_id, {"kb_id": None, "files": []})
+        if kb_id is not None:
+            task["kb_id"] = kb_id
+        if files is not None:
+            task["files"] = list(files)
+        task.update(
+            {"status": status, "result": None, "error": None, "finished_at": None}
+        )
 
     def set_task_result(
         self,
@@ -61,13 +96,20 @@ class KnowledgeBaseService:
         result: Any = None,
         error: str | None = None,
     ) -> None:
-        self.upload_tasks[task_id] = {
-            "status": status,
-            "result": result,
-            "error": error,
-        }
+        task = self.upload_tasks.setdefault(task_id, {"kb_id": None, "files": []})
+        task.update(
+            {
+                "status": status,
+                "result": result,
+                "error": error,
+                "finished_at": time.monotonic()
+                if status in ("completed", "failed")
+                else None,
+            }
+        )
         if task_id in self.upload_progress:
             self.upload_progress[task_id]["status"] = status
+        self._prune_finished_tasks()
 
     def update_progress(
         self,
@@ -158,7 +200,7 @@ class KnowledgeBaseService:
         """
         try:
             self.init_task(task_id, status="processing")
-            self.upload_progress[task_id] = {
+            initial_progress: dict[str, Any] = {
                 "status": "processing",
                 "file_index": 0,
                 "file_total": len(files_to_upload),
@@ -166,6 +208,9 @@ class KnowledgeBaseService:
                 "current": 0,
                 "total": 100,
             }
+            if files_to_upload:
+                initial_progress["file_name"] = files_to_upload[0]["file_name"]
+            self.upload_progress[task_id] = initial_progress
 
             uploaded_docs = []
             failed_docs = []
@@ -245,7 +290,7 @@ class KnowledgeBaseService:
     ) -> None:
         try:
             self.init_task(task_id, status="processing")
-            self.upload_progress[task_id] = {
+            initial_progress: dict[str, Any] = {
                 "status": "processing",
                 "file_index": 0,
                 "file_total": len(documents),
@@ -253,6 +298,11 @@ class KnowledgeBaseService:
                 "current": 0,
                 "total": 100,
             }
+            if documents:
+                initial_progress["file_name"] = documents[0].get(
+                    "file_name", "imported_doc_0"
+                )
+            self.upload_progress[task_id] = initial_progress
 
             uploaded_docs = []
             failed_docs = []
@@ -598,7 +648,12 @@ class KnowledgeBaseService:
             raise
 
         try:
-            self.init_task(task_id, status="pending")
+            self.init_task(
+                task_id,
+                status="pending",
+                kb_id=kb_id,
+                files=[file_info["file_name"] for file_info in files_to_upload],
+            )
             asyncio.create_task(
                 self.background_upload_task(
                     task_id=task_id,
@@ -666,7 +721,15 @@ class KnowledgeBaseService:
             raise KnowledgeBaseServiceError("知识库不存在")
 
         task_id = str(uuid.uuid4())
-        self.init_task(task_id, status="pending")
+        self.init_task(
+            task_id,
+            status="pending",
+            kb_id=kb_id,
+            files=[
+                doc.get("file_name", f"imported_doc_{idx}")
+                for idx, doc in enumerate(documents)
+            ],
+        )
         asyncio.create_task(
             self.background_import_task(
                 task_id=task_id,
@@ -683,18 +746,20 @@ class KnowledgeBaseService:
             "message": "import task created, processing in background",
         }
 
-    def get_upload_progress(self, task_id: str | None) -> dict[str, Any]:
-        if not task_id:
-            raise KnowledgeBaseServiceError("缺少参数 task_id")
-        if task_id not in self.upload_tasks:
-            raise KnowledgeBaseServiceError("找不到该任务")
-
-        task_info = self.upload_tasks[task_id]
+    def _serialize_task(
+        self,
+        task_id: str,
+        task_info: dict[str, Any],
+    ) -> dict[str, Any]:
         status = task_info["status"]
-        response_data = {
+        response_data: dict[str, Any] = {
             "task_id": task_id,
             "status": status,
         }
+        if task_info.get("kb_id") is not None:
+            response_data["kb_id"] = task_info["kb_id"]
+        if task_info.get("files"):
+            response_data["files"] = list(task_info["files"])
         if status == "processing" and task_id in self.upload_progress:
             response_data["progress"] = self.upload_progress[task_id]
         if status == "completed":
@@ -702,6 +767,39 @@ class KnowledgeBaseService:
         if status == "failed":
             response_data["error"] = task_info["error"]
         return response_data
+
+    def get_upload_progress(self, task_id: str | None) -> dict[str, Any]:
+        self._prune_finished_tasks()
+        if not task_id:
+            raise KnowledgeBaseServiceError("缺少参数 task_id")
+        if task_id not in self.upload_tasks:
+            raise KnowledgeBaseServiceError("找不到该任务")
+
+        return self._serialize_task(task_id, self.upload_tasks[task_id])
+
+    def list_upload_tasks(self, kb_id: str | None) -> dict[str, Any]:
+        """List active in-memory upload tasks for a knowledge base.
+
+        Args:
+            kb_id: Knowledge base ID to filter active tasks by.
+
+        Returns:
+            Dictionary containing an ``items`` list of active tasks with their
+            ordered file lists and latest progress snapshots.
+
+        Raises:
+            KnowledgeBaseServiceError: If ``kb_id`` is missing or empty.
+        """
+        self._prune_finished_tasks()
+        if not kb_id:
+            raise KnowledgeBaseServiceError("缺少参数 kb_id")
+        items = [
+            self._serialize_task(task_id, task_info)
+            for task_id, task_info in self.upload_tasks.items()
+            if task_info.get("kb_id") == kb_id
+            and task_info.get("status") in ("pending", "processing")
+        ]
+        return {"items": items}
 
     def get_upload_progress_from_dashboard_query(
         self,
@@ -867,7 +965,7 @@ class KnowledgeBaseService:
             raise KnowledgeBaseServiceError("知识库不存在")
 
         task_id = str(uuid.uuid4())
-        self.init_task(task_id, status="pending")
+        self.init_task(task_id, status="pending", kb_id=kb_id, files=[url])
         asyncio.create_task(
             self.background_upload_from_url_task(
                 task_id=task_id,

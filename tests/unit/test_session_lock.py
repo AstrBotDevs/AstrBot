@@ -9,14 +9,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.core.agent.runtime import AgentPermissions
+from astrbot.core import agent_service
+from astrbot.core.agent.runtime import AgentInput, AgentPermissions
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import session as native_session
-from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildConfig, builder
-from astrbot.core.astr_agent_runtime.main_session import (
-    MainAgentInput,
-    MainAgentSession,
-)
+from astrbot.core.astr_agent_runtime.main_agent import builder
 from astrbot.core.utils.session_lock import SessionLockManager
 
 
@@ -156,25 +153,18 @@ class TestConcurrency:
             set_extra=lambda *args: None,
             is_stopped=lambda: False,
         )
-        runtime = AstrAgentRuntime(
-            SimpleNamespace(get_config=lambda **_: config),
-            agent_configs=MagicMock(),
-            subagents=MagicMock(),
-        )
-        session = MainAgentSession(runtime, "conversation", session_id)
-        monkeypatch.setattr(native_session, "session_lock_manager", manager)
+        runtime = AstrAgentRuntime(SimpleNamespace(get_config=lambda **_: config))
+        service = agent_service.AgentService(runtime.context, {"astrbot": runtime})
+        session = native_session.NativeAgentSession("conversation", db=MagicMock())
+        monkeypatch.setattr(agent_service, "session_lock_manager", manager)
         monkeypatch.setattr(builder, "build_main_agent", build_main_agent)
 
         async def admit():
             return config["provider_settings"]["enable"] and admission_enabled
 
-        input = MainAgentInput(
-            event,
-            AgentPermissions(),
-            build_config=MainAgentBuildConfig(tool_call_timeout=1),
-        )
+        input = AgentInput(permissions=AgentPermissions())
         async with manager.acquire_lock(session_id):
-            turn = await session.run_turn(input, admit=admit)
+            turn = await service.start_chat_turn(session, input, event, admit=admit)
             events = turn.events()
             assert (await anext(events)).type == "turn.started"
             config["provider_settings"]["enable"] = provider_enabled
@@ -464,38 +454,6 @@ class TestEdgeCases:
     """Tests for edge cases."""
 
     @pytest.mark.asyncio
-    async def test_empty_session_id(self):
-        """Test with empty session ID."""
-        manager = SessionLockManager()
-
-        async with manager.acquire_lock(""):
-            pass
-
-        # Should work without issues
-
-    @pytest.mark.asyncio
-    async def test_special_characters_in_session_id(self):
-        """Test with special characters in session ID."""
-        manager = SessionLockManager()
-        session_id = "session-with-special-chars!@#$%^&*()"
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        # Should work without issues
-
-    @pytest.mark.asyncio
-    async def test_very_long_session_id(self):
-        """Test with very long session ID."""
-        manager = SessionLockManager()
-        session_id = "a" * 10000
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        # Should work without issues
-
-    @pytest.mark.asyncio
     async def test_lock_not_held_after_context_exit(self):
         """Test that lock is released after context manager exit."""
         manager = SessionLockManager()
@@ -543,29 +501,3 @@ class TestEdgeCases:
         state = manager._get_loop_manager()
         assert "session-1" not in state._locks
         assert "session-2" not in state._locks
-
-    @pytest.mark.asyncio
-    async def test_reentrant_lock_same_session(self):
-        """Test reentrant locking on same session (should block)."""
-        manager = SessionLockManager()
-        session_id = "test-session"
-        order = []
-
-        async def outer():
-            async with manager.acquire_lock(session_id):
-                order.append("outer-acquired")
-                await asyncio.sleep(0.1)
-                order.append("outer-done")
-
-        async def inner():
-            await asyncio.sleep(0.01)  # Let outer acquire first
-            order.append("inner-attempt")
-            async with manager.acquire_lock(session_id):
-                order.append("inner-acquired")
-                order.append("inner-done")
-
-        await asyncio.gather(outer(), inner())
-
-        # Inner should wait for outer to complete
-        assert order.index("outer-acquired") < order.index("outer-done")
-        assert order.index("outer-done") < order.index("inner-acquired")

@@ -40,12 +40,10 @@ def get_subagent_service(context: ContextWrapper[SubAgentContext]) -> SubAgentSe
     Raises:
         ValueError: If application subagents have not been initialized.
     """
-    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
-
-    runtime = context.context._runtime
-    if not isinstance(runtime, AstrAgentRuntime):
+    service = context.context._subagents
+    if service is None:
         raise ValueError("Subagent service is not initialized")
-    return runtime.subagents
+    return service
 
 
 class SpawnAgentTool(FunctionTool):
@@ -109,13 +107,9 @@ class SpawnAgentTool(FunctionTool):
             raise TypeError(
                 "spawn_agent requires messages and accepts only schema arguments"
             )
-        from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
-
-        native = context.context._runtime
-        if not isinstance(native, AstrAgentRuntime):
-            raise ValueError("AstrBot agent runtime is unavailable")
+        service = get_subagent_service(context)
         return json.dumps(
-            await native.spawn_agent(
+            await service.spawn_configured(
                 context.context, messages, config_id=config_id, name=name
             ),
             ensure_ascii=False,
@@ -241,7 +235,7 @@ class SendAgentMessageTool(FunctionTool):
             description=(
                 "Send structured input to an existing agent by agent_id. Returns immediately. "
                 "Its agent runtime may merge input at a safe boundary or queue a new turn using the same conversation. "
-                "Native running follow-ups are currently converted to text with attachment references."
+                "Native agents queue image inputs for a new turn. Files remain text references. Check the result for image warnings."
             ),
             parameters={
                 "type": "object",
