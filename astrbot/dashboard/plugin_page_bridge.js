@@ -1,5 +1,6 @@
 (function attachAstrBotPluginPageBridge() {
   const CHANNEL = "astrbot-plugin-page";
+  const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
   const SELF_ORIGIN = window.location.origin;
   const pendingRequests = new Map();
   const sseHandlers = new Map();
@@ -61,7 +62,8 @@
     return new Promise((resolve, reject) => {
       if (
         (context?.target === "chat_message" || (["chat_workbench", "chat_workbench_with_launcher"].includes(context?.target) && context?.view)) &&
-        action !== "view:action"
+        action !== "view:action" &&
+        action !== "external:open"
       ) {
         reject(
           Object.assign(
@@ -288,6 +290,142 @@
     }
   });
 
+  function openExternal(url) {
+    if (typeof url !== "string" || !url.trim()) {
+      return Promise.reject(
+        Object.assign(
+          new Error("External URL must be a non-empty http(s) URL."),
+          { code: "INVALID_EXTERNAL_URL" },
+        ),
+      );
+    }
+    const userActivation =
+      typeof navigator !== "undefined" ? navigator.userActivation : undefined;
+    if (userActivation && userActivation.isActive === false) {
+      return Promise.reject(
+        Object.assign(
+          new Error("Opening external URLs requires a user gesture."),
+          { code: "USER_ACTIVATION_REQUIRED" },
+        ),
+      );
+    }
+    return makeRequest("external:open", { url });
+  }
+
+  function findLinkFromClickEvent(event) {
+    if (typeof event.composedPath === "function") {
+      for (const node of event.composedPath()) {
+        if (
+          node &&
+          node.nodeType === 1 &&
+          String(node.tagName || "").toUpperCase() === "A" &&
+          typeof node.getAttribute === "function" &&
+          node.getAttribute("href")
+        ) {
+          return node;
+        }
+      }
+    }
+    const target = event.target;
+    if (target && typeof target.closest === "function") {
+      return target.closest("a[href]");
+    }
+    return null;
+  }
+
+  function handleExternalLinkClick(event) {
+    const eventType = String(event?.type || "click");
+    const isPrimaryClick = eventType !== "auxclick" && event?.button === 0;
+    const isMiddleClick = eventType === "auxclick" && event?.button === 1;
+    if (
+      !event ||
+      event.defaultPrevented ||
+      !event.isTrusted ||
+      (!isPrimaryClick && !isMiddleClick) ||
+      event.altKey ||
+      window.parent === window
+    ) {
+      return;
+    }
+    const anchor = findLinkFromClickEvent(event);
+    if (
+      !anchor ||
+      (typeof anchor.hasAttribute === "function" &&
+        anchor.hasAttribute("download"))
+    ) {
+      return;
+    }
+    const baseTarget =
+      typeof document !== "undefined" &&
+      typeof document.querySelector === "function"
+        ? document.querySelector("base[target]")?.getAttribute("target") || ""
+        : "";
+    const rawAnchorTarget = String(anchor.getAttribute("target") || "").trim();
+    const targetAttr = (
+      rawAnchorTarget || String(baseTarget || "").trim()
+    ).toLowerCase();
+    const opensNewTab =
+      isMiddleClick ||
+      Boolean(
+        targetAttr &&
+          targetAttr !== "_self" &&
+          targetAttr !== "_parent" &&
+          targetAttr !== "_top",
+      ) ||
+      Boolean(event.ctrlKey || event.metaKey || event.shiftKey);
+    if (!opensNewTab) {
+      return;
+    }
+    const rawHref = String(anchor.getAttribute("href") || "").trim();
+    if (
+      !rawHref ||
+      rawHref.startsWith("#") ||
+      CONTROL_CHAR_RE.test(rawHref) ||
+      typeof URL !== "function"
+    ) {
+      return;
+    }
+    const baseHref =
+      typeof document !== "undefined" &&
+      typeof document.baseURI === "string" &&
+      document.baseURI
+        ? document.baseURI
+        : undefined;
+    let parsed;
+    try {
+      parsed = baseHref
+        ? new URL(rawHref, baseHref)
+        : new URL(rawHref);
+    } catch {
+      return;
+    }
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return;
+    }
+    if (
+      (SELF_ORIGIN !== "null" && parsed.origin === SELF_ORIGIN) ||
+      (parentOrigin && parentOrigin !== "null" && parsed.origin === parentOrigin)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void openExternal(parsed.href).catch((error) => {
+      console.warn(
+        "AstrBotPluginView: failed to open external link via host, falling back to in-frame navigation.",
+        error,
+      );
+      try {
+        window.location.assign(parsed.href);
+      } catch {
+        // Ignore navigation failures in restricted environments.
+      }
+    });
+  }
+
   window.AstrBotPluginView = {
     async ready() {
       await readyPromise;
@@ -462,10 +600,21 @@
       sseHandlers.delete(subscriptionId);
       return makeRequest("sse:unsubscribe", { subscriptionId });
     },
+    openExternal(url) {
+      return openExternal(url);
+    },
   };
 
   // "Views" is the preferred naming; AstrBotPluginPage stays as an alias.
   window.AstrBotPluginPage = window.AstrBotPluginView;
+
+  if (
+    typeof document !== "undefined" &&
+    typeof document.addEventListener === "function"
+  ) {
+    document.addEventListener("click", handleExternalLinkClick);
+    document.addEventListener("auxclick", handleExternalLinkClick);
+  }
 
   send("ready");
 })();
