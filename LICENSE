@@ -392,6 +392,18 @@ where to find the applicable terms.
 form of a separately written license, or stated as exceptions;
 the above requirements apply either way.
 
+ADDITIONAL ASTRBOT PROJECT PERMISSION
+
+Under section 7 of the GNU Affero General Public License, the copyright
+holders grant the following additional permission:
+
+The name "AstrBot" may be used in source files, documentation, package
+metadata, and user interfaces to identify this Program and modified
+versions of it, provided that modified versions are clearly marked and
+the use does not imply endorsement by the original copyright holders.
+This permission is limited to truthful project identification and does
+not grant any other rights to a trademark, logo, or service mark.
+
   8. Termination.
 
   You may not propagate or modify a covered work except as expressly

@@ -294,6 +294,10 @@ You can enable/disable and rename each command.
 
 To upgrade the AstrBot backend, follow the steps for your installation method in [Update AstrBot](../deploy/update.md).
 
+If your installation supports backend updates in the browser, open `⋮ → Update AstrBot` and click **Switch** next to the target version. Once **Restarting AstrBot** appears, the WebUI waits up to 90 seconds. Closing and reopening the dialog does not reset the timer.
+
+If you see **Restart could not be confirmed**, check the server logs first. **Check again** checks the start time once without reinstalling the update or requesting another restart. You can also click **Refresh now** to check the current version. If the WebUI could not read the start time before the update, it cannot confirm a restart automatically, even if the backend is reachable again.
+
 When AstrBot starts, it automatically checks if the admin panel needs updating. If it does, the first log entry (in yellow) will prompt you.
 
 In the browser WebUI, open `⋮ → Update AstrBot` in the upper-right corner, expand `Advanced settings`, and click `Download and Update` under `Update Dashboard to Latest Version Only`. The page refreshes automatically after a successful update. In the desktop app, the update entry opens the desktop application updater.
