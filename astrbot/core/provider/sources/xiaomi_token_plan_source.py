@@ -28,13 +28,8 @@ class ProviderXiaomiTokenPlan(ProviderAnthropic):
         # Keep api_base fixed; Token Plan users do not need to configure it.
         provider_config["api_base"] = "https://token-plan-cn.xiaomimimo.com/anthropic"
 
-        # Xiaomi Token Plan requires the Authorization: Bearer <token> header.
-        keys = provider_config.get("key", [])
-        actual_key = keys[0] if isinstance(keys, list) and keys else keys
-        if actual_key:
-            provider_config.setdefault("custom_headers", {})["Authorization"] = (
-                f"Bearer {actual_key}"
-            )
+        # Authorization comes from _credential_headers(api_key), so no static
+        # token is baked into custom_headers or reused proxy HTTP clients.
 
         super().__init__(
             provider_config,
@@ -53,6 +48,11 @@ class ProviderXiaomiTokenPlan(ProviderAnthropic):
             )
 
         self.set_model(configured_model)
+
+    def _credential_headers(self, api_key: str) -> dict[str, str]:
+        # Token Plan authenticates with Authorization: Bearer <key>; follow the
+        # active key instead of the first configured key captured in __init__.
+        return {"Authorization": f"Bearer {api_key}"}
 
     async def get_models(self) -> list[str]:
         """Return the hard-coded known model list because Token Plan cannot fetch it dynamically."""
