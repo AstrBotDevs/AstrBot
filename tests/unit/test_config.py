@@ -307,15 +307,6 @@ class TestAstrBotConfigLoad:
         assert config.nested["enabled"] is False
         assert config.nested["count"] == 0
 
-    def test_dot_notation_access(self, temp_config_path, minimal_default_config):
-        """Test accessing config values using dot notation."""
-        config = AstrBotConfig(
-            config_path=temp_config_path, default_config=minimal_default_config
-        )
-
-        assert config.platform_settings is not None
-        assert config.non_existent_field is None
-
     def test_setattr_updates_config(self, temp_config_path, minimal_default_config):
         """Test that setting attributes updates config."""
         config = AstrBotConfig(

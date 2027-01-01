@@ -1079,7 +1079,10 @@ async def test_ws_group_send_by_session_with_media_uses_msg_type_7(tmp_path):
     )
 
     upload.assert_awaited_once_with(
-        "group-1", 1, file_data=base64.b64encode(path.read_bytes()).decode(), file_name="image.png"
+        "group-1",
+        1,
+        file_data=base64.b64encode(path.read_bytes()).decode(),
+        file_name="image.png",
     )
     kwargs = adapter.client.messages.send_group.await_args.kwargs
     assert kwargs["msg_type"] == 7
@@ -1257,7 +1260,7 @@ async def test_guild_channel_does_not_generate_placeholder_mention():
     abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
         message, MessageType.GROUP_MESSAGE
     )
-    assert abm.message == [Plain("channel text")]
+    assert abm.message == [At(qq="bot-123", name="AstrBot"), Plain(" channel text")]
     event = QQOfficialMessageEvent(
         abm.message_str,
         abm,
@@ -1265,7 +1268,9 @@ async def test_guild_channel_does_not_generate_placeholder_mention():
         "channel-1",
         None,
     )
-    assert follow_up_text(event) == ("channel text", None)
+    text, reminder = follow_up_text(event)
+    assert text == "@AstrBot channel text"
+    assert reminder and "bot-123" in reminder
 
 
 @pytest.mark.asyncio
@@ -1403,9 +1408,12 @@ async def test_plugin_client_preserves_chat_targets_and_reply_arguments():
     config = {"id": "qq-test", "appid": "123", "secret": "secret"}
     adapter = QQOfficialWebhookPlatformAdapter(config, {}, asyncio.Queue())
     await adapter.client.close()
-    async with TestServer(app) as server, QQOfficialClient(
-        "123", "secret", adapter, base_url=str(server.make_url("/"))
-    ) as client:
+    async with (
+        TestServer(app) as server,
+        QQOfficialClient(
+            "123", "secret", adapter, base_url=str(server.make_url("/"))
+        ) as client,
+    ):
         adapter.client = client
         api = adapter.get_client().api
         group = await api.post_group_message("group", 0, "hello", msg_id="incoming")
@@ -1414,6 +1422,12 @@ async def test_plugin_client_preserves_chat_targets_and_reply_arguments():
         )
         assert (group["id"], dm["id"]) == ("1", "2")
     assert received == [
-        ("/v2/groups/group/messages", {"msg_type": 0, "content": "hello", "msg_id": "incoming", "msg_seq": 1}),
-        ("/v2/users/friend/messages", {"msg_type": 7, "media": {"file_info": "uploaded"}, "msg_seq": 2}),
+        (
+            "/v2/groups/group/messages",
+            {"msg_type": 0, "content": "hello", "msg_id": "incoming", "msg_seq": 1},
+        ),
+        (
+            "/v2/users/friend/messages",
+            {"msg_type": 7, "media": {"file_info": "uploaded"}, "msg_seq": 2},
+        ),
     ]

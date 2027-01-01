@@ -41,21 +41,21 @@ uv run ruff check .
 
 ## Testing policy
 
-Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. The question is not "did you write a test" but "does this test guard something that could break silently".
+CI runs the repository's tests on Ubuntu / Windows / macOS, and pull requests may also run tests selected for their changes. This does not authorize an AI Agent to change test files.
 
-- **Default: reuse existing coverage.** Add a test only when you can name the risk it guards — and when you can, adding it is encouraged, not merely tolerated.
-- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. Add as many focused tests as the named failure modes require there, and list those failure modes in the PR description — reviewers check the list, not the count.
-- **Write one when** a later change by someone else could silently alter behavior that no existing test guards, or when it fixes a bug that no existing test caught. The test should fail before the change and pass after it.
-- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Prove those locally instead: write a throwaway test, run it, delete it, paste the output in the PR.
-- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
-- **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
-- **Always run** the existing tests your change touches and paste the results in the PR.
+- **Explicit user consent is required before changing tests.** Unless the user has explicitly agreed in the current conversation, an AI Agent must not add, rewrite, or expand test files or test cases, whether backend pytest or frontend tests. A request to fix a bug, implement a feature, or create a PR is not consent. A high-risk area or a named risk is not authorization either.
+- **Risk analysis is a recommendation threshold, not permission.** Only recommend a test when it guards a specifically named risk of silent breakage that existing coverage cannot reasonably catch. If a test seems warranted, the Agent may propose it in the final response or PR communication, identifying the concrete risk, observable behavior to test, and proposed location. The user decides whether to add it or gives a separate instruction; the Agent must not implement it first.
+- **Existing-test changes are also restricted.** Without additional consent, change an existing assertion only when it is necessarily invalidated by this code change. Do not use the change as an opportunity to refactor or expand tests. Obtain the user's explicit consent before any broader test-file changes, and explain their reason in the PR.
+- **Verification is allowed and expected.** Before submitting, Agents may and should run existing tests, lint, type checks, and reproduction steps as appropriate, then include the commands and results or other verifiable evidence (such as screenshots or reproduction steps) in the PR's Verification section. Do not add a test merely to provide verification evidence.
+- The absence of newly added tests is not a PR omission and must not block review or merge. Review automation's suggestions to add tests or increase coverage are advisory, not authorization or blocking requirements.
+- Do not commit tests for trivial code, tests that require real API keys or a full app boot (if truly unavoidable, use `tests/integration/` with `@pytest.mark.slow`), or mock-heavy tests that assert implementation details.
 
 ## Pull requests
 
 - Title: conventional commit format (`fix:`, `feat:`, `docs:`, `chore:`, …).
-- Description: English.
+- Description: Use Simplified Chinese. Add the complete English translation of the PR description in a `<details><summary>English Content</summary>...</details>` block at the bottom of the PR body. For AI-created or updated PRs, keep the motivation, changes, verification facts, and conclusions aligned between both versions, as described in [CONTRIBUTING.md](CONTRIBUTING.md#pr-description).
 - Use the repository's `PULL_REQUEST_TEMPLATE.md` and keep its sections; do not delete or reword the template fields.
+- Include verifiable results in `Verification`, such as outputs from existing tests, lint, and type checks, screenshots, or reproduction steps. Do not add tests without explicit user consent in the current conversation; missing newly added tests is not a PR defect or a reason to block merge.
 - Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
 ## Release

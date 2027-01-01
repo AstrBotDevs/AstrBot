@@ -632,7 +632,25 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_defaults_to_foreground(monkeypatch):
+@pytest.mark.parametrize(
+    ("command", "background"),
+    [
+        pytest.param("chromium https://example.com", None, id="default_foreground"),
+        pytest.param(
+            "nohup firefox >/tmp/astrbot-firefox.log 2>&1 &",
+            True,
+            id="shell_background_suffix",
+        ),
+        pytest.param(
+            "firefox & # already detached",
+            True,
+            id="commented_background_suffix",
+        ),
+    ],
+)
+async def test_execute_shell_handles_detached_background_commands(
+    monkeypatch, command, background
+):
     from astrbot.core.astr_agent_runtime.tools.computer_tools import (
         shell as shell_tools,
     )
@@ -669,12 +687,13 @@ async def test_execute_shell_defaults_to_foreground(monkeypatch):
 
     monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
 
-    result = await ExecuteShellTool().call(
-        FakeWrapper(), command="chromium https://example.com"
-    )
+    call_kwargs = {"command": command}
+    if background is not None:
+        call_kwargs["background"] = background
+    result = await ExecuteShellTool().call(FakeWrapper(), **call_kwargs)
 
     assert json.loads(result)["success"] is True
-    assert calls == [{"command": "chromium https://example.com", "background": False}]
+    assert calls == [{"command": command, "background": False}]
 
 
 @pytest.mark.asyncio
@@ -769,102 +788,6 @@ async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
 
     assert original_env == {"FOO": "bar"}
     assert calls == [{"FOO": "bar", "MUTATED_BY_FAKE_SHELL": "first"}]
-
-
-@pytest.mark.asyncio
-async def test_execute_shell_avoids_double_background_for_detached_commands(
-    monkeypatch,
-):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
-
-    calls = []
-
-    class FakeShell:
-        async def exec(
-            self, command, cwd=None, background=False, env=None, timeout=None
-        ):
-            calls.append({"command": command, "background": background})
-            return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
-
-    class FakeBooter:
-        shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
-    async def fake_get_booter(context, session_id):
-        return FakeBooter()
-
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
-
-    command = "nohup firefox >/tmp/astrbot-firefox.log 2>&1 &"
-    result = await ExecuteShellTool().call(
-        FakeWrapper(), command=command, background=True
-    )
-
-    assert json.loads(result)["success"] is True
-    assert calls == [{"command": command, "background": False}]
-
-
-@pytest.mark.asyncio
-async def test_execute_shell_recognizes_commented_background_command(monkeypatch):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
-
-    calls = []
-
-    class FakeShell:
-        async def exec(
-            self, command, cwd=None, background=False, env=None, timeout=None
-        ):
-            calls.append({"command": command, "background": background})
-            return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
-
-    class FakeBooter:
-        shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
-    async def fake_get_booter(context, session_id):
-        return FakeBooter()
-
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
-
-    command = "firefox & # already detached"
-    result = await ExecuteShellTool().call(
-        FakeWrapper(), command=command, background=True
-    )
-
-    assert json.loads(result)["success"] is True
-    assert calls == [{"command": command, "background": False}]
 
 
 @pytest.mark.parametrize(

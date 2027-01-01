@@ -1,13 +1,13 @@
 <!-- 提交前请阅读并遵循 CONTRIBUTING.md：分支命名、PR 描述、代码规范、测试政策、WebUI 文档同步、发布流程。
+     请在 Verification 中填写与本次改动相关的可核验证据。-->
 
-     未遵循 CONTRIBUTING.md 的 PR（例如缺少验证证据、未按测试政策提交、未同步 WebUI 文档）可能会被直接关闭，恕不逐条说明。
+<!-- Read and follow CONTRIBUTING.md before submitting: branch naming, PR description, code style, testing policy, WebUI docs sync, release.
+     Pull requests should provide verifiable evidence and keep directly related WebUI or documentation requirements in sync. -->
 
-     Read and follow CONTRIBUTING.md before submitting: branch naming, PR description, code style, testing policy, WebUI docs sync, release.
+### Motivation / 动机
 
-     Pull requests that do not follow it — missing evidence, testing policy not followed, WebUI docs out of sync — may be closed without review. -->
-
-<!-- 动机：这个改动解决什么问题？例如 Fixes #123 -->
-<!-- Motivation: what problem does this solve? e.g. Fixes #123 -->
+<!-- 这个改动解决什么问题？例如 Fixes #123 -->
+<!-- What problem does this solve? e.g. Fixes #123 -->
 
 ### Modifications / 改动点
 
@@ -19,12 +19,14 @@
 
 ### Verification / 验证
 
-<!-- 请提供可核验的验证证据：测试输出、截图或复现步骤，并注明验证环境 / Provide verifiable evidence of the verification: test output, screenshots, or reproduction steps, together with the environment used. -->
+<!-- 请提供可核验的验证证据并注明环境，如既有测试、lint、类型检查或复现步骤及其输出/截图。未新增测试不构成缺项或阻塞。若使用 AI Agent 辅助，请遵循 CONTRIBUTING.md 中的测试授权与验证规则。
+     Provide verifiable evidence and the environment, such as existing test, lint, type-check, or reproduction results and screenshots. Not adding tests is not an omission or a reason to block merge. If using AI assistance, follow the testing consent and verification guidance in CONTRIBUTING.md. -->
+
+
+### Checklist / 检查清单
 
 - [ ] 我已提供可核验的验证证据（测试输出、截图或复现步骤）
   / I provided verifiable evidence (test output, screenshots, or reproduction steps).
-
-### Checklist / 检查清单
 
 - [ ] 我已阅读并遵循 `CONTRIBUTING.md`：分支与 PR 命名、代码规范、测试政策、WebUI 文档同步（含 `docs/zh` 与 `docs/en`）、提交规范
   / I read and followed `CONTRIBUTING.md`: branch and PR naming, code style, testing policy, WebUI docs sync (`docs/zh` and `docs/en`), commit conventions.
