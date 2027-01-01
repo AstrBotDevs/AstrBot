@@ -1,16 +1,19 @@
 """Provider-independent tool discovery, startup and host access boundaries."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from astrbot.core.astr_agent_runtime.computer_access import get_booter
 from astrbot.core.astr_agent_runtime.main_agent.computer_use import _apply_sandbox_tools
+from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
 from astrbot.core.astr_agent_runtime.tools.computer_tools import build_computer_tools
 from astrbot.core.computer import computer_client
 from astrbot.core.computer.base import ComputerBooter
 from astrbot.core.computer.providers.registry import SANDBOX_PROVIDERS, SandboxProvider
 from astrbot.core.provider.entities import ProviderRequest
+from astrbot.core.star.context import Context
 from astrbot.core.workspace import LocalAccess, LocalPermissionPolicy, bind_workspace
 
 
@@ -39,9 +42,13 @@ def test_tools_and_instructions_follow_capabilities_across_providers(monkeypatch
                 ),
             )
         request = ProviderRequest()
-        prompt = _apply_sandbox_tools(
-            SimpleNamespace(sandbox_cfg={"booter": name}), request, session_id
+        config = MainAgentBuildConfig(
+            tool_call_timeout=60,
+            computer_use_runtime="sandbox",
+            sandbox_cfg={"booter": name},
         )
+        prompt = _apply_sandbox_tools(config, request, session_id)
+        assert request.func_tool is not None
         handoff = build_computer_tools(
             "sandbox", name, session_id=session_id, for_handoff=True
         )
@@ -78,8 +85,11 @@ async def test_files_only_sandbox_can_boot_and_refresh_without_shell(monkeypatch
     class FilesOnly(ComputerBooter):
         provider_name = "files-only"
         services = frozenset({"skill_sync", "upload"})
-        capabilities = ("filesystem",)
         boots = 0
+
+        @property
+        def capabilities(self):
+            return ("filesystem",)
 
         @property
         def shell(self):
@@ -102,7 +112,8 @@ async def test_files_only_sandbox_can_boot_and_refresh_without_shell(monkeypatch
         "computer_use_runtime": "sandbox",
         "sandbox": {"booter": provider.provider_name},
     }
-    host = SimpleNamespace(get_config=lambda umo: {"provider_settings": settings})
+    host = Mock(spec=Context)
+    host.get_config.return_value = {"provider_settings": settings}
     assert await get_booter(host, "files") is provider
     await sync_skills_to_active_sandboxes()
     assert await get_booter(host, "files") is provider
@@ -115,10 +126,15 @@ async def test_files_only_sandbox_can_boot_and_refresh_without_shell(monkeypatch
 @pytest.mark.asyncio
 async def test_declared_capabilities_cannot_grant_host_access(tmp_path):
     """Even a matching name and host capability list confer no host trust."""
-    provider = SimpleNamespace(
-        provider_name="local",
-        capabilities=("filesystem", "shell", "python", "shell_session", "host"),
-    )
+
+    class Untrusted(ComputerBooter):
+        provider_name = "local"
+
+        @property
+        def capabilities(self):
+            return ("filesystem", "shell", "python", "shell_session", "host")
+
+    provider = Untrusted()
     access = LocalAccess(
         LocalPermissionPolicy(True, True, "host"),
         "session",

@@ -907,6 +907,7 @@ class TestComputerClient:
         assert cached("switch", "cua") is None
         computer = await computer_access.get_booter(context, "switch")
         assert isinstance(computer, CuaBooter)
+        assert computer.capabilities is not None
         assert cached("switch", "cua") == set(computer.capabilities) | computer.services
         assert cached("switch", "shipyard_neo") is None
         neo.available.assert_not_awaited()
