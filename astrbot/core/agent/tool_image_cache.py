@@ -61,6 +61,13 @@ class ToolImageCache:
             "image/gif": ".gif",
             "image/webp": ".webp",
             "image/bmp": ".bmp",
+            "image/heic": ".heic",
+            "image/heif": ".heif",
+            "image/x-icon": ".ico",
+            "image/x-portable-pixmap": ".ppm",
+            "image/x-portable-graymap": ".pgm",
+            "image/x-portable-bitmap": ".pbm",
+            "image/x-portable-anymap": ".pnm",
             "image/svg+xml": ".svg",
         }
         return mime_to_ext.get(mime_type.lower(), ".png")

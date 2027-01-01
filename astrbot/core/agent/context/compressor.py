@@ -8,6 +8,7 @@ from astrbot.core.utils.event_id import new_event_id
 from ...provider.modalities import (
     log_context_sanitize_stats,
     sanitize_contexts_by_modalities,
+    sanitize_inline_images,
 )
 from ..message import Message, dump_messages
 from ..response import AgentResponse
@@ -300,7 +301,7 @@ class LLMSummaryCompressor:
         event_id = new_event_id()
         try:
             response = await self.provider.text_chat(
-                contexts=sanitized_summary_contexts,
+                contexts=await sanitize_inline_images(sanitized_summary_contexts),
                 request_max_retries=1,
             )
             summary_content = (response.completion_text or "").strip()
