@@ -660,9 +660,11 @@ async def test_markdown_chunker_keeps_blockquoted_table_rows_with_header() -> No
         ("-  > ", "   > "),
         ("-\t>\t", "\t>\t"),
         ("- \t> \t", "\t> \t"),
+        ("10. > ", "    > "),
         ("> 10.\t> \t", ">     > \t"),
         ("> > 1.\t>\t", "> >     >\t"),
         ("> > > 10)\t>", "> > >     >"),
+        ("> > > > 10) > ", "> > > >     > "),
     ],
 )
 async def test_markdown_chunker_keeps_list_nested_quote_table_rows_with_spacing_variants(
@@ -670,10 +672,7 @@ async def test_markdown_chunker_keeps_list_nested_quote_table_rows_with_spacing_
 ) -> None:
     header = f"{header_marker}| A | B |"
     separator = f"{continuation_marker}| --- | --- |"
-    rows = [
-        f"{continuation_marker}| {index} | {'x' * 20} |"
-        for index in range(6)
-    ]
+    rows = [f"{continuation_marker}| {index} | {'x' * 20} |" for index in range(6)]
 
     chunks = await MarkdownChunker(chunk_size=64, chunk_overlap=0).chunk(
         "\n".join([header, separator, *rows])
@@ -690,7 +689,9 @@ async def test_markdown_chunker_keeps_list_nested_quote_table_rows_with_spacing_
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_excludes_indented_code_for_nested_quote_lookalike() -> None:
+async def test_markdown_chunker_excludes_indented_code_for_nested_quote_lookalike() -> (
+    None
+):
     doc = (
         "    - > | A | B |\n"
         "      > | --- | --- |\n"
@@ -702,7 +703,9 @@ async def test_markdown_chunker_excludes_indented_code_for_nested_quote_lookalik
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_rejects_heading_inside_list_nested_quote_table_candidate() -> None:
+async def test_markdown_chunker_rejects_heading_inside_list_nested_quote_table_candidate() -> (
+    None
+):
     doc = (
         "- > # A | B |\n"
         "  > --- | --- |\n"
@@ -742,7 +745,9 @@ async def test_markdown_chunker_keeps_empty_and_malformed_tables_as_prose(
 
 
 @pytest.mark.asyncio
-async def test_markdown_chunker_repeats_header_for_table_with_empty_header_cell() -> None:
+async def test_markdown_chunker_repeats_header_for_table_with_empty_header_cell() -> (
+    None
+):
     header = "||"
     separator = "| --- |"
     rows = ["| 1 | xxxxxxxxxx |", "| 2 | yyyyyyyyyy |"]

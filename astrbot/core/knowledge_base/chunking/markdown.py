@@ -557,7 +557,7 @@ class MarkdownChunker(BaseChunker):
 
     @staticmethod
     def _iter_table_cells(text: str) -> Iterator[str]:
-        """Split a table line on unescaped pipes after removing container markers.
+        """Split a line on unescaped pipes after container markers are removed.
 
         A pipe preceded by an odd number of backslashes is escaped cell
         content. After an even run it is a delimiter.
