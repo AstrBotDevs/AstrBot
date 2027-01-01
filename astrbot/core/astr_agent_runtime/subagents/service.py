@@ -38,6 +38,7 @@ from .store import (
 )
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.config import StoredAgentConfig
     from astrbot.core.agent.config_store import AgentConfigStore
     from astrbot.core.star.context import Context
 
@@ -147,6 +148,33 @@ class SubAgentService:
         self._callers[caller.scope] = caller
         return caller
 
+    async def available_subagents(
+        self, config_ids: list[str]
+    ) -> list[StoredAgentConfig]:
+        """Resolve enabled agents in profile order.
+
+        Args:
+            config_ids: Reusable configurations selected by this profile.
+
+        Returns:
+            Selected agents whose runtimes are registered.
+        """
+        if not config_ids:
+            return []
+        configs = await self.agent_configs.list(config_ids=config_ids)
+        available = {}
+        for item in configs:
+            if not item.enabled:
+                continue
+            if item.runtime not in self.runtimes:
+                logger.warning(
+                    f"Skipping subagent configuration {item.config_id}: "
+                    f"runtime {item.runtime!r} is unavailable"
+                )
+                continue
+            available[item.config_id] = item
+        return [available[key] for key in config_ids if key in available]
+
     async def spawn_configured(
         self,
         context: SubAgentContext,
@@ -177,16 +205,31 @@ class SubAgentService:
         policy = config.get("subagents", {})
         if not policy.get("enabled", False):
             raise ValueError("Subagents are disabled for this configuration profile")
-        selected_runtime = "astrbot"
-        selected_config = {}
+        selection = policy.get("config_ids", [])
+        agent_config = None
         if config_id is not None:
-            if config_id not in policy.get("config_ids", []):
+            if config_id not in selection:
                 raise ValueError(
                     f"Agent configuration is not selected by this profile: {config_id}"
                 )
             agent_config = await self.agent_configs.get(config_id)
             if not agent_config.enabled:
                 raise ValueError(f"Agent configuration is disabled: {config_id}")
+        elif not policy.get("allow_generic", True):
+            available = await self.available_subagents(selection)
+            if not available:
+                raise ValueError("No specialized agents are available for this profile")
+            if len(selection) != 1:
+                choices = ", ".join(
+                    f"{item.name} ({item.config_id})" for item in available
+                )
+                raise ValueError(f"Choose a config_id from: {choices}")
+            agent_config = available[0]
+            config_id = agent_config.config_id
+
+        selected_runtime = "astrbot"
+        selected_config = {}
+        if agent_config is not None:
             selected_runtime, selected_config = (
                 agent_config.runtime,
                 agent_config.config,
@@ -196,7 +239,7 @@ class SubAgentService:
         if runtime is None:
             raise ValueError(f"Agent runtime unavailable: {selected_runtime}")
         selected_config = runtime.normalize_config(selected_config, delegated=True)
-        return await self.spawn(
+        result = await self.spawn(
             context,
             messages,
             runtime=selected_runtime,
@@ -204,6 +247,9 @@ class SubAgentService:
             config_id=config_id,
             name=name,
         )
+        if config_id is not None:
+            result["config_id"] = config_id
+        return result
 
     async def spawn(
         self,
@@ -341,6 +387,23 @@ class SubAgentService:
             content = parse_input_content(messages)
             messages = [item.model_dump(exclude_none=True) for item in content]
             agent = self.store.get(agent_id, caller.scope)
+            policy = (
+                caller.context.get_config(umo=caller.scope.umo)
+                .get("agent", {})
+                .get("config", {})
+                .get("subagents", {})
+            )
+            if not policy.get("allow_generic", True):
+                config_id = agent.options.get("config_id")
+                if config_id is None:
+                    raise ValueError("Generic subagents are disabled for this profile")
+                if config_id not in policy.get("config_ids", []):
+                    raise ValueError(
+                        f"Agent configuration is not selected: {config_id}"
+                    )
+                selected = await self.agent_configs.get(config_id)
+                if not selected.enabled or selected.runtime != agent.runtime:
+                    raise ValueError(f"Agent configuration is unavailable: {config_id}")
             runtime = self.runtimes.get(agent.runtime)
             if runtime is None:
                 raise ValueError(f"Agent runtime unavailable: {agent.runtime}")
