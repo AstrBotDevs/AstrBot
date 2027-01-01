@@ -4,7 +4,7 @@
 
 你正在阅读 AstrBot 的**进程内插件（In-Process）开发指南**。进程内插件使用 `astrbot.api`，与 AstrBot Core 共用一个 Python 进程。
 
-AstrBot 4.31 引入了新的插件运行时，支持插件在独立进程中运行并按需申请权限。如果你正在开发新插件，我们推荐使用 [AstrBot Plugin SDK](../sdk/plugin-new.md) 接入新运行时，以获得更稳定、更安全的运行环境。
+AstrBot 4.31 引入了新的插件运行时，支持插件在独立进程中运行并按需申请权限。如果你正在开发新插件，我们推荐使用 [AstrBot Plugin SDK](../sdk-star/plugin-new.md) 接入新运行时，以获得更稳定、更安全的运行环境。
 
 ## 创建插件 {#create}
 

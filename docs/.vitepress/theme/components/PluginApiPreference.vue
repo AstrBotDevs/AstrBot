@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useData } from 'vitepress'
+import { guideBase } from '../../pluginGuides.mjs'
 
 defineProps({ api: { type: String, required: true } })
 const emit = defineEmits(['select'])
@@ -38,7 +39,7 @@ const expanded = ref(true)
         </button>
         <a
           class="help"
-          :href="`${zh ? '' : '/en'}/dev/${api}/introduction.html#api-preference`"
+          :href="`${zh ? '' : '/en'}${guideBase[api]}/introduction.html#api-preference`"
           :aria-label="zh ? 'In-Process 和 SDK 插件的区别' : 'How do In-Process and SDK plugins differ?'"
         >
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20">

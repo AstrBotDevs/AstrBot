@@ -94,7 +94,7 @@ AstrBot 负责接收消息、连接模型、管理对话等基础工作；插件
 请安装你信任的插件。插件市场中的收录不代表对插件稳定性和安全性的保证。进程内插件与 Core 共用 Python 环境。Agent 的本地隔离设置用于限制 Agent 执行，不会自动限制插件代码。
 :::
 
-如果你是作者，市场底部的 **提交我的插件** 会打开 [AstrBot Cloud 插件发布页面](https://cloud.astrbot.app/publish)。根据插件运行方式，查看 [SDK 发布指南](../dev/sdk/plugin-publish.md)或 [In-Process 发布指南](../dev/star/plugin-publish.md)。
+如果你是作者，市场底部的 **提交我的插件** 会打开 [AstrBot Cloud 插件发布页面](https://cloud.astrbot.app/publish)。根据插件运行方式，查看 [SDK 发布指南](../dev/sdk-star/plugin-publish.md)或 [In-Process 发布指南](../dev/star/plugin-publish.md)。
 
 ## 从仓库或文件安装
 
@@ -208,7 +208,7 @@ AstrBot 负责接收消息、连接模型、管理对话等基础工作；插件
 
 先根据插件使用的 Python 包选择指南。进入任意插件开发主题后，可以用「API 偏好」切换到另一种写法。
 
-- [SDK（技术预览）](../dev/sdk/plugin-new.md) 使用 `astrbot_plugin`，需要支持 SDK Bridge 的 AstrBot。
+- [SDK（技术预览）](../dev/sdk-star/plugin-new.md) 使用 `astrbot_plugin`，需要支持 SDK Bridge 的 AstrBot。
 - [In-Process](../dev/star/plugin-new.md) 使用 `astrbot.api`，适合维护在 Core 进程内加载的插件。
 
 先在 `data/plugins/` 下创建一个能回复消息的最小插件，再逐步添加配置、模型调用或工具。发布前在 README 中写明运行方式、兼容版本、依赖和权限。

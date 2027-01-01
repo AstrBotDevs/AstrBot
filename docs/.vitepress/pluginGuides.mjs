@@ -15,6 +15,16 @@ export const movedEventSections = {
   "hooks#delivery": ["before-sending-message", "after-message-sent", "发送消息前", "发送消息后"],
 }
 
+export const guideBase = { sdk: '/dev/sdk-star', star: '/dev/star' }
+
+// Match both source paths (zh/dev/...) and public routes (/dev/..., /en/dev/...).
+export function guideApi(path) {
+  const route = path.replace(/^\/?(?:zh|en)\//, '/')
+  return Object.keys(guideBase).find(api =>
+    route === guideBase[api] || route.startsWith(guideBase[api] + '/')
+  )
+}
+
 // The two guide trees share topic slugs. VitePress uses the same sidebar
 // for its navigation, active links and previous/next buttons.
 export function pluginSidebar(sidebar, mode) {
@@ -23,8 +33,8 @@ export function pluginSidebar(sidebar, mode) {
   return sidebar.map(section => {
     if (!section.base?.endsWith('/dev')) return section
     const items = section.items.flatMap(group => {
-      if (!group.base?.endsWith('/dev/sdk')) return [group]
-      const legacy = { ...group, base: group.base.replace(/sdk$/, 'star') }
+      if (!group.base || guideApi(group.base) !== 'sdk') return [group]
+      const legacy = { ...group, base: group.base.replace(guideBase.sdk, guideBase.star) }
       if (mode === 'star') return [legacy]
       // Include both link sets in llms.txt, independently of browser preferences.
       return [

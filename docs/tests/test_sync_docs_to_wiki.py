@@ -355,7 +355,7 @@ class SyncDocsHelpersTest(unittest.TestCase):
         with TemporaryDirectory() as temp_dir:
             source_root = Path(temp_dir) / "docs"
             wiki_root = Path(temp_dir) / "wiki"
-            for mode in ("sdk", "star"):
+            for mode in ("sdk-star", "star"):
                 page = source_root / "en" / "dev" / mode / "guides" / "simple.md"
                 page.parent.mkdir(parents=True)
                 page.write_text("# Minimal example", encoding="utf-8")
@@ -363,7 +363,7 @@ class SyncDocsHelpersTest(unittest.TestCase):
             module.sync_docs_to_wiki(source_root=source_root, wiki_root=wiki_root)
             sidebar = (wiki_root / "_Sidebar.md").read_text(encoding="utf-8")
             self.assertIn(
-                "dev · SDK\n  - [Minimal example](en-dev-sdk-guides-simple)", sidebar
+                "dev · SDK\n  - [Minimal example](en-dev-sdk-star-guides-simple)", sidebar
             )
             self.assertIn(
                 "dev · In-Process\n  - [Minimal example](en-dev-star-guides-simple)",
@@ -422,7 +422,7 @@ class SyncDocsHelpersTest(unittest.TestCase):
                 "<!-- #endregion intro -->\nAfter\n",
                 encoding="utf-8",
             )
-            for api in ("star", "sdk"):
+            for api in ("star", "sdk-star"):
                 guides = shared.parent / api / "guides"
                 guides.mkdir(parents=True)
                 (guides / "start.md").write_text(
@@ -433,7 +433,7 @@ class SyncDocsHelpersTest(unittest.TestCase):
 
             module.sync_docs_to_wiki(source_root=source, wiki_root=wiki)
             self.assertFalse((wiki / "zh-dev-_shared-guide.md").exists())
-            for api in ("star", "sdk"):
+            for api in ("star", "sdk-star"):
                 page = wiki / f"zh-dev-{api}-guides-start.md"
                 self.assertEqual(
                     page.read_text(encoding="utf-8"),

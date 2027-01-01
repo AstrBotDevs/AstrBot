@@ -82,10 +82,10 @@ sequenceDiagram
 
 #### 能力与授权 {#capability-grants}
 
-**能力（Capability）** 是 Host 对一类操作的权限定义，例如 `message.send`。插件在 `metadata.yaml` 的 [`capabilities`](../sdk/guides/plugin-metadata.md#capabilities) 中声明所需能力。**授权（Grant）** 记录 Host 允许插件使用的能力及其作用范围。插件调用服务时，Host 会检查请求是否在授权范围内。
+**能力（Capability）** 是 Host 对一类操作的权限定义，例如 `message.send`。插件在 `metadata.yaml` 的 [`capabilities`](../sdk-star/guides/plugin-metadata.md#capabilities) 中声明所需能力。**授权（Grant）** 记录 Host 允许插件使用的能力及其作用范围。插件调用服务时，Host 会检查请求是否在授权范围内。
 
 - **回复当前指令**。`greet` 通过 `yield` 提交本次调用的结果，无需额外申请 `message.send`。
-- **[主动发送提醒](../sdk/guides/send-message.md#proactive)**。插件调用 `self.context.messages.send(...)` 向指定会话发送消息，需要获得 `message.send` 授权。
+- **[主动发送提醒](../sdk-star/guides/send-message.md#proactive)**。插件调用 `self.context.messages.send(...)` 向指定会话发送消息，需要获得 `message.send` 授权。
 
 > [!NOTE]
 > 能力授权只约束插件对 Host 服务的访问。插件进程能否读写本机文件或访问网络，取决于部署环境的权限设置。请只安装你信任的插件。

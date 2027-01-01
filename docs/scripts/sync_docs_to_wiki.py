@@ -565,7 +565,7 @@ def build_page_info(
     parts = relative.parts
     group = "Top Level" if len(parts) <= 2 else parts[1].replace("-", " ")
 
-    if parts[1:3] == ("dev", "sdk"):
+    if parts[1:3] == ("dev", "sdk-star"):
         group = "dev · SDK"
     elif parts[1:3] == ("dev", "star"):
         group = "dev · In-Process"

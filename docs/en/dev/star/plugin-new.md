@@ -4,7 +4,7 @@
 
 You're reading the **In-Process plugin guide**. These plugins use `astrbot.api` and share a Python process with AstrBot Core.
 
-AstrBot 4.31 introduced a runtime that runs plugins outside Core and lets them request specific permissions. For new plugins, we recommend the [AstrBot Plugin SDK](../sdk/plugin-new.md) for better fault isolation and control over access to Core services.
+AstrBot 4.31 introduced a runtime that runs plugins outside Core and lets them request specific permissions. For new plugins, we recommend the [AstrBot Plugin SDK](../sdk-star/plugin-new.md) for better fault isolation and control over access to Core services.
 
 ## Create a plugin {#create}
 

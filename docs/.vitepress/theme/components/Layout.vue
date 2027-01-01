@@ -12,7 +12,7 @@ import { useCloseSidebarOnEscape, useSidebar } from 'vitepress/dist/client/theme
 import NavigationProgress from './NavigationProgress.vue'
 import SectionTabs from './SectionTabs.vue'
 import PluginApiPreference from './PluginApiPreference.vue'
-import { movedEventSections, pluginSidebar } from '../../pluginGuides.mjs'
+import { guideApi, guideBase, movedEventSections, pluginSidebar } from '../../pluginGuides.mjs'
 
 const {
   isOpen: isSidebarOpen,
@@ -33,7 +33,7 @@ const preference = ref('sdk')
 
 // A shared URL always opens the requested guide. Only an explicit switch
 // changes the preferred entry point for the rest of the site.
-const guide = computed(() => route.path.match(/^\/(?:en\/)?dev\/(sdk|star)\//)?.[1])
+const guide = computed(() => guideApi(route.path))
 const api = computed(() => guide.value || preference.value)
 const showPreference = computed(() => guide.value && frontmatter.value.search !== false)
 onMounted(() => {
@@ -75,7 +75,7 @@ async function selectApi(next) {
     // Keep the in-memory preference for this session.
   }
   if (next === guide.value) return
-  const target = route.path.replace(/\/dev\/(sdk|star)\//, `/dev/${next}/`)
+  const target = route.path.replace(guideBase[guide.value], guideBase[next])
   const { hash, search } = location
   // A reader scrolling through a long reference may never click an anchor.
   const section = !hash && window.scrollY > 0

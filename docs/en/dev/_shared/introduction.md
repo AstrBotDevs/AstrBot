@@ -82,10 +82,10 @@ At `yield event.plain_result(...)`, `greet` pauses and the Runner hands the resu
 
 #### Capabilities and grants {#capability-grants}
 
-A **capability** identifies a set of operations the Host controls, such as `message.send`. A plugin declares the capabilities it needs under [`capabilities`](../sdk/guides/plugin-metadata.md#capabilities) in `metadata.yaml`. A **grant** records the capability the Host allows the plugin to use and the scope of that access. The Host checks each service request against the plugin's grants.
+A **capability** identifies a set of operations the Host controls, such as `message.send`. A plugin declares the capabilities it needs under [`capabilities`](../sdk-star/guides/plugin-metadata.md#capabilities) in `metadata.yaml`. A **grant** records the capability the Host allows the plugin to use and the scope of that access. The Host checks each service request against the plugin's grants.
 
 - **Replying to a command.** The `greet` handler uses `yield` to submit a result for the current invocation. This requires no additional `message.send` grant.
-- **[Sending a reminder proactively](../sdk/guides/send-message.md#proactive).** The plugin calls `self.context.messages.send(...)` to ask the Host to send a message to a specific conversation. This requires a `message.send` grant.
+- **[Sending a reminder proactively](../sdk-star/guides/send-message.md#proactive).** The plugin calls `self.context.messages.send(...)` to ask the Host to send a message to a specific conversation. This requires a `message.send` grant.
 
 > [!NOTE]
 > Grants govern access to Host services. The deployment environment controls the plugin process's access to local files and the network. Only install plugins you trust.

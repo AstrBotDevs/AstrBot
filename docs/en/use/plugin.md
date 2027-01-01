@@ -94,7 +94,7 @@ When browsing the [AstrBot Cloud Plugin Marketplace](https://cloud.astrbot.app),
 Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
 :::
 
-For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). Follow the publishing guide for [SDK](../dev/sdk/plugin-publish.md) or [In-Process](../dev/star/plugin-publish.md) plugins.
+For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). Follow the publishing guide for [SDK](../dev/sdk-star/plugin-publish.md) or [In-Process](../dev/star/plugin-publish.md) plugins.
 
 ## Install from a repository or file
 
@@ -208,7 +208,7 @@ Use the plugin repository's Issues page or the author's stated support channel. 
 
 Choose a guide based on the Python package your plugin uses. On any plugin development topic, use **API Preference** to switch to the other implementation.
 
-- [SDK (technical preview)](../dev/sdk/plugin-new.md) uses `astrbot_plugin` and requires an AstrBot build with the SDK Bridge.
+- [SDK (technical preview)](../dev/sdk-star/plugin-new.md) uses `astrbot_plugin` and requires an AstrBot build with the SDK Bridge.
 - [In-Process](../dev/star/plugin-new.md) uses `astrbot.api` for plugins loaded in the Core process.
 
 Start with a command that replies to a message in a plugin under `data/plugins/`. Add configuration, model calls or tools as needed. Document the runtime, compatible versions, dependencies and permissions in the README before publishing.

@@ -54,4 +54,4 @@
 
 API 调用方应将 `/api/v1/subagents/config` 和 `/api/subagent/config` 替换为 `/api/v1/agent-configs` 与 `/api/v1/agent-configs/{config_id}`。使用 `/api/v1/agent-runtimes` 查询运行时及默认配置。这些接口需要 `config` 权限，参见 [OpenAPI 权限](../dev/openapi-scopes.md)。
 
-在插件中运行 Agent 并读取运行事件，请参阅 [SDK](../dev/sdk/guides/ai/agent.md#run-session-agent) 或 [In-Process](../dev/star/guides/ai/agent.md#run-session-agent) 指南。
+在插件中运行 Agent 并读取运行事件，请参阅 [SDK](../dev/sdk-star/guides/ai/agent.md#run-session-agent) 或 [In-Process](../dev/star/guides/ai/agent.md#run-session-agent) 指南。

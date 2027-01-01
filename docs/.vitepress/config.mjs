@@ -5,7 +5,7 @@ import { renderMermaidSVG } from "beautiful-mermaid";
 import { defineConfig } from "vitepress";
 import llmstxt from "vitepress-plugin-llms";
 import { head } from "./config/head";
-import { pluginSidebar } from "./pluginGuides.mjs";
+import { guideApi, guideBase, pluginSidebar } from "./pluginGuides.mjs";
 
 const docsSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -380,7 +380,7 @@ const siteConfig = defineConfig({
             items: [
               {
                 text: "插件开发",
-                base: "/dev/sdk",
+                base: guideBase.sdk,
                 collapsed: true,
                 items: [
                   { text: "简介", link: "/introduction" },
@@ -697,7 +697,7 @@ const siteConfig = defineConfig({
             items: [
               {
                 text: "Plugin Development",
-                base: "/en/dev/sdk",
+                base: `/en${guideBase.sdk}`,
                 collapsed: true,
                 items: [
                   { text: "Introduction", link: "/introduction" },
@@ -828,7 +828,7 @@ const siteConfig = defineConfig({
         _render(src, env, md) {
           const html = md.render(src, env);
           if (env.frontmatter?.search === false) return "";
-          const mode = env.relativePath.match(/^(?:zh|en)\/dev\/(sdk|star)\//)?.[1];
+          const mode = guideApi(env.relativePath);
           if (!mode) return html;
           const label = mode === "sdk" ? "SDK" : "In-Process";
           return html.replace(/(<h1\b[^>]*>)/, `$1${label} · `);
