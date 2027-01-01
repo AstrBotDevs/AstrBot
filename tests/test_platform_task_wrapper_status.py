@@ -86,3 +86,37 @@ def test_webhook_adapter_returning_stays_running():
 
     asyncio.run(main())
     assert platform.status == PlatformStatus.RUNNING
+
+
+def test_recorded_error_survives_start_platform_task():
+    # _start_platform_task schedules run() before the wrapper, so an adapter
+    # that records an error and returns immediately does so before the
+    # wrapper first runs; the wrapper must not overwrite ERROR with RUNNING
+    # (which the terminal-status branch would then turn into STOPPED).
+    platform = _StubPlatform(record_error_then_return=True)
+
+    async def main() -> None:
+        manager = PlatformManager.__new__(PlatformManager)
+        manager._platform_tasks = {}
+        manager._start_platform_task("stub", platform)
+        tasks = manager._platform_tasks[platform.client_self_id]
+        await asyncio.gather(tasks.run, tasks.wrapper)
+
+    asyncio.run(main())
+    assert platform.status == PlatformStatus.ERROR
+
+
+def test_recorded_error_survives_start_platform_task_webhook():
+    # Same startup race in unified webhook mode: ERROR must not be
+    # overwritten and then kept as RUNNING by the webhook guard.
+    platform = _StubPlatform(record_error_then_return=True, webhook=True)
+
+    async def main() -> None:
+        manager = PlatformManager.__new__(PlatformManager)
+        manager._platform_tasks = {}
+        manager._start_platform_task("stub", platform)
+        tasks = manager._platform_tasks[platform.client_self_id]
+        await asyncio.gather(tasks.run, tasks.wrapper)
+
+    asyncio.run(main())
+    assert platform.status == PlatformStatus.ERROR
