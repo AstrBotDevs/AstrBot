@@ -90,6 +90,16 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
     return value
 
 
+def _check_cell_length(value: object, row: int, column: int) -> None:
+    """Reject oversized text before openpyxl silently drops the excess."""
+    limit = 32_767
+    if isinstance(value, str) and len(value) > limit:
+        raise ValueError(
+            f"Cell at row {row}, column {column} contains {len(value)} characters; "
+            f"Excel allows at most {limit} characters per cell."
+        )
+
+
 def _display_width(value: object) -> int:
     """Estimate a useful Excel column width for a value.
 
@@ -124,7 +134,8 @@ def convert_csv_to_xlsx(
         has_header: Whether the first source row is a header.
 
     Raises:
-        ValueError: If the source is empty or has no columns.
+        ValueError: If the source is empty, has no columns, or a cell exceeds
+            the Excel text limit.
     """
     text = _decode_source(input_path)
     if not text.strip():
@@ -171,6 +182,7 @@ def convert_csv_to_xlsx(
     border = Border(bottom=Side(style="thin", color="CBD5E1"))
 
     for column, header in enumerate(headers, start=1):
+        _check_cell_length(header, 1, column)
         cell = worksheet.cell(row=1, column=column, value=header)
         cell.fill = header_fill
         cell.font = header_font
@@ -180,6 +192,7 @@ def convert_csv_to_xlsx(
     for row_index, row in enumerate(data_rows, start=2):
         for column_index, raw_value in enumerate(row, start=1):
             value = _parse_scalar(raw_value)
+            _check_cell_length(value, row_index, column_index)
             cell = worksheet.cell(row=row_index, column=column_index, value=value)
             cell.font = body_font
             cell.border = border
