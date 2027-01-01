@@ -871,13 +871,13 @@ async function switchVersion(targetVersion: string) {
   if (initialStartTime === -1) {
     initialStartTime = null;
   }
+  stopUpdateProgressPolling();
   updateProgress.value = {
     ...createEmptyUpdateProgress(),
     id: progressId,
-    status: "running",
     version: targetVersion,
     message: t("core.header.updateDialog.progress.preparing"),
-  } as UpdateProgress;
+  };
   resetRestartFeedbackState();
   updateStatus.value = t("core.header.updateDialog.status.switching");
   installLoading.value = true;
@@ -889,11 +889,18 @@ async function switchVersion(targetVersion: string) {
       initialStartTime = null;
     }
   }
+  // Reopening the dialog resumes running updates. Wait for the baseline
+  // before allowing the dialog watcher to start polling.
   restartStartTime.value = initialStartTime;
-  waitForAstrBotRestart(initialStartTime, false);
-  startUpdateProgressPolling(progressId);
+  updateProgress.value.status = "running";
+  if (updateStatusDialog.value) {
+    waitForAstrBotRestart(initialStartTime, false);
+    startUpdateProgressPolling(progressId);
+  }
   const feedbackIsCurrent = () =>
-    updateStatusDialog.value && updateProgress.value.id === progressId;
+    updateProgress.value.id === progressId &&
+    !restartCompleted.value &&
+    !restartUnconfirmed.value;
 
   updatesApi
     .core({
@@ -902,13 +909,7 @@ async function switchVersion(targetVersion: string) {
       progress_id: progressId,
     })
     .then((res) => {
-      if (
-        !feedbackIsCurrent() ||
-        restartCompleted.value ||
-        restartUnconfirmed.value
-      ) {
-        return;
-      }
+      if (!feedbackIsCurrent()) return;
       updateStatus.value = res.data.message || "";
       if (res.data.status === "error") {
         stopUpdateProgressPolling();
@@ -924,13 +925,9 @@ async function switchVersion(targetVersion: string) {
       }
     })
     .catch((err) => {
-      if (
-        !feedbackIsCurrent() ||
-        restartCompleted.value ||
-        restartUnconfirmed.value
-      ) {
-        return;
-      }
+      if (!feedbackIsCurrent()) return;
+      // A dropped connection can mean a restart. Resume checks on reopen.
+      if (!err?.response && !updateStatusDialog.value) return;
       console.log(err);
       stopUpdateProgressPolling();
       if (!err?.response && restartPollTimer) {
@@ -1003,6 +1000,7 @@ initPasswordWarningFromStorage();
 commonStore.getStartTime();
 
 onUnmounted(() => {
+  updateStatusDialog.value = false;
   stopUpdateProgressPolling();
   stopRestartPolling();
   stopRestartReloadTimer();
