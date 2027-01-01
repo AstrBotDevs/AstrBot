@@ -1208,43 +1208,35 @@ async def test_group_message_without_tag_keeps_plain_text(platform):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("content", "mentions", "body", "chain"),
-    [
-        ("<@bot> hi", [{"id": "bot"}], "hi", [At(qq="bot"), Plain(" hi")]),
-        (
-            "<@!user> ask <@!bot>",
-            [{"id": "user"}, {"id": "bot", "bot": True, "username": "Bot"}],
-            "<@!user> ask",
-            [At(qq="user"), Plain(" ask "), At(qq="bot", name="Bot")],
-        ),
-        (
-            "hi",
-            [{"id": "other", "bot": True}, {"id": "bot", "is_you": True}],
-            "hi",
-            [At(qq="bot"), Plain("hi")],
-        ),
-    ],
-)
-async def test_channel_bot_mention(content, mentions, body, chain):
+async def test_guild_channel_does_not_generate_placeholder_mention():
     message = ChannelMessage(
         {
             "op": 0,
             "t": "AT_MESSAGE_CREATE",
+            "id": "event-channel",
             "d": {
+                "id": "channel-message",
                 "channel_id": "channel-1",
-                "content": content,
+                "content": "<@bot-123> channel text",
                 "author": {"id": "user-1", "username": "User"},
-                "mentions": mentions,
+                "mentions": [{"id": "bot-123", "username": "AstrBot"}],
             },
         }
     )
     abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
         message, MessageType.GROUP_MESSAGE
     )
-    assert abm.self_id == "bot"
-    assert abm.message_str == body
-    assert abm.message == chain
+    assert abm.message == [At(qq="bot-123", name="AstrBot"), Plain(" channel text")]
+    event = QQOfficialMessageEvent(
+        abm.message_str,
+        abm,
+        SimpleNamespace(name="qq_official", id="qq"),
+        "channel-1",
+        None,
+    )
+    text, reminder = follow_up_text(event)
+    assert text == "@AstrBot channel text"
+    assert reminder and "bot-123" in reminder
 
 
 @pytest.mark.asyncio

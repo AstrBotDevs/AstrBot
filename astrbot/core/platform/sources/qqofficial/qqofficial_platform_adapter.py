@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from itertools import count
 from pathlib import Path
@@ -55,6 +56,8 @@ from ...register import register_platform_adapter
 from .qqofficial_group_info import get_qq_group
 from .qqofficial_message_event import QQOfficialMediaSender, QQOfficialMessageEvent
 from .qqofficial_plugin_api import QQOfficialPluginAPI
+
+_CHANNEL_MENTION = re.compile(r'<qqbot-at-user\s+id="([\w-]+)"\s*/>|<@!?([\w-]+)>')
 
 
 async def _handle_interaction_create(client: Any, interaction: Interaction) -> None:
@@ -644,7 +647,6 @@ class QQOfficialPlatformAdapter(Platform):
         """
         import base64
         import json
-        import re
 
         def replace_face(match):
             face_tag = match.group(0)
@@ -678,7 +680,6 @@ class QQOfficialPlatformAdapter(Platform):
         Returns:
             Message content with current and legacy bot mention markup removed.
         """
-        import re
 
         escaped_id = re.escape(mention_id)
         markup_pattern = (
@@ -700,7 +701,6 @@ class QQOfficialPlatformAdapter(Platform):
         Returns:
             Ordered components with each confirmed mention kept at its original position.
         """
-        import re
 
         content = content or ""
         if not mention_names:
@@ -893,21 +893,31 @@ class QQOfficialPlatformAdapter(Platform):
             DirectMessage,
         ):
             is_channel_at = message.name == EventType.AT_MESSAGE_CREATE
+            mention_names = {}
+            content = message.content
+            abm.self_id = ""
             if is_channel_at:
-                # Channel mentions may only mark bots. Prefer an explicit self
-                # match, keeping the first mention as a fallback for unmarked payloads.
-                bot_mention = max(
-                    (m for m in message.mentions if m.id),
-                    key=lambda m: (m.is_you, m.bot),
-                    default=None,
-                )
-                abm.self_id = bot_mention.id if bot_mention else "qq_official"
-            else:
-                abm.self_id = ""
+                mentions = [m for m in message.mentions if m.id]
+                mention_names = {m.id: m.username for m in mentions}
+                candidates = {m.id for m in mentions if m.is_you} or {
+                    m.id for m in mentions if m.bot
+                }
+                if not candidates:
+                    # Channel events may carry inline tags without mention metadata.
+                    for modern, legacy in _CHANNEL_MENTION.findall(content):
+                        mention_names.setdefault(modern or legacy, "")
+                    candidates = set(mention_names)
+
+                if len(candidates) == 1:
+                    abm.self_id = next(iter(candidates))
+                else:
+                    # Preserve ambiguous mentions without assigning a user's ID to the bot.
+                    abm.self_id = "qq_official"
+                    content = _CHANNEL_MENTION.sub(r"@\1\2", content)
 
             plain_content = QQOfficialPlatformAdapter._parse_face_message(
                 QQOfficialPlatformAdapter._strip_bot_mention_markup(
-                    message.content,
+                    content,
                     str(abm.self_id),
                 ).strip()
             )
@@ -922,7 +932,6 @@ class QQOfficialPlatformAdapter(Platform):
                 str(message.author.username),
             )
             if is_channel_at:
-                mention_names = {m.id: m.username for m in message.mentions if m.id}
                 components = QQOfficialPlatformAdapter._parse_ordered_mentions(
                     message.content, mention_names
                 )
@@ -933,6 +942,12 @@ class QQOfficialPlatformAdapter(Platform):
                     msg.append(
                         At(qq=abm.self_id, name=mention_names.get(abm.self_id, ""))
                     )
+                    # Mention rendering joins adjacent components verbatim.
+                    if components and not (
+                        isinstance(components[0], Plain)
+                        and components[0].text[:1].isspace()
+                    ):
+                        msg.append(Plain(" "))
                 msg.extend(components)
             else:
                 if isinstance(message, DirectMessage):
