@@ -302,7 +302,16 @@ def dump_messages(
     """
     dumped: list[dict] = []
     for message in messages:
-        message_data = message.model_dump()
+        # Plain messages only emit role and content. Serialize their blocks
+        # once below, keeping the full serializer for subclasses and tool calls.
+        if (
+            type(message) is Message
+            and message.tool_calls is None
+            and message.tool_call_id is None
+        ):
+            message_data = {"role": message.role, "content": message.content}
+        else:
+            message_data = message.model_dump()
         if message._turn_continuation:
             message_data["_turn_continuation"] = True
         if include_temporary and message._no_save:
