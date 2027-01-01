@@ -15,6 +15,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  savingUpdateReminder: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const emit = defineEmits([
@@ -27,6 +31,7 @@ const emit = defineEmits([
   "toggle-pin",
   "open-view",
   "change-source",
+  "toggle-update-reminder",
 ]);
 
 const loadFailed = computed(() => Boolean(props.extension?.failed));
@@ -63,12 +68,23 @@ const hasUsableRepo = computed(() => {
   return Boolean(String(props.extension?.repo || source?.repo || "").trim());
 });
 
+const updateReminderIgnored = computed(
+  () => props.extension.update_reminder_ignored === true,
+);
+
 const canUpdateExtension = computed(() => {
   return (
     !props.extension?.reserved &&
     (hasKnownInstallSource.value || hasUsableRepo.value)
   );
 });
+
+// Legacy plugins can match a market update by name without a repository URL.
+const canToggleUpdateReminder = computed(
+  () =>
+    !props.extension.reserved &&
+    (canUpdateExtension.value || props.extension.has_update || updateReminderIgnored.value),
+);
 
 const canChangePluginSource = computed(() => {
   return (
@@ -83,7 +99,8 @@ const updateLabel = computed(
 );
 
 const updateExtension = () => {
-  if (canUpdateExtension.value) emit("update", props.extension);
+  if (!canUpdateExtension.value || updateReminderIgnored.value || props.savingUpdateReminder) return;
+  emit("update", props.extension);
 };
 
 const changePluginSource = () => {
@@ -157,13 +174,13 @@ const changePluginSource = () => {
         {{ extension.version }}
       </span>
       <v-chip
-        v-if="extension.has_update"
+        v-if="extension.has_update && !updateReminderIgnored"
         class="update-chip"
         size="small"
         label
         prepend-icon="mdi-arrow-up-circle-outline"
         :title="updateLabel"
-        :disabled="!canUpdateExtension"
+        :disabled="!canUpdateExtension || savingUpdateReminder"
         @click.stop="updateExtension"
       >
         {{ updateLabel }}
@@ -227,6 +244,7 @@ const changePluginSource = () => {
         </v-list-item>
 
         <v-tooltip
+          v-if="!updateReminderIgnored"
           location="left"
           :disabled="canUpdateExtension"
           :text="updateDisabledReason"
@@ -236,7 +254,7 @@ const changePluginSource = () => {
               <v-list-item
                 class="styled-menu-item"
                 prepend-icon="mdi-update"
-                :disabled="!canUpdateExtension"
+                :disabled="!canUpdateExtension || savingUpdateReminder"
                 @click.stop="updateExtension"
               >
                 <v-list-item-title>{{
@@ -248,6 +266,22 @@ const changePluginSource = () => {
             </div>
           </template>
         </v-tooltip>
+
+        <v-list-item
+          v-if="canToggleUpdateReminder"
+          class="styled-menu-item"
+          :prepend-icon="updateReminderIgnored ? 'mdi-bell-outline' : 'mdi-bell-off-outline'"
+          :disabled="savingUpdateReminder"
+          @click.stop="emit('toggle-update-reminder', extension)"
+        >
+          <v-list-item-title>{{
+            tm(
+              updateReminderIgnored
+                ? "card.actions.restoreUpdateReminder"
+                : "card.actions.ignoreUpdateReminder",
+            )
+          }}</v-list-item-title>
+        </v-list-item>
 
         <v-tooltip
           location="left"

@@ -145,13 +145,14 @@ On the **Installed** page, you can:
 
 | Action | When to use it |
 | --- | --- |
-| Update | Click **Update to** followed by the target version at the bottom of the card, then click **Confirm Update**. The dialog shows the target version's changelog when the marketplace provides one. To update all eligible plugins together, choose **Update All Plugins**. The confirmation button shows progress while the update runs. Back up configuration and data for important plugins. |
+| Update | Click **Update to** followed by the target version at the bottom of the card, then click **Confirm Update**. The dialog shows the target version's changelog when the marketplace provides one. To update all eligible plugins together, choose **Update All**. The confirmation button shows progress while the update runs. Back up configuration and data for important plugins. |
+| Ignore update reminders | To keep the current version, open the plugin card’s **⋯** menu and select **Ignore update reminders**. The card hides the update badge and the update or reinstall action. **Update All** skips this plugin. To update it later, select **Restore update reminders** from the same menu. |
 | Reload | Load the existing code again, for example after fixing dependencies or editing code. Reloading does not download a new version. |
 | Open / Close plugin | Use the switch at the top right of the card to activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
 | Handlers | Inspect the commands, tools, and other handlers registered by the plugin. |
 | Delete | Uninstall a plugin. The dialog lets you separately choose whether to also delete its configuration and persistent data. |
 
-Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
+Plugins with available updates appear first unless you have ignored their update reminders. After you update a plugin or ignore its reminders, it returns to its usual position.
 
 Disabled plugins stay disabled across updates and restarts as long as the installation directory, author, and plugin name stay the same.
 

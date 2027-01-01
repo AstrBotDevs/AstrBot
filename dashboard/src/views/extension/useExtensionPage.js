@@ -399,9 +399,35 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const updatableExtensions = computed(() =>
     filteredExtensions.value.filter(
-      (ext) => ext.has_update && !(ext.failed && ext.install_source?.implicit),
+      (ext) => ext.has_update && !ext.update_reminder_ignored && !(ext.failed && ext.install_source?.implicit),
     ),
   );
+
+  let pluginListRequest = 0;
+  const getInstalledPluginId = (ext) => ext.failed ? ext.root_dir_name : ext.name;
+  const savingUpdateReminders = reactive(new Set());
+  const isSavingUpdateReminder = (ext) => savingUpdateReminders.has(getInstalledPluginId(ext));
+
+  const toggleUpdateReminder = async (extension) => {
+    const pluginId = getInstalledPluginId(extension);
+    if (savingUpdateReminders.has(pluginId) || updatingAll.value || updateSubmitting.value) return;
+    const ignored = !extension.update_reminder_ignored;
+    savingUpdateReminders.add(pluginId);
+    try {
+      const { data } = await pluginApi.setUpdateReminder(pluginId, ignored);
+      if (data.status === "error") {
+        toast(data.message || tm("messages.operationFailed"), "error");
+        return;
+      }
+      const current = getInstalledExtension(extension.name, extension.failed ? pluginId : null);
+      if (current) current.update_reminder_ignored = ignored;
+      await getExtensions({ withLoading: false });
+    } catch (error) {
+      toast(resolveErrorMessage(error, tm("messages.operationFailed")), "error");
+    } finally {
+      savingUpdateReminders.delete(pluginId);
+    }
+  };
 
   // 方法
   const toast = (message, success) => {
@@ -411,12 +437,20 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const getExtensions = async ({ withLoading = true } = {}) => {
+    const request = ++pluginListRequest;
     if (withLoading) {
       loading_.value = true;
     }
     try {
       const res = await pluginApi.list();
+      if (request !== pluginListRequest) return;
       Object.assign(extension_data, res.data);
+
+      // Another tab may have ignored or removed the plugin since the dialog opened.
+      if (updateConfirmDialog.show && res.data.status === "ok") {
+        const target = selectedUpdateExtension.value;
+        if (!target || target.update_reminder_ignored) updateConfirmDialog.show = false;
+      }
 
       // 同步插件数据到侧边栏共享状态
       pluginSidebarState.plugins = res.data?.data || [];
@@ -487,9 +521,6 @@ export const useExtensionPage = (initialTab = "installed") => {
       if (res.data.status === "error") {
         toast(res.data.message, "error");
         return;
-      }
-      if (!isFailed) {
-        Object.assign(extension_data, res.data);
       }
       toast(res.data.message, "success");
       await getExtensions();
@@ -787,7 +818,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const updateExtension = async (extensionName, options = {}) => {
     if (updatingAll.value || updateSubmitting.value) return;
     const ext = getInstalledExtension(extensionName, options.failedDirName);
-    if (!ext) return;
+    if (!ext || ext.update_reminder_ignored || isSavingUpdateReminder(ext)) return;
 
     const failedDirName = ext.failed ? ext.root_dir_name : null;
     const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
@@ -816,18 +847,25 @@ export const useExtensionPage = (initialTab = "installed") => {
     updateConfirmDialog.show = true;
   };
 
-  const confirmUpdatePlugin = async () => {
+  const canConfirmUpdate = computed(() => {
     const ext = selectedUpdateExtension.value;
-    if (
-      !updateConfirmDialog.show ||
-      updateSubmitting.value ||
-      updatingAll.value ||
-      !ext
-    ) return;
+    return (
+      updateConfirmDialog.show &&
+      !updateSubmitting.value &&
+      !updatingAll.value &&
+      !!ext &&
+      !ext.update_reminder_ignored &&
+      !isSavingUpdateReminder(ext)
+    );
+  });
+
+  const confirmUpdatePlugin = async () => {
+    if (!canConfirmUpdate.value) return;
+    const ext = selectedUpdateExtension.value;
 
     updateSubmitting.value = true;
     try {
-      const res = await pluginApi.update(ext.failed ? ext.root_dir_name : ext.name, {
+      const res = await pluginApi.update(getInstalledPluginId(ext), {
         proxy: getUpdateDownloadUrl(ext)
           ? ""
           : getRepositoryProxy(ext.repo || ext.install_source?.repo),
@@ -854,7 +892,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const showUpdateAllConfirm = () => {
-    if (updatingAll.value || updateSubmitting.value) return;
+    if (updatingAll.value || updateSubmitting.value || savingUpdateReminders.size) return;
     if (updatableExtensions.value.length === 0) {
       toast(tm("messages.noUpdatesAvailable"), "info");
       return;
@@ -866,6 +904,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const updateAllExtensions = async () => {
     if (
       !updateAllConfirmDialog.show ||
+      savingUpdateReminders.size ||
       updatingAll.value ||
       updateSubmitting.value
     ) return;
@@ -876,7 +915,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     updateAllError.value = "";
     try {
       const res = await pluginApi.updateMany({
-        plugin_ids: targets.map((ext) => ext.failed ? ext.root_dir_name : ext.name),
+        plugin_ids: targets.map(getInstalledPluginId),
         proxy: getSelectedGitHubProxy(),
       });
 
@@ -902,15 +941,26 @@ export const useExtensionPage = (initialTab = "installed") => {
         }
       }
       const skipped = results.filter((result) => result.status === "skipped").length;
-      const failures = results.filter((result) => result.status === "error");
+      const failures = results.filter(
+        (result) => result.status !== "ok" && result.status !== "skipped",
+      );
       if (failures.length === 0) {
-        if (skipped) toast(tm("dialogs.permissions.skipped", { count: skipped }), "info");
-        else toast(tm("messages.updateAllSuccess"), "success");
+        if (skipped) {
+          const declined = results.some(
+            (result) => result.status === "skipped" && result.permission_review,
+          );
+          toast(
+            tm(declined ? "dialogs.permissions.skipped" : "messages.updateAllSkipped", { count: skipped }),
+            declined ? "info" : "success",
+          );
+        } else {
+          toast(tm("messages.updateAllSuccess"), "success");
+        }
         updateAllConfirmDialog.show = false;
       } else {
         const summary = tm("messages.updateAllFailed", {
           failed: failures.length,
-          total: targets.length,
+          total: targets.length - skipped,
         });
         const details = failures.map(
           (failure) => `${failure.name}: ${failure.message}`,
@@ -1605,7 +1655,7 @@ export const useExtensionPage = (initialTab = "installed") => {
               market_plugin_id: candidate.market_plugin_id,
             };
       const res = await pluginApi.bindSource(
-        extension.failed ? extension.root_dir_name : extension.name,
+        getInstalledPluginId(extension),
         payload,
       );
       if (res.data.status === "error") {
@@ -2349,6 +2399,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     totalPages,
     paginatedPlugins,
     updatableExtensions,
+    savingUpdateReminders,
+    isSavingUpdateReminder,
+    toggleUpdateReminder,
     toast,
     getExtensions,
     reloadFailedPlugin,
@@ -2357,6 +2410,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     requestUninstallPlugin,
     handleUninstallConfirm,
     updateExtension,
+    canConfirmUpdate,
     confirmUpdatePlugin,
     showUpdateAllConfirm,
     updateAllExtensions,

@@ -1436,6 +1436,9 @@ export const pluginApi = {
       }),
     );
   },
+  setUpdateReminder(pluginId: string, ignored: boolean) {
+    return typed<null>(openApiV1.setPluginUpdateReminder({ body: { plugin_id: pluginId, ignored } }));
+  },
   page(pluginId: string, pageName: string) {
     return typed<any>(
       openApiV1.getPluginViewById({

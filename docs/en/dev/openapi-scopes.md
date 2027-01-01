@@ -266,6 +266,7 @@ Manage plugins, plugin configuration, plugin sources, and marketplace data.
 | `GET` | `/api/v1/plugins/readme` | — |
 | `POST` | `/api/v1/plugins/reload` | — |
 | `POST` | `/api/v1/plugins/update` | — |
+| `PATCH` | `/api/v1/plugins/update-reminder` | — |
 | `POST` | `/api/v1/plugins/validate/repo` | — |
 | `POST` | `/api/v1/plugins/validate/upload` | — |
 | `POST` | `/api/v1/plugins/version-support/check` | — |
