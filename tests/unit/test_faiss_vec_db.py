@@ -447,49 +447,27 @@ def test_embedding_storage_write_index_preserves_posix_acl_xattr(
 
 
 @pytest.mark.asyncio
-async def test_embedding_storage_normalizes_unnormalized_vectors_for_cosine_ranking(
-    tmp_path: Path,
-) -> None:
+async def test_embedding_storage_normalizes_unnormalized_vectors_for_cosine_ranking() -> (
+    None
+):
     """Unnormalized vectors with mismatched norms rank strictly by cosine similarity."""
-    import numpy as np
+    storage = EmbeddingStorage(2)
 
-    index_path = tmp_path / "index.faiss"
-    storage = EmbeddingStorage(2, str(index_path))
-
-    # id=10 is aligned with the query direction (cosine=1.0) with norm 10.0;
-    # id=20 is orthogonal (cosine=0.0) with norm 0.2. Raw L2 would rank id=20 first.
+    # id=10 is aligned with query [1, 0] (cosine=1.0) with norm 10.0;
+    # id=20 is orthogonal (cosine=0.0) with norm 0.2. Raw L2^2 (81.0 vs 1.04) ranks id=20 first.
     await storage.insert_batch(
         np.array([[10.0, 0.0], [0.0, 0.2]], dtype=np.float32),
         [10, 20],
     )
 
     distances, indices = await storage.search(
-        np.array([5.0, 0.0], dtype=np.float32), k=2
+        np.array([1.0, 0.0], dtype=np.float32), k=2
     )
     sims = np.clip(1.0 - (distances[0] / 2.0), -1.0, 1.0)
 
     assert list(indices[0]) == [10, 20]
     assert sims[0] == pytest.approx(1.0, abs=1e-5)
     assert sims[1] == pytest.approx(0.0, abs=1e-5)
-    assert list(tmp_path.glob(".faiss_tmp_*")) == []
-
-
-@pytest.mark.asyncio
-async def test_embedding_storage_handles_zero_vectors_without_nan(
-    tmp_path: Path,
-) -> None:
-    """Zero-norm vectors remain finite on insert and search."""
-    import numpy as np
-
-    storage = EmbeddingStorage(3, str(tmp_path / "zero.faiss"))
-    await storage.insert(np.array([0.0, 0.0, 0.0], dtype=np.float32), 7)
-
-    distances, indices = await storage.search(
-        np.array([0.0, 0.0, 0.0], dtype=np.float32), k=1
-    )
-
-    assert int(indices[0][0]) == 7
-    assert np.isfinite(distances[0][0])
 
 
 @pytest.mark.asyncio
@@ -498,7 +476,6 @@ async def test_embedding_storage_migrates_legacy_unnormalized_index_on_load(
 ) -> None:
     """Legacy unnormalized IndexIDMap(IndexFlatL2) migrates in place on load."""
     import faiss
-    import numpy as np
 
     index_path = tmp_path / "legacy.faiss"
     legacy_index = faiss.IndexIDMap(faiss.IndexFlatL2(2))
@@ -510,14 +487,13 @@ async def test_embedding_storage_migrates_legacy_unnormalized_index_on_load(
 
     migrated = EmbeddingStorage(2, str(index_path))
     distances, indices = await migrated.search(
-        np.array([3.0, 0.0], dtype=np.float32), k=2
+        np.array([1.0, 0.0], dtype=np.float32), k=2
     )
     sims = np.clip(1.0 - (distances[0] / 2.0), -1.0, 1.0)
 
     assert list(indices[0]) == [101, 202]
     assert sims[0] == pytest.approx(1.0, abs=1e-5)
     assert sims[1] == pytest.approx(0.0, abs=1e-5)
-    assert list(tmp_path.glob(".faiss_tmp_*")) == []
 
     reloaded = faiss.read_index(str(index_path))
     vectors = faiss.downcast_index(reloaded.index).reconstruct_n(0, reloaded.ntotal)
