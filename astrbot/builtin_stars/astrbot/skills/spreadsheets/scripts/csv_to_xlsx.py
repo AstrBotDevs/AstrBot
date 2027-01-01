@@ -107,7 +107,7 @@ def convert_csv_to_xlsx(
     Raises:
         ValueError: If the source is empty or has no columns.
     """
-    text = decode_delimited(input_path, delimiter=delimiter)
+    text = decode_delimited(input_path)
     if not text.strip():
         raise ValueError("Delimited input is empty.")
     if delimiter is None:
