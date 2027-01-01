@@ -1729,11 +1729,8 @@ class PluginManager:
                             f"Plugin {smd.name} did not terminate cleanly: {e!s}. "
                             "The plugin may not work correctly.",
                         )
-                    if smd.name and (
-                        smd.activated
-                        or smd.import_deferred
-                        or smd.runtime_kind is PluginRuntimeKind.SDK
-                    ):
+                    # Disabled plugins also retain imported code and registrations.
+                    if smd.name:
                         await self._unbind_plugin(smd.name, specified_module_path)
 
             if background:
