@@ -55,6 +55,8 @@ export function getProviderIcon(type) {
     "bailian": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/bailian-color.svg",
     "volcengine": 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/volcengine-color.svg',
     'huggingface': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/huggingface.svg',
+    'stepfun': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/stepfun-color.svg',
+    'elevenlabs': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/elevenlabs.svg',
     'opencode': 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons/opencode.svg',
   };
   return icons[type] || '';
@@ -99,7 +101,8 @@ export function isMonochromeProviderIcon(type) {
     'huggingface',
     'opencode',
     'coze',
-    'deerflow'
+    'deerflow',
+    'elevenlabs'
   ].includes(type);
 }
 
