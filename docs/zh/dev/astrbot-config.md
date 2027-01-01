@@ -408,7 +408,7 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 > 此配置项仅在 `data/cmd_config.json` 中生效，AstrBot 不会读取 `data/config/` 目录下的配置文件中的此项。
 
-已配置的模型实例列表，关联自 `provider_sources`。
+已配置的模型实例列表，关联自 `provider_sources`。使用 OpenAI Chat Completions 格式的模型支持 `reasoning_history`（`auto`、`required` 或 `strip`，默认 `auto`），用于控制历史 assistant 消息中的 `reasoning_content` 字段，详见[配置自定义模型参数](../config/model-config.md)。
 
 ### `provider_settings`
 

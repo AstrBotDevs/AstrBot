@@ -408,7 +408,7 @@ List of configured model provider connection sources (storing API Base URL, API 
 
 > This item only takes effect in `data/cmd_config.json`; AstrBot does not read this from configuration files in the `data/config/` directory.
 
-List of configured model instances linked to `provider_sources`.
+List of configured model instances linked to `provider_sources`. Models that use the OpenAI Chat Completions format support `reasoning_history` (`auto`, `required`, or `strip`; default `auto`), which controls the `reasoning_content` field in past assistant messages. See [Configure Custom Model Parameters](../config/model-config.md).
 
 ### `provider_settings`
 
