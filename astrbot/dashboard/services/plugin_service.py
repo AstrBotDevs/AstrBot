@@ -327,26 +327,35 @@ class PluginService:
                 and not plugin._external
                 and metadata_dir is not None
             ):
-                declaration = read_sdk_manifest(metadata_dir)
-                if declaration is not None:
-                    from astrbot_plugin.errors import InvalidPluginMetadata
+                from astrbot_plugin.errors import InvalidPluginMetadata
 
-                    from astrbot.core.star.sdk_bridge.policy import (
-                        preview_capabilities,
-                    )
+                from astrbot.core.star.sdk_bridge.policy import preview_capabilities
 
-                    try:
+                try:
+                    declaration = read_sdk_manifest(metadata_dir)
+                    if declaration is None:
+                        logger.warning(
+                            "SDK manifest is missing or invalid for plugin %s",
+                            plugin.name,
+                        )
+                    else:
                         capabilities = preview_capabilities(
                             plugin,
                             declaration,
                             Path(self.plugin_manager.plugin_config_path),
                         )
-                    except (InvalidPluginMetadata, ValueError, RuntimeError) as exc:
-                        logger.warning(
-                            "Failed to preview SDK permissions for %s: %s",
-                            plugin.name,
-                            exc,
-                        )
+                except (
+                    InvalidPluginMetadata,
+                    AttributeError,
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                ) as exc:
+                    logger.warning(
+                        "Failed to preview SDK permissions for %s: %s",
+                        plugin.name,
+                        exc,
+                    )
             return {
                 **self.serialize_plugin_base(
                     plugin,
