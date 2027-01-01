@@ -1,4 +1,4 @@
-import { ref, shallowRef, computed } from 'vue';
+import { ref, shallowRef, computed, watch } from 'vue';
 import { fileApi } from '@/api/v1';
 import { useChunkedUpload } from '@/composables/useChunkedUpload';
 
@@ -30,21 +30,113 @@ export interface ActiveUploadView {
 interface UploadEntry {
     file: File;
     signature: string;
+    context: string;
     uploader: ReturnType<typeof useChunkedUpload>;
 }
 
-export function useMediaHandling() {
+interface MediaHandlingOptions {
+    contextKey?: () => string;
+}
+
+export function useMediaHandling(options: MediaHandlingOptions = {}) {
+    const contextKey = () => options.contextKey?.() ?? '';
+    const stagedFilesByContext = ref<Record<string, StagedFileInfo[]>>({});
     const stagedFiles = ref<StagedFileInfo[]>([]);
+    let currentContext = contextKey();
+    const currentContextRef = ref(currentContext);
+    watch(contextKey, (nextContext) => {
+        stagedFilesByContext.value[currentContext] = stagedFiles.value;
+        currentContext = nextContext;
+        currentContextRef.value = nextContext;
+        stagedFiles.value = stagedFilesByContext.value[nextContext] ?? [];
+    }, { flush: 'sync' });
+
+    function stagedForContext(context: string): StagedFileInfo[] {
+        if (context === currentContext) return stagedFiles.value;
+        let files = stagedFilesByContext.value[context];
+        if (!files) {
+            files = [];
+            stagedFilesByContext.value[context] = files;
+        }
+        return files;
+    }
+
+    function renameContext(oldContext: string, newContext: string) {
+        if (oldContext === newContext) return;
+        const pendingOld = pendingFileSignatures.get(oldContext);
+        if (pendingOld) {
+            const target = pendingFor(newContext);
+            pendingOld.forEach(signature => target.add(signature));
+            pendingFileSignatures.delete(oldContext);
+        }
+
+        const oldStaged = oldContext === currentContext
+            ? stagedFiles.value
+            : stagedFilesByContext.value[oldContext];
+        if (oldStaged?.length) {
+            if (newContext === currentContext) {
+                stagedFiles.value = [...stagedFiles.value, ...oldStaged];
+            } else {
+                stagedForContext(newContext).push(...oldStaged);
+            }
+        }
+        if (oldContext === currentContext) {
+            stagedFiles.value = [];
+        }
+        delete stagedFilesByContext.value[oldContext];
+
+        const oldActive = activeUploads.value[oldContext] ?? [];
+        if (oldActive.length) {
+            oldActive.forEach(entry => { entry.context = newContext; });
+            setActive(newContext, [...activeFor(newContext), ...oldActive]);
+            setActive(oldContext, []);
+        }
+        const oldFailed = failedUploads.value[oldContext] ?? [];
+        if (oldFailed.length) {
+            oldFailed.forEach(entry => { entry.context = newContext; });
+            setFailed(newContext, [...failedFor(newContext), ...oldFailed]);
+            setFailed(oldContext, []);
+        }
+        activeUploadContexts.forEach(upload => {
+            if (upload.context === oldContext) upload.context = newContext;
+        });
+    }
     const mediaCache = ref<Record<string, string>>({});
-    const pendingFileSignatures = new Set<string>();
+    const pendingFileSignatures = new Map<string, Set<string>>();
     // shallowRef: entries hold uploader instances whose internal refs must
     // stay intact (a deep ref() would unwrap them), so updates reassign.
-    const failedUploads = shallowRef<UploadEntry[]>([]);
-    const activeUploads = shallowRef<UploadEntry[]>([]);
+    const failedUploads = shallowRef<Record<string, UploadEntry[]>>({});
+    const activeUploads = shallowRef<Record<string, UploadEntry[]>>({});
+    const activeUploadContexts = new Set<{ context: string }>();
+
+    function pendingFor(context: string): Set<string> {
+        let pending = pendingFileSignatures.get(context);
+        if (!pending) {
+            pending = new Set<string>();
+            pendingFileSignatures.set(context, pending);
+        }
+        return pending;
+    }
+
+    function activeFor(context: string): UploadEntry[] {
+        return activeUploads.value[context] ?? [];
+    }
+
+    function setActive(context: string, entries: UploadEntry[]) {
+        activeUploads.value = { ...activeUploads.value, [context]: entries };
+    }
+
+    function failedFor(context: string): UploadEntry[] {
+        return failedUploads.value[context] ?? [];
+    }
+
+    function setFailed(context: string, entries: UploadEntry[]) {
+        failedUploads.value = { ...failedUploads.value, [context]: entries };
+    }
 
     // Display-only projection of failed uploads for the input area.
     const failedUploadViews = computed<FailedUploadView[]>(() =>
-        failedUploads.value.map(entry => ({
+        failedFor(currentContextRef.value).map(entry => ({
             name: entry.file.name,
             size: entry.file.size,
             error: entry.uploader.errorMessage.value
@@ -53,7 +145,7 @@ export function useMediaHandling() {
 
     // Display-only projection of in-flight uploads (progress chips).
     const activeUploadViews = computed<ActiveUploadView[]>(() =>
-        activeUploads.value.map(entry => ({
+        activeFor(currentContextRef.value).map(entry => ({
             name: entry.file.name,
             size: entry.file.size,
             percent: entry.uploader.percent.value
@@ -85,11 +177,11 @@ export function useMediaHandling() {
         return `meta:${file.name}:${file.size}:${file.type}:${file.lastModified}`;
     }
 
-    function isDuplicateFile(signature: string) {
+    function isDuplicateFile(signature: string, context: string) {
         return (
-            pendingFileSignatures.has(signature) ||
-            stagedFiles.value.some(file => file.signature === signature) ||
-            failedUploads.value.some(entry => entry.signature === signature)
+            pendingFor(context).has(signature) ||
+            stagedForContext(context).some(file => file.signature === signature) ||
+            failedFor(context).some(entry => entry.signature === signature)
         );
     }
 
@@ -110,7 +202,7 @@ export function useMediaHandling() {
         }
     }
 
-    function stageUploaded(file: File, data: any, signature: string): StagedFileInfo {
+    function stageUploaded(file: File, data: any, signature: string, context: string): StagedFileInfo {
         const stagedFile = {
             attachment_id: data.attachment_id,
             filename: data.filename,
@@ -119,35 +211,50 @@ export function useMediaHandling() {
             type: data.type,
             signature
         };
-        stagedFiles.value.push(stagedFile);
+        stagedForContext(context).push(stagedFile);
         return stagedFile;
     }
 
-    async function uploadStagedFile(file: File): Promise<StagedFileInfo | undefined> {
-        const signature = await getFileSignature(file);
-        if (isDuplicateFile(signature)) return undefined;
-
-        pendingFileSignatures.add(signature);
+    async function uploadStagedFile(
+        file: File,
+        contextOverride?: string,
+    ): Promise<StagedFileInfo | undefined> {
+        const uploadContext = { context: contextOverride ?? contextKey() };
+        activeUploadContexts.add(uploadContext);
         try {
-            if (file.size >= CHUNKED_UPLOAD_THRESHOLD) {
-                return await uploadChunkedStagedFile(file, signature);
+            const signature = await getFileSignature(file);
+            if (isDuplicateFile(signature, uploadContext.context)) return undefined;
+
+            pendingFor(uploadContext.context).add(signature);
+            try {
+                if (file.size >= CHUNKED_UPLOAD_THRESHOLD) {
+                    return await uploadChunkedStagedFile(file, signature, uploadContext);
+                }
+                const formData = new FormData();
+                formData.append('file', file);
+                const response = await fileApi.upload(formData);
+                return stageUploaded(file, response.data.data, signature, uploadContext.context);
+            } catch (err) {
+                console.error('Error uploading file:', err);
+                return undefined;
+            } finally {
+                const pending = pendingFor(uploadContext.context);
+                pending.delete(signature);
+                if (pending.size === 0) pendingFileSignatures.delete(uploadContext.context);
             }
-            const formData = new FormData();
-            formData.append('file', file);
-            const response = await fileApi.upload(formData);
-            return stageUploaded(file, response.data.data, signature);
-        } catch (err) {
-            console.error('Error uploading file:', err);
-            return undefined;
         } finally {
-            pendingFileSignatures.delete(signature);
+            activeUploadContexts.delete(uploadContext);
         }
     }
 
     // Large files go through the resumable chunked upload endpoints; a
     // failure keeps the session entry so the user can resume from the
     // last received chunk instead of starting over.
-    async function uploadChunkedStagedFile(file: File, signature: string): Promise<StagedFileInfo | undefined> {
+    async function uploadChunkedStagedFile(
+        file: File,
+        signature: string,
+        uploadContext: { context: string },
+    ): Promise<StagedFileInfo | undefined> {
         const uploader = useChunkedUpload({
             initUpload: ({ filename, total_size }) =>
                 fileApi.initUpload({ filename, total_size, content_type: file.type }),
@@ -156,21 +263,23 @@ export function useMediaHandling() {
             abortUpload: fileApi.abortUpload,
             statusUpload: fileApi.statusUpload
         });
-        const entry: UploadEntry = { file, signature, uploader };
-        activeUploads.value = [...activeUploads.value, entry];
+        const entryContext = uploadContext.context;
+        const entry: UploadEntry = { file, signature, context: entryContext, uploader };
+        setActive(entryContext, [...activeFor(entryContext), entry]);
         const result = await uploader.start(file);
-        activeUploads.value = activeUploads.value.filter(e => e !== entry);
+        const completedContext = uploadContext.context;
+        setActive(completedContext, activeFor(completedContext).filter(e => e !== entry));
         if (result) {
-            return stageUploaded(file, result, signature);
+            return stageUploaded(file, result, signature, completedContext);
         }
         if (uploader.status.value === 'error') {
-            failedUploads.value = [...failedUploads.value, entry];
+            setFailed(completedContext, [...failedFor(completedContext), entry]);
         }
         return undefined;
     }
 
     function cancelActiveUpload(index: number) {
-        const entry = activeUploads.value[index];
+        const entry = activeFor(currentContextRef.value)[index];
         if (!entry) return;
         // The start() promise settles as cancelled; the entry is removed by
         // the settle path in uploadChunkedStagedFile.
@@ -178,47 +287,50 @@ export function useMediaHandling() {
     }
 
     async function retryFailedUpload(index: number): Promise<StagedFileInfo | undefined> {
-        const entry = failedUploads.value[index];
+        const context = currentContextRef.value;
+        const entry = failedFor(context)[index];
         if (!entry) return undefined;
         // Move to active: blocks a second click from running resume()
         // concurrently on the same session and shows live progress.
-        failedUploads.value = failedUploads.value.filter(e => e !== entry);
-        activeUploads.value = [...activeUploads.value, entry];
+        setFailed(context, failedFor(context).filter(e => e !== entry));
+        setActive(context, [...activeFor(context), entry]);
         const result = await entry.uploader.resume();
-        activeUploads.value = activeUploads.value.filter(e => e !== entry);
+        setActive(context, activeFor(context).filter(e => e !== entry));
         if (!result) {
             if (entry.uploader.status.value === 'error') {
-                failedUploads.value = [...failedUploads.value, entry];
+                setFailed(context, [...failedFor(context), entry]);
             }
             return undefined;
         }
-        return stageUploaded(entry.file, result, entry.signature);
+        return stageUploaded(entry.file, result, entry.signature, entry.context);
     }
 
     async function discardFailedUpload(index: number) {
-        const entry = failedUploads.value[index];
+        const context = currentContextRef.value;
+        const entry = failedFor(context)[index];
         if (!entry) return;
-        failedUploads.value = failedUploads.value.filter(e => e !== entry);
+        setFailed(context, failedFor(context).filter(e => e !== entry));
         await entry.uploader.cancel();
     }
 
-    async function processAndUploadImage(file: File) {
-        return uploadStagedFile(file);
+    async function processAndUploadImage(file: File, context?: string) {
+        return uploadStagedFile(file, context);
     }
 
-    async function processAndUploadFile(file: File) {
-        return uploadStagedFile(file);
+    async function processAndUploadFile(file: File, context?: string) {
+        return uploadStagedFile(file, context);
     }
 
     async function handlePaste(event: ClipboardEvent) {
         const items = event.clipboardData?.items;
         if (!items) return;
+        const context = contextKey();
 
         for (let i = 0; i < items.length; i++) {
             if (items[i].type.indexOf('image') !== -1) {
                 const file = items[i].getAsFile();
                 if (file) {
-                    await processAndUploadImage(file);
+                    await processAndUploadImage(file, context);
                 }
             }
         }
@@ -288,7 +400,29 @@ export function useMediaHandling() {
         stagedFiles.value = [];
     }
 
+    function revokeStagedFiles(files: StagedFileInfo[]) {
+        files.forEach(file => {
+            if (file.url.startsWith('blob:')) {
+                URL.revokeObjectURL(file.url);
+            }
+        });
+    }
+
+    function discardStaged(context: string) {
+        if (context === currentContext) {
+            revokeStagedFiles(stagedFiles.value);
+            stagedFiles.value = [];
+        } else if (stagedFilesByContext.value[context]) {
+            revokeStagedFiles(stagedFilesByContext.value[context]);
+        }
+        delete stagedFilesByContext.value[context];
+    }
+
     function cleanupMediaCache() {
+        revokeStagedFiles(stagedFiles.value);
+        Object.values(stagedFilesByContext.value).forEach(revokeStagedFiles);
+        stagedFiles.value = [];
+        stagedFilesByContext.value = {};
         Object.values(mediaCache.value).forEach(url => {
             if (url.startsWith('blob:')) {
                 URL.revokeObjectURL(url);
@@ -329,6 +463,8 @@ export function useMediaHandling() {
         discardFailedUpload,
         cancelActiveUpload,
         clearStaged,
+        discardStaged,
+        renameContext,
         cleanupMediaCache
     };
 }

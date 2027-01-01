@@ -801,8 +801,10 @@ const {
   discardFailedUpload,
   cancelActiveUpload,
   clearStaged,
+  discardStaged,
+  renameContext,
   cleanupMediaCache,
-} = useMediaHandling();
+} = useMediaHandling({ contextKey: () => currSessionId.value });
 
 const { isDragging, dragEvents } = useDragUpload((files) => {
   if (isProviderWorkspace.value || isOnboardingWorkspace.value) return;
@@ -1646,6 +1648,7 @@ async function deleteSidebarSession(session: Session) {
 
   const wasCurrent = currSessionId.value === session.session_id;
   await deleteSession(session.session_id);
+  discardStaged(session.session_id);
   if (wasCurrent) {
     selectedProjectId.value = null;
     await router.push("/chat");
@@ -1666,6 +1669,7 @@ async function deleteProjectSession(
   projectId = selectedProjectId.value,
 ) {
   await deleteSession(sessionId);
+  discardStaged(sessionId);
   if (projectId) {
     await loadProjectSessions(projectId);
   } else {
@@ -1761,11 +1765,13 @@ async function sendCurrentMessage(viewText?: string) {
   sending.value = true;
   try {
     let sessionId = currSessionId.value;
+    const previousSessionId = sessionId;
     const targetProjectId = selectedProjectId.value;
     const targetProject = selectedProject.value;
     if (!sessionId) {
       sessionId = await newSession();
       await nextTick();
+      renameContext(previousSessionId, sessionId);
       draft.value = draftText;
       if (targetProjectId) {
         await addSessionToProject(sessionId, targetProjectId);
@@ -2161,11 +2167,12 @@ function removeThreadFromMessages(threadId: string) {
 
 async function handleFilesSelected(files: FileList | File[]) {
   const selectedFiles = Array.from(files || []);
+  const context = currSessionId.value;
   for (const file of selectedFiles) {
     if (file.type.startsWith("image/")) {
-      await processAndUploadImage(file);
+      await processAndUploadImage(file, context);
     } else {
-      await processAndUploadFile(file);
+      await processAndUploadFile(file, context);
     }
   }
 }
