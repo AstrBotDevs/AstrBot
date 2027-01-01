@@ -11,8 +11,7 @@ from typing import TYPE_CHECKING, Literal
 from astrbot.core import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
-from astrbot.core.computer import Computer
-from astrbot.core.computer.computer_client import get_booter
+from astrbot.core.computer import Computer, computer_client
 from astrbot.core.computer.process_sandbox import (
     get_process_sandbox_status,
 )
@@ -28,6 +27,9 @@ from astrbot.core.workspace import (
 )
 
 if TYPE_CHECKING:
+    from astrbot.core.computer.base import ComputerBooter
+    from astrbot.core.star.context import Context
+
     from .context import AstrAgentContext
 
 LOCAL_NETWORK_POLICY_NOTICE = (
@@ -36,6 +38,15 @@ LOCAL_NETWORK_POLICY_NOTICE = (
     "HTTP/HTTPS, or disabled certificate verification; these do not change the policy. "
     "Local offline operations are still allowed."
 )
+
+
+async def get_booter(context: Context, session_id: str) -> ComputerBooter:
+    """Provision agent skills once when the configured environment starts."""
+    from astrbot.core.skills.sandbox_sync import sync_skills_to_sandbox
+
+    return await computer_client.get_booter(
+        context, session_id, initialize=sync_skills_to_sandbox
+    )
 
 
 async def workspace_root_for_context(

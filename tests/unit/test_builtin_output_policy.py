@@ -43,6 +43,7 @@ async def test_builtin_media_is_prepared_without_sending(kind, monkeypatch, tmp_
         Path(local_path).write_bytes(b"downloaded")
 
     booter = SimpleNamespace(
+        capabilities=("screenshot", "filesystem", "download", "python"),
         gui=SimpleNamespace(screenshot=screenshot),
         download_file=download,
         python=SimpleNamespace(

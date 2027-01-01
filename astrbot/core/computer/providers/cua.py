@@ -18,6 +18,7 @@ from ..components import (
     ShellComponent,
 )
 from .cua_defaults import CUA_CONFIG_KEYS, CUA_DEFAULT_CONFIG
+from .registry import FILE_SERVICES
 from .shipyard_search_file_util import search_files_via_shell
 
 _POSIX_OS_TYPES = {"linux", "darwin", "macos"}
@@ -744,6 +745,13 @@ class CuaBooter(ComputerBooter):
     ) -> None:
         self.image = image
         self.os_type = os_type
+        # The skill installer runs POSIX shell commands, even when the guest
+        # exposes a native file API.
+        self.services = (
+            FILE_SERVICES
+            if _is_posix_os_type(os_type)
+            else FILE_SERVICES - {"skill_sync"}
+        )
         self.ttl = ttl
         self.telemetry_enabled = telemetry_enabled
         self.local = local

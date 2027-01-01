@@ -109,6 +109,7 @@ async def test_local_execute_shell_manages_running_and_closed_results(
     class FakeConfig:
         def get_config(self, umo):
             return {
+                "admins_id": ["admin-user"],
                 "provider_settings": {
                     "computer_use_runtime": "local",
                     "computer_use_local_permissions": {
@@ -629,6 +630,7 @@ async def test_execute_shell_handles_detached_background_commands(
             return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
 
     class FakeConfig:
@@ -674,6 +676,7 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
             return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
 
     class FakeConfig:
@@ -719,6 +722,7 @@ async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
             return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
 
     class FakeConfig:
@@ -782,6 +786,7 @@ async def test_execute_shell_reports_blank_exception_type(monkeypatch):
             raise BlankError()
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
 
     class FakeConfig:

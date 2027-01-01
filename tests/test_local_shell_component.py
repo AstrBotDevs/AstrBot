@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import locale
 import os
 import shlex
 import shutil
@@ -117,7 +118,7 @@ def test_local_shell_component_prefers_pwsh_when_available(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.sys, "platform", "win32")
     monkeypatch.setattr(
-        local_booter.shutil,
+        shutil,
         "which",
         lambda cmd: "/opt/pwsh" if cmd == "pwsh" else None,
     )
@@ -145,7 +146,7 @@ def test_exec_falls_back_to_powershell_when_pwsh_missing(monkeypatch):
 
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.sys, "platform", "win32")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
 
     result = asyncio.run(LocalShellComponent().exec("Get-ChildItem"))
 
@@ -210,7 +211,7 @@ async def test_managed_shell_uses_windows_powershell(monkeypatch, tmp_path):
         raise AssertionError("Windows managed commands must not use cmd.exe.")
 
     monkeypatch.setattr(local_booter.sys, "platform", "win32")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
     monkeypatch.setattr(
         local_booter.asyncio,
         "create_subprocess_exec",
@@ -278,7 +279,7 @@ def test_linux_bwrap_command_is_workspace_only_and_clears_environment(
     tmp_path,
 ):
     monkeypatch.setattr(local_booter.sys, "platform", "linux")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
 
     command = _build_sandbox_command(
         ["/bin/sh", "-c", "pwd"],
@@ -323,7 +324,7 @@ def test_linux_bwrap_command_applies_network_and_filesystem_permissions(
     tmp_path,
 ):
     monkeypatch.setattr(local_booter.sys, "platform", "linux")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
 
     networked_workspace = _build_sandbox_command(
         ["/bin/sh", "-c", "pwd"],
@@ -352,7 +353,7 @@ def test_linux_bwrap_command_applies_network_and_filesystem_permissions(
 @pytest.mark.skipif(os.name == "nt", reason="Unix sandbox requires POSIX.")
 def test_process_sandbox_exposes_resource_limits(monkeypatch, tmp_path):
     monkeypatch.setattr(local_booter.sys, "platform", "linux")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     limits = process_sandbox.SandboxLimits(
         cpu_seconds=17,
         file_size_bytes=18,
@@ -385,7 +386,7 @@ def test_linux_bwrap_command_fails_closed_when_bwrap_is_missing(
     tmp_path,
 ):
     monkeypatch.setattr(local_booter.sys, "platform", "linux")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
 
     with pytest.raises(RuntimeError, match="bubblewrap"):
         _build_sandbox_command(
@@ -400,7 +401,7 @@ def test_macos_seatbelt_command_restricts_profile_and_environment(
 ):
     monkeypatch.setattr(local_booter.sys, "platform", "darwin")
     monkeypatch.setattr(
-        local_booter.shutil,
+        shutil,
         "which",
         lambda name, **_kwargs: f"/usr/bin/{name}",
     )
@@ -458,7 +459,7 @@ def test_macos_seatbelt_profile_applies_network_and_filesystem_permissions(
 ):
     monkeypatch.setattr(local_booter.sys, "platform", "darwin")
     monkeypatch.setattr(
-        local_booter.shutil,
+        shutil,
         "which",
         lambda name, **_kwargs: f"/usr/bin/{name}",
     )
@@ -591,7 +592,7 @@ def test_macos_seatbelt_command_fails_closed_when_tool_is_missing(
 ):
     monkeypatch.setattr(local_booter.sys, "platform", "darwin")
     monkeypatch.setattr(
-        local_booter.shutil,
+        shutil,
         "which",
         lambda _name, **_kwargs: None,
     )
@@ -805,7 +806,7 @@ async def test_managed_shell_uses_platform_sandbox(
 
     monkeypatch.setattr(local_booter.sys, "platform", platform_name)
     monkeypatch.setattr(
-        local_booter.shutil,
+        shutil,
         "which",
         lambda _name, **_kwargs: sandbox_executable,
     )
@@ -970,7 +971,7 @@ async def test_sandboxed_managed_shell_stops_at_output_limit(monkeypatch, tmp_pa
         process_stopped.set()
 
     monkeypatch.setattr(local_booter.sys, "platform", "linux")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _name: "/usr/bin/bwrap")
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/bwrap")
     monkeypatch.setattr(local_booter, "_LOCAL_SANDBOX_MAX_OUTPUT_BYTES", 5)
     monkeypatch.setattr(
         local_booter.asyncio,
@@ -1019,7 +1020,7 @@ async def test_local_python_uses_platform_sandbox(
 
     monkeypatch.setattr(local_booter.sys, "platform", platform_name)
     monkeypatch.setattr(
-        local_booter.shutil,
+        shutil,
         "which",
         lambda _name, **_kwargs: sandbox_executable,
     )
@@ -1050,7 +1051,7 @@ async def test_sandboxed_local_python_caps_returned_output(monkeypatch, tmp_path
         return subprocess.CompletedProcess(args[0], 0)
 
     monkeypatch.setattr(local_booter.sys, "platform", "linux")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _name: "/usr/bin/bwrap")
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/bwrap")
     monkeypatch.setattr(local_booter, "_LOCAL_SANDBOX_MAX_OUTPUT_BYTES", 5)
     monkeypatch.setattr(local_booter.subprocess, "run", fake_run)
 
@@ -1118,7 +1119,7 @@ async def test_managed_shell_prefers_pwsh_when_available(monkeypatch, tmp_path):
 
     monkeypatch.setattr(local_booter.sys, "platform", "win32")
     monkeypatch.setattr(
-        local_booter.shutil,
+        shutil,
         "which",
         lambda cmd: "/opt/pwsh" if cmd == "pwsh" else None,
     )
@@ -1167,7 +1168,7 @@ def test_local_shell_component_prefers_utf8_before_windows_locale(
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
     monkeypatch.setattr(
-        local_booter.locale,
+        locale,
         "getpreferredencoding",
         lambda _do_setlocale=False: "cp936",
     )
@@ -1187,7 +1188,7 @@ def test_local_shell_component_uses_windows_locale_for_gbk(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
     monkeypatch.setattr(
-        local_booter.locale,
+        locale,
         "getpreferredencoding",
         lambda _do_setlocale=False: "cp936",
     )
@@ -1207,7 +1208,7 @@ def test_local_shell_component_preserves_western_windows_output(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
     monkeypatch.setattr(
-        local_booter.locale,
+        locale,
         "getpreferredencoding",
         lambda _do_setlocale=False: "cp1252",
     )
@@ -1227,7 +1228,7 @@ def test_local_shell_component_falls_back_to_utf8_replace(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", fake_run)
     monkeypatch.setattr(local_booter.os, "name", "posix", raising=False)
     monkeypatch.setattr(
-        local_booter.locale,
+        locale,
         "getpreferredencoding",
         lambda _do_setlocale=False: "utf-8",
     )
@@ -1263,7 +1264,7 @@ def test_local_shell_component_falls_back_when_windows_taskkill_fails(monkeypatc
         lambda *_args, **_kwargs: _FakeTaskkillResult(returncode=1),
     )
     monkeypatch.setattr(local_booter.sys, "platform", "win32")
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(shutil, "which", lambda _cmd: None)
 
     with pytest.raises(subprocess.TimeoutExpired):
         asyncio.run(LocalShellComponent().exec("dummy", timeout=1))

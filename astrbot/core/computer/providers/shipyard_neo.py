@@ -15,6 +15,8 @@ from ..components import (
     PythonComponent,
     ShellComponent,
 )
+from ..components.skills import SkillLifecycle
+from .registry import NEO_SERVICES
 from .shell_background import build_detached_shell_command
 from .shipyard_search_file_util import search_files_via_shell
 
@@ -381,8 +383,8 @@ class ShipyardNeoBooter(ComputerBooter):
     Ship containers).
     """
 
-    supports_workspace_transfer = True
     provider_name = "shipyard_neo"
+    services = NEO_SERVICES
     AUTO_SENTINEL = "__auto__"
     DEFAULT_PROFILE = "python-default"
 
@@ -431,7 +433,11 @@ class ShipyardNeoBooter(ComputerBooter):
         if self._sandbox is None:
             return None
         caps = getattr(self._sandbox, "capabilities", None)
-        return tuple(caps) if caps is not None else None
+        return (
+            tuple(caps)
+            if caps is not None
+            else ("shell", "python", "filesystem", "browser")
+        )
 
     @property
     def is_auto_mode(self) -> bool:
@@ -787,6 +793,10 @@ class ShipyardNeoBooter(ComputerBooter):
 
         return chosen
 
+    async def discard(self) -> None:
+        """Delete the compute instance while keeping the persistent workspace."""
+        await self.shutdown(delete_sandbox=True)
+
     async def shutdown(self, *, delete_sandbox: bool = False) -> None:
         if self._client is not None:
             sandbox_id = getattr(self._sandbox, "id", "unknown")
@@ -846,6 +856,12 @@ class ShipyardNeoBooter(ComputerBooter):
         if self._shell is None:
             raise RuntimeError("ShipyardNeoBooter is not initialized.")
         return self._shell
+
+    @property
+    def skill_lifecycle(self) -> SkillLifecycle | None:
+        if self._client is None or self._sandbox is None:
+            return None
+        return SkillLifecycle(self._client.skills, self._sandbox)
 
     @property
     def browser(self) -> BrowserComponent:

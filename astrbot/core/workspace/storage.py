@@ -13,7 +13,7 @@ from asyncio import (
     shield,
     to_thread,
 )
-from collections.abc import Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -281,9 +281,10 @@ class LocalWorkspaceStorage(_ComponentStorage):
         plugin_skills: list[SkillInfo] | None = None,
         include_installed_skills: bool = False,
         component: FileSystemComponent | None = None,
+        permission_check: Callable[[], bool] | None = None,
     ) -> None:
         if component is None:
-            from astrbot.core.computer.providers.local import LocalFileSystemComponent
+            from astrbot.core.computer.host_files import LocalFileSystemComponent
 
             component = LocalFileSystemComponent()
         super().__init__(component)
@@ -292,6 +293,12 @@ class LocalWorkspaceStorage(_ComponentStorage):
         self._include_agent_roots = include_agent_roots
         self._plugin_skills = plugin_skills
         self._include_installed_skills = include_installed_skills
+        self._permission_check = permission_check
+
+    def check_access(self) -> None:
+        """Recheck a caller's authorization after waiting for a write lease."""
+        if self._permission_check is not None and not self._permission_check():
+            raise PermissionError("Local workspace permissions changed.")
 
     def _roots(self, *, write: bool) -> tuple[Path, ...]:
         if not self._include_agent_roots:
@@ -399,6 +406,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
     async def write(self, path: str, content: str) -> str:
         """Prevent a transfer commit from overwriting a simultaneous edit."""
         async with workspace_write_lock(self.root):
+            self.check_access()
             return await complete_file_io(super().write(path, content))
 
     async def edit(
@@ -406,6 +414,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
     ) -> int:
         """Serialize the full read-modify-write sequence for a shared root."""
         async with workspace_write_lock(self.root):
+            self.check_access()
             return await complete_file_io(
                 super().edit(path, old, new, replace_all=replace_all)
             )

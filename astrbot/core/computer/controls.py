@@ -41,8 +41,7 @@ class Browser:
         browser = getattr(binding.provider, "browser", None)
         if browser is None:
             raise RuntimeError(
-                "Current sandbox booter does not support browser capability. "
-                "Please switch to shipyard_neo."
+                "Current sandbox booter does not support browser capability."
             )
         return browser
 
@@ -90,10 +89,7 @@ async def _gui(computer: Computer, operation: str, capability: str) -> GUICompon
     binding = await computer._execution(operation, capability)
     gui = getattr(binding.provider, "gui", None)
     if gui is None:
-        raise RuntimeError(
-            "Current sandbox booter does not support CUA GUI capability. "
-            "Please switch sandbox booter to cua."
-        )
+        raise RuntimeError("Current sandbox booter does not support desktop controls.")
     return gui
 
 
@@ -105,7 +101,7 @@ class Screen:
 
     async def screenshot(self) -> dict[str, Any]:
         """Capture the desktop in memory without writing to the host filesystem."""
-        gui = await _gui(self._computer, "Taking CUA screenshots", "screenshot")
+        gui = await _gui(self._computer, "Taking screenshots", "screenshot")
         return await gui.screenshot()
 
 
@@ -117,7 +113,7 @@ class Mouse:
 
     async def click(self, x: int, y: int, button: str = "left") -> dict[str, Any]:
         """Click a button at the given desktop coordinates."""
-        gui = await _gui(self._computer, "Using CUA mouse", "mouse")
+        gui = await _gui(self._computer, "Using mouse", "mouse")
         return await gui.click(x, y, button=button)
 
 
@@ -129,10 +125,10 @@ class Keyboard:
 
     async def type_text(self, text: str) -> dict[str, Any]:
         """Type text into the focused desktop control."""
-        gui = await _gui(self._computer, "Using CUA keyboard", "keyboard")
+        gui = await _gui(self._computer, "Using keyboard", "keyboard")
         return await gui.type_text(text)
 
     async def press_key(self, key: str) -> dict[str, Any]:
         """Send a single key using the provider's key names."""
-        gui = await _gui(self._computer, "Using CUA keyboard", "keyboard")
+        gui = await _gui(self._computer, "Using keyboard", "keyboard")
         return await gui.press_key(key)

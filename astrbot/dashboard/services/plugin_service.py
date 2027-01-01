@@ -18,15 +18,15 @@ import aiohttp
 import certifi
 
 from astrbot.core import file_token_service, logger
-from astrbot.core.computer.computer_client import (
-    sync_skills_to_active_sandboxes,
-)
 from astrbot.core.config.default import PLUGIN_DEFAULT_REGISTRY_URL
 from astrbot.core.repository import (
     GitCloneTimeoutError,
     GitUnavailableError,
     normalize_repository_url,
     parse_repository_url,
+)
+from astrbot.core.skills.sandbox_sync import (
+    sync_skills_to_active_sandboxes,
 )
 from astrbot.core.skills.skill_manager import SkillManager
 from astrbot.core.star.filter.command import CommandFilter

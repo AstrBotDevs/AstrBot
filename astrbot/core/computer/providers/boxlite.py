@@ -12,6 +12,7 @@ from astrbot.core import logger
 
 from ..base import ComputerBooter
 from ..components import FileSystemComponent, PythonComponent, ShellComponent
+from .registry import BOX_SERVICES
 from .shipyard import ShipyardFileSystemWrapper, ShipyardShellWrapper
 
 
@@ -43,7 +44,7 @@ class MockShipyardSandboxClient:
 
     async def upload_file(self, path: str, remote_path: str) -> dict:
         """Upload a file to the sandbox"""
-        url = f"http://{self.sb_url}/upload"
+        url = f"{self.sb_url}/upload"
 
         try:
             # Read file content
@@ -131,6 +132,12 @@ class MockShipyardSandboxClient:
 
 class BoxliteBooter(ComputerBooter):
     provider_name = "boxlite"
+    services = BOX_SERVICES
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """Report the operations available in the guest image."""
+        return ("shell", "python", "filesystem")
 
     async def boot(self, session_id: str) -> None:
         logger.info(
@@ -177,6 +184,17 @@ class BoxliteBooter(ComputerBooter):
         )
 
         await self.mocked.wait_healthy(self.box.id, session_id)
+
+    async def available(self) -> bool:
+        """Probe the running guest before reusing its session."""
+        try:
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=5)
+            ) as session:
+                async with session.get(f"{self.mocked.sb_url}/health") as response:
+                    return response.status == 200
+        except (aiohttp.ClientError, TimeoutError):
+            return False
 
     async def shutdown(self) -> None:
         logger.info(f"Shutting down Boxlite booter for ship: {self.box.id}")

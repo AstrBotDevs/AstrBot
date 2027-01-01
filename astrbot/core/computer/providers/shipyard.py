@@ -10,6 +10,7 @@ from astrbot.core import logger
 
 from ..base import ComputerBooter
 from ..components import FileSystemComponent, PythonComponent, ShellComponent
+from .registry import FILE_SERVICES
 from .shell_background import build_detached_shell_command
 from .shipyard_search_file_util import search_files_via_shell
 
@@ -226,6 +227,12 @@ class ShipyardFileSystemWrapper:
 
 class ShipyardBooter(ComputerBooter):
     provider_name = "shipyard"
+    services = FILE_SERVICES
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """Report the operations available in the guest image."""
+        return ("shell", "python", "filesystem")
 
     def __init__(
         self,

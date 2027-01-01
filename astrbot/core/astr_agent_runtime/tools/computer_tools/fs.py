@@ -39,11 +39,11 @@ from astrbot.api import FunctionTool, logger
 from astrbot.api.event import MessageChain
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import ToolExecResult
-from astrbot.core.astr_agent_runtime import computer_access as computer_util
 from astrbot.core.astr_agent_runtime.computer_access import (
     bind_computer_for_context,
     check_admin_permission,
     check_local_file_permission,
+    computer_for_context,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
@@ -451,10 +451,6 @@ class FileUploadTool(FunctionTool):
     ) -> str | None:
         if permission_error := check_admin_permission(context, "File upload/download"):
             return permission_error
-        sb = await computer_util.get_booter(
-            context.context.context,
-            context.context.event.unified_msg_origin,
-        )
         try:
             # Check if file exists
             if not os.path.exists(local_path):
@@ -467,7 +463,9 @@ class FileUploadTool(FunctionTool):
             remote_path = os.path.basename(local_path)
 
             # Upload file to sandbox
-            result = await sb.upload_file(local_path, remote_path)
+            result = await computer_for_context(context).upload_file(
+                local_path, remote_path
+            )
             logger.debug(f"Upload result: {result}")
             success = result.get("success", False)
 
@@ -516,10 +514,6 @@ class FileDownloadTool(FunctionTool):
     ) -> ToolExecResult:
         if permission_error := check_admin_permission(context, "File upload/download"):
             return permission_error
-        sb = await computer_util.get_booter(
-            context.context.context,
-            context.context.event.unified_msg_origin,
-        )
         try:
             name = _remote_basename(remote_path) or os.path.basename(remote_path)
 
@@ -528,7 +522,7 @@ class FileDownloadTool(FunctionTool):
             )
 
             # Download file from sandbox
-            await sb.download_file(remote_path, local_path)
+            await computer_for_context(context).download_file(remote_path, local_path)
             logger.info(f"File {remote_path} downloaded from sandbox to {local_path}")
 
             if also_send_to_user:

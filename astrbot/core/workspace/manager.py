@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 from astrbot.core.computer import Computer
-from astrbot.core.computer.providers.local import LocalBooter
+from astrbot.core.computer.base import HostComputer, session_capabilities
 
 from .bridge import SharedBridge, WorkspaceBinding
 from .storage import LocalWorkspaceStorage
@@ -53,7 +53,7 @@ async def bind_workspace(
     if access is not None:
         if root is None or access.policy.filesystem_scope == "none":
             raise PermissionError("Local workspace access is disabled.")
-        if computer is not None and not isinstance(computer, LocalBooter):
+        if computer is not None and not isinstance(computer, HostComputer):
             raise PermissionError("Cannot bind a host directory to a remote computer.")
         storage = LocalWorkspaceStorage(
             root,
@@ -61,12 +61,13 @@ async def bind_workspace(
             include_agent_roots=True,
             plugin_skills=access.plugin_skills,
             include_installed_skills=access.creator_is_admin,
+            permission_check=access.permission_check,
         )
         workspace = Workspace(storage)
         if computer is None:
             return Computer(workspace)
         root = storage.root
-    elif root is not None or isinstance(computer, LocalBooter):
+    elif root is not None or isinstance(computer, HostComputer):
         raise PermissionError("Local workspace access requires an explicit policy.")
     if computer is None:
         raise ValueError("A provider workspace requires a computer.")
@@ -104,17 +105,20 @@ async def bind_transfer(
         if not isinstance(storage, LocalWorkspaceStorage):
             raise ValueError("Task transfer requires a local workspace.")
         root = storage.root
-    if not computer.supports_workspace_transfer:
+    capabilities = session_capabilities(computer)
+    if isinstance(computer, HostComputer) or "workspace_transfer" not in capabilities:
         raise ValueError("Computer does not support isolated task transfers.")
-    capabilities = computer.capabilities
-    if capabilities is not None and not {"shell", "filesystem"}.issubset(capabilities):
+    if not {"shell", "filesystem", "upload", "download"}.issubset(capabilities):
         raise ValueError("Task transfers require shell and filesystem capabilities.")
-    plan = TransferBridge.plan(root, inputs=inputs, outputs=outputs)
+    plan = TransferBridge.plan(
+        root, inputs=inputs, outputs=outputs, check_access=storage.check_access
+    )
     lease = _transfers.setdefault((get_running_loop(), root), Lock())
     if lease.locked():
         raise RuntimeError("A workspace transfer is already active.")
     await lease.acquire()
     try:
+        storage.check_access()
         root.mkdir(parents=True, exist_ok=True)
         workdir = await plan.prepare(computer)
         binding = WorkspaceBinding(computer, plan, workdir, lease=lease)

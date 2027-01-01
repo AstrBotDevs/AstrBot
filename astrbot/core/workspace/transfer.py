@@ -11,6 +11,7 @@ import hashlib
 import os
 import shutil
 from asyncio import Lock, to_thread
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -37,6 +38,7 @@ class TransferBridge:
     _root: Path
     _inputs: tuple[str, ...]
     _outputs: tuple[str, ...]
+    _check_access: Callable[[], None] | None = field(default=None, repr=False)
     _cwd: str = field(default_factory=lambda: f"astrbot-task-{uuid4().hex}", init=False)
     _pending: dict[str, bytes | None] = field(default_factory=dict, init=False)
     _computer: ComputerBooter | None = field(default=None, init=False)
@@ -45,7 +47,12 @@ class TransferBridge:
 
     @classmethod
     def plan(
-        cls, root: Path, *, inputs: tuple[str, ...], outputs: tuple[str, ...]
+        cls,
+        root: Path,
+        *,
+        inputs: tuple[str, ...],
+        outputs: tuple[str, ...],
+        check_access: Callable[[], None] | None = None,
     ) -> Self:
         """Validate an explicit manifest without starting a sandbox.
 
@@ -53,6 +60,7 @@ class TransferBridge:
             root: Trusted absolute local workspace directory.
             inputs: Workspace-relative regular files to upload.
             outputs: Workspace-relative regular files to save after execution.
+            check_access: Revalidate the originating workspace before each host operation.
 
         Returns:
             An unbound transfer for one dedicated, trusted sandbox task.
@@ -60,7 +68,7 @@ class TransferBridge:
         Raises:
             ValueError: A path is absolute, ambiguous or traverses directories.
         """
-        return cls(root, inputs, outputs)
+        return cls(root, inputs, outputs, check_access)
 
     def __post_init__(self) -> None:
         if not self._root.is_absolute() or ".." in self._root.parts:
@@ -119,12 +127,16 @@ class TransferBridge:
             with TemporaryDirectory(dir=tmp) as staging:
                 stage = Path(staging)
                 async with workspace_write_lock(self._root):
+                    if self._check_access:
+                        self._check_access()
                     await complete_file_io(to_thread(self._stage_inputs, stage))
                 # Bootstrap an empty cwd without running a shell command.
                 if not self._inputs:
                     (stage / "0").touch()
                 try:
                     for i, path in enumerate(self._inputs or (".astrbot-task",)):
+                        if self._check_access:
+                            self._check_access()
                         result = await computer.upload_file(
                             str(stage / str(i)), f"{self._cwd}/{path}"
                         )
@@ -258,6 +270,8 @@ class TransferBridge:
                         f"{self._cwd}/{path}", str(stage / "output")
                     )
                     async with workspace_write_lock(self._root):
+                        if self._check_access:
+                            self._check_access()
                         await complete_file_io(to_thread(self._publish, stage, path))
 
     async def release(self, *, discard: bool = False) -> None:

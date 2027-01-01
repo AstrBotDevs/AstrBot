@@ -1,8 +1,6 @@
 import csv
 import io
-import json
 import os
-import shlex
 import uuid
 from pathlib import Path
 
@@ -15,6 +13,7 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.computer_access import (
+    get_booter,
     get_local_permission_policy,
     is_local_runtime,
     workspace_root_for_context,
@@ -22,7 +21,7 @@ from astrbot.core.astr_agent_runtime.computer_access import (
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import _remote_basename
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
-from astrbot.core.computer.computer_client import get_booter
+from astrbot.core.computer.base import session_capabilities
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
@@ -203,21 +202,19 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                 context.context.context,
                 context.context.event.unified_msg_origin,
             )
-            quoted_path = shlex.quote(path)
-            result = await sb.shell.exec(f"test -f {quoted_path} && echo '_&exists_'")
-            if "_&exists_" in json.dumps(result):
-                name = _remote_basename(path) or os.path.basename(path)
-                local_path = os.path.join(
-                    get_astrbot_temp_path(), f"sandbox_{uuid.uuid4().hex[:4]}_{name}"
-                )
-                await sb.download_file(path, local_path)
-                logger.info(f"Downloaded file from sandbox: {path} -> {local_path}")
-                return local_path, True
+            capabilities = session_capabilities(sb)
+            if not {"filesystem", "download"}.issubset(capabilities):
+                raise RuntimeError("This sandbox does not support file downloads.")
+            name = _remote_basename(path) or os.path.basename(path)
+            local_path = os.path.join(
+                get_astrbot_temp_path(), f"sandbox_{uuid.uuid4().hex[:4]}_{name}"
+            )
+            await sb.download_file(path, local_path)
+            logger.info(f"Downloaded file from sandbox: {path} -> {local_path}")
+            return local_path, True
         except Exception as exc:
             logger.warning(f"Failed to check/download file from sandbox: {exc}")
             raise
-
-        raise FileNotFoundError(f"{component_type} path does not exist: {path}")
 
     async def call(
         self, context: ContextWrapper[AstrAgentContext], **kwargs

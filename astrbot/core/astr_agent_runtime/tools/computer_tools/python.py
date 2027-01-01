@@ -14,6 +14,7 @@ from astrbot.core.astr_agent_runtime.computer_access import (
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
+from astrbot.core.computer.computer_client import tool_capabilities
 from astrbot.core.message.message_event_result import MessageChain
 
 _OS_NAME = platform.system()
@@ -149,7 +150,21 @@ class LocalPythonTool(FunctionTool):
         if permission_error:
             return permission_error
         if local_policy is None:
-            return "Error executing code: only local runtime is supported."
+            # A retained process tool must not silently switch to a notebook kernel.
+            session_id = context.context.event.unified_msg_origin
+            settings = context.context.context.get_config(umo=session_id).get(
+                "provider_settings", {}
+            )
+            capabilities = tool_capabilities(
+                settings.get("computer_use_runtime", "none"),
+                settings.get("sandbox", {}).get("booter"),
+                session_id,
+            )
+            if not {"python", "process_python"}.issubset(capabilities):
+                return "Error executing code: only local runtime is supported."
+            return await PythonTool().call(
+                context, code, silent=silent, timeout=timeout
+            )
         effective_timeout = (
             min(timeout, context.tool_call_timeout)
             if timeout > 0

@@ -8,10 +8,11 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import ToolExecResult
 from astrbot.core.astr_agent_runtime.computer_access import (
     check_admin_permission,
+    computer_for_context,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.computer.computer_client import get_booter
-from astrbot.core.computer.neo_skill_sync import NeoSkillSyncManager
+from astrbot.core.computer.components.skills import SkillLifecycle
+from astrbot.core.skills.release_sync import SkillReleaseManager
 
 
 def _to_jsonable(model_like: Any) -> Any:
@@ -28,45 +29,28 @@ def _to_json_text(data: Any) -> str:
     return json.dumps(_to_jsonable(data), ensure_ascii=False, default=str)
 
 
-async def _get_neo_context(
-    context: ContextWrapper[AstrAgentContext],
-) -> tuple[Any, Any]:
-    booter = await get_booter(
-        context.context.context,
-        context.context.event.unified_msg_origin,
-    )
-    client = getattr(booter, "bay_client", None)
-    sandbox = getattr(booter, "sandbox", None)
-    if client is None or sandbox is None:
-        raise RuntimeError(
-            "Current sandbox booter does not support Neo skill lifecycle APIs. "
-            "Please switch to shipyard_neo."
-        )
-    return client, sandbox
-
-
 @dataclass
-class NeoSkillToolBase(FunctionTool):
+class SkillToolBase(FunctionTool):
     error_prefix: str = "Error"
 
     async def _run(
         self,
         context: ContextWrapper[AstrAgentContext],
-        neo_call: Callable[[Any, Any], Awaitable[Any]],
+        operation: Callable[[SkillLifecycle], Awaitable[Any]],
         error_action: str,
     ) -> ToolExecResult:
         if err := check_admin_permission(context, "Using skill lifecycle tools"):
             return err
         try:
-            client, sandbox = await _get_neo_context(context)
-            result = await neo_call(client, sandbox)
+            service = await computer_for_context(context).skill_lifecycle()
+            result = await operation(service)
             return _to_json_text(result)
         except Exception as e:
             return f"{self.error_prefix} {error_action}: {str(e)}"
 
 
 @dataclass
-class GetExecutionHistoryTool(NeoSkillToolBase):
+class GetExecutionHistoryTool(SkillToolBase):
     name: str = "astrbot_get_execution_history"
     description: str = "Get execution history from current sandbox."
     parameters: dict = field(
@@ -98,7 +82,7 @@ class GetExecutionHistoryTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda _client, sandbox: sandbox.get_execution_history(
+            lambda service: service.history.get_execution_history(
                 exec_type=exec_type,
                 success_only=success_only,
                 limit=limit,
@@ -112,7 +96,7 @@ class GetExecutionHistoryTool(NeoSkillToolBase):
 
 
 @dataclass
-class AnnotateExecutionTool(NeoSkillToolBase):
+class AnnotateExecutionTool(SkillToolBase):
     name: str = "astrbot_annotate_execution"
     description: str = "Annotate one execution history record."
     parameters: dict = field(
@@ -138,7 +122,7 @@ class AnnotateExecutionTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda _client, sandbox: sandbox.annotate_execution(
+            lambda service: service.history.annotate_execution(
                 execution_id=execution_id,
                 description=description,
                 tags=tags,
@@ -149,10 +133,10 @@ class AnnotateExecutionTool(NeoSkillToolBase):
 
 
 @dataclass
-class CreateSkillPayloadTool(NeoSkillToolBase):
+class CreateSkillPayloadTool(SkillToolBase):
     name: str = "astrbot_create_skill_payload"
     description: str = (
-        "Step 1/3 for Neo skill authoring: create immutable payload content and return payload_ref. "
+        "Step 1/3 for skill authoring: create immutable payload content and return payload_ref. "
         "Use this to store skill_markdown and structured metadata; do NOT write local skill folders directly."
     )
     parameters: dict = field(
@@ -187,7 +171,7 @@ class CreateSkillPayloadTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: client.skills.create_payload(
+            lambda client: client.skills.create_payload(
                 payload=payload,
                 kind=kind,
             ),
@@ -196,7 +180,7 @@ class CreateSkillPayloadTool(NeoSkillToolBase):
 
 
 @dataclass
-class GetSkillPayloadTool(NeoSkillToolBase):
+class GetSkillPayloadTool(SkillToolBase):
     name: str = "astrbot_get_skill_payload"
     description: str = "Get one skill payload by payload_ref."
     parameters: dict = field(
@@ -216,16 +200,16 @@ class GetSkillPayloadTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: client.skills.get_payload(payload_ref),
+            lambda client: client.skills.get_payload(payload_ref),
             error_action="getting skill payload",
         )
 
 
 @dataclass
-class CreateSkillCandidateTool(NeoSkillToolBase):
+class CreateSkillCandidateTool(SkillToolBase):
     name: str = "astrbot_create_skill_candidate"
     description: str = (
-        "Step 2/3 for Neo skill authoring: create a candidate by binding execution evidence "
+        "Step 2/3 for skill authoring: create a candidate by binding execution evidence "
         "(source_execution_ids) with skill identity (skill_key) and optional payload_ref."
     )
     parameters: dict = field(
@@ -264,7 +248,7 @@ class CreateSkillCandidateTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: client.skills.create_candidate(
+            lambda client: client.skills.create_candidate(
                 skill_key=skill_key,
                 source_execution_ids=source_execution_ids,
                 scenario_key=scenario_key,
@@ -275,7 +259,7 @@ class CreateSkillCandidateTool(NeoSkillToolBase):
 
 
 @dataclass
-class ListSkillCandidatesTool(NeoSkillToolBase):
+class ListSkillCandidatesTool(SkillToolBase):
     name: str = "astrbot_list_skill_candidates"
     description: str = "List skill candidates."
     parameters: dict = field(
@@ -301,7 +285,7 @@ class ListSkillCandidatesTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: client.skills.list_candidates(
+            lambda client: client.skills.list_candidates(
                 status=status,
                 skill_key=skill_key,
                 limit=limit,
@@ -312,7 +296,7 @@ class ListSkillCandidatesTool(NeoSkillToolBase):
 
 
 @dataclass
-class EvaluateSkillCandidateTool(NeoSkillToolBase):
+class EvaluateSkillCandidateTool(SkillToolBase):
     name: str = "astrbot_evaluate_skill_candidate"
     description: str = "Evaluate a skill candidate."
     parameters: dict = field(
@@ -340,7 +324,7 @@ class EvaluateSkillCandidateTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: client.skills.evaluate_candidate(
+            lambda client: client.skills.evaluate_candidate(
                 candidate_id,
                 passed=passed,
                 score=score,
@@ -352,10 +336,10 @@ class EvaluateSkillCandidateTool(NeoSkillToolBase):
 
 
 @dataclass
-class PromoteSkillCandidateTool(NeoSkillToolBase):
+class PromoteSkillCandidateTool(SkillToolBase):
     name: str = "astrbot_promote_skill_candidate"
     description: str = (
-        "Step 3/3 for Neo skill authoring: promote candidate to canary/stable release. "
+        "Step 3/3 for skill authoring: promote candidate to canary/stable release. "
         "If stage=stable and sync_to_local=true, payload.skill_markdown is synced to local SKILL.md automatically."
     )
     parameters: dict = field(
@@ -372,7 +356,7 @@ class PromoteSkillCandidateTool(NeoSkillToolBase):
                     "type": "boolean",
                     "description": (
                         "Only used with stage=stable. true means sync payload.skill_markdown to local SKILL.md; "
-                        "false means release remains Neo-side only."
+                        "false means release remains remote only."
                     ),
                     "default": True,
                 },
@@ -394,8 +378,8 @@ class PromoteSkillCandidateTool(NeoSkillToolBase):
             return "Error promoting skill candidate: stage must be canary or stable."
 
         try:
-            client, _sandbox = await _get_neo_context(context)
-            sync_mgr = NeoSkillSyncManager()
+            client = await computer_for_context(context).skill_lifecycle()
+            sync_mgr = SkillReleaseManager()
             result = await sync_mgr.promote_with_optional_sync(
                 client,
                 candidate_id=candidate_id,
@@ -422,7 +406,7 @@ class PromoteSkillCandidateTool(NeoSkillToolBase):
 
 
 @dataclass
-class ListSkillReleasesTool(NeoSkillToolBase):
+class ListSkillReleasesTool(SkillToolBase):
     name: str = "astrbot_list_skill_releases"
     description: str = "List skill releases."
     parameters: dict = field(
@@ -450,7 +434,7 @@ class ListSkillReleasesTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: client.skills.list_releases(
+            lambda client: client.skills.list_releases(
                 skill_key=skill_key,
                 active_only=active_only,
                 stage=stage,
@@ -462,7 +446,7 @@ class ListSkillReleasesTool(NeoSkillToolBase):
 
 
 @dataclass
-class RollbackSkillReleaseTool(NeoSkillToolBase):
+class RollbackSkillReleaseTool(SkillToolBase):
     name: str = "astrbot_rollback_skill_release"
     description: str = "Rollback one skill release."
     parameters: dict = field(
@@ -482,16 +466,16 @@ class RollbackSkillReleaseTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: client.skills.rollback_release(release_id),
+            lambda client: client.skills.rollback_release(release_id),
             error_action="rolling back skill release",
         )
 
 
 @dataclass
-class SyncSkillReleaseTool(NeoSkillToolBase):
+class SyncSkillReleaseTool(SkillToolBase):
     name: str = "astrbot_sync_skill_release"
     description: str = (
-        "Sync stable Neo release payload to local SKILL.md and update mapping metadata."
+        "Sync stable release payload to local SKILL.md and update mapping metadata."
     )
     parameters: dict = field(
         default_factory=lambda: {
@@ -514,7 +498,7 @@ class SyncSkillReleaseTool(NeoSkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client, _sandbox: _sync_release_to_dict(
+            lambda client: _sync_release_to_dict(
                 client,
                 release_id=release_id,
                 skill_key=skill_key,
@@ -531,7 +515,7 @@ async def _sync_release_to_dict(
     skill_key: str | None,
     require_stable: bool,
 ) -> dict[str, str]:
-    sync_mgr = NeoSkillSyncManager()
+    sync_mgr = SkillReleaseManager()
     result = await sync_mgr.sync_release(
         client,
         release_id=release_id,

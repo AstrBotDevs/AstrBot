@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .controls import Browser, Keyboard, Mouse, Screen
 
 if TYPE_CHECKING:
-    from astrbot.core.workspace import LocalAccess, Workspace, WorkspaceBinding
+    from astrbot.core.workspace import Workspace, WorkspaceBinding
+
+    from .components.shell import ShellSessions
+    from .components.skills import SkillLifecycle
 
 
 @dataclass(frozen=True)
@@ -70,34 +73,42 @@ class Computer:
             raise RuntimeError(f"Cannot use {capability} in a transfer task directory.")
         return binding
 
-    @staticmethod
-    def _local_options(
-        binding: WorkspaceBinding, access: LocalAccess
-    ) -> dict[str, Any]:
-        from astrbot.core.workspace.storage import (
-            read_allowed_roots,
-            write_allowed_roots,
-        )
+    async def upload_file(self, local_path: str, remote_path: str) -> dict[str, Any]:
+        """Transfer a caller-approved file to a sandbox with upload support."""
+        binding = await self._execution("File upload/download", "upload")
+        if binding.local_access is not None or not binding.supports("filesystem"):
+            raise PermissionError("File upload requires a sandbox filesystem.")
+        return await binding.provider.upload_file(local_path, remote_path)
 
-        policy = access.policy
-        if not policy.allow_execution or policy.filesystem_scope == "none":
-            raise PermissionError("Local execution is disabled.")
-        if not binding.workdir:
-            raise ValueError("Local execution requires a workspace directory.")
-        root = Path(binding.workdir)
-        root.mkdir(parents=True, exist_ok=True)
-        options: dict[str, Any] = {
-            "cwd": str(root),
-            "sandboxed": policy.requires_sandbox,
-            "allow_network": policy.allow_network,
-            "filesystem_scope": policy.filesystem_scope,
-        }
-        if policy.filesystem_scope == "workspace":
-            options["readable_roots"] = read_allowed_roots(root, access.plugin_skills)
-            options["writable_roots"] = write_allowed_roots(
-                root, include_installed_skills=access.creator_is_admin
-            )
-        return options
+    async def download_file(self, remote_path: str, local_path: str) -> None:
+        """Copy a sandbox file to an approved host destination."""
+        binding = await self._execution("File upload/download", "download")
+        if binding.local_access is not None or not binding.supports("filesystem"):
+            raise PermissionError("File download requires a sandbox filesystem.")
+        await binding.provider.download_file(remote_path, local_path)
+
+    async def sandbox_sessions(self) -> ShellSessions:
+        """Resolve managed sessions after checking the caller and current provider."""
+        from .components.shell import ShellSessions
+
+        binding = await self._execution("Shell session management", "shell_session")
+        if (
+            binding.local_access is not None
+            or not binding.supports("shell")
+            or not isinstance(binding.provider.shell, ShellSessions)
+        ):
+            raise RuntimeError("Shell sessions are unavailable.")
+        return binding.provider.shell
+
+    async def skill_lifecycle(self) -> SkillLifecycle:
+        """Resolve the current caller's skill authoring service for one operation."""
+        binding = await self._execution(
+            "Using skill lifecycle tools", "skill_lifecycle"
+        )
+        service = binding.provider.skill_lifecycle
+        if service is None:
+            raise RuntimeError("Skill lifecycle operations are unavailable.")
+        return service
 
     async def exec(
         self,
@@ -120,51 +131,17 @@ class Computer:
         Returns:
             Provider output, including any live session identifier.
         """
-        from .providers.local import LocalShellComponent
-
         binding = await self._execution("Shell execution", "shell")
-        if binding.staged:
-            if background:
-                raise ValueError("A transfer requires a foreground command.")
-            async with binding.operation():
-                return await binding.provider.shell.exec(
-                    command,
-                    cwd=binding.workdir,
-                    background=False,
-                    env=dict(env or {}),
-                    timeout=timeout or 300,
-                )
-        shell = binding.provider.shell
-        access = binding.local_access
-        if access is None:
-            if isinstance(shell, LocalShellComponent):
-                raise PermissionError("Local shell requires a local execution policy.")
-            return await shell.exec(
+        if binding.staged and background:
+            raise ValueError("A transfer requires a foreground command.")
+        async with binding.operation() if binding.staged else nullcontext():
+            return await binding.execution.exec(
                 command,
-                cwd=binding.workdir,
-                background=background,
                 env=dict(env or {}),
-                timeout=timeout or 300,
+                timeout=timeout,
+                background=background,
+                yield_time_ms=yield_time_ms,
             )
-        if not isinstance(shell, LocalShellComponent):
-            raise RuntimeError("local shell component is unavailable.")
-        if not access.creator_id:
-            raise PermissionError("sender identity is unavailable.")
-        return await shell.exec_managed(
-            command,
-            owner_id=access.owner_id,
-            creator_id=access.creator_id,
-            creator_is_admin=access.creator_is_admin,
-            permission_check=access.permission_check,
-            command_mode=access.policy.shell_command_mode,
-            commands=access.policy.shell_commands,
-            env=dict(env or {}),
-            timeout=min(timeout or 300, 300)
-            if access.policy.requires_sandbox
-            else timeout,
-            yield_time_ms=0 if background else yield_time_ms,
-            **self._local_options(binding, access),
-        )
 
     async def python(
         self, code: str, *, timeout: int = 30, silent: bool = False
@@ -179,20 +156,5 @@ class Computer:
         Returns:
             The provider's Python result, including any rich output.
         """
-        from .providers.local import LocalPythonComponent
-
         binding = await self._execution("Python execution", "python")
-        component = binding.provider.python
-        access = binding.local_access
-        if access is None:
-            if isinstance(component, LocalPythonComponent):
-                raise PermissionError("Local Python requires a local execution policy.")
-            return await component.exec(code, timeout=timeout, silent=silent)
-        if not isinstance(component, LocalPythonComponent):
-            raise RuntimeError("local Python component is unavailable.")
-        return await component.exec(
-            code,
-            timeout=min(timeout, 300) if access.policy.requires_sandbox else timeout,
-            silent=silent,
-            **self._local_options(binding, access),
-        )
+        return await binding.execution.python(code, timeout=timeout, silent=silent)

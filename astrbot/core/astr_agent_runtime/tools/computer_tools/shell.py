@@ -16,10 +16,10 @@ from astrbot.core.astr_agent_runtime.computer_access import (
     is_local_runtime,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+from astrbot.core.computer.components.shell import ShellSessions
 from astrbot.core.computer.computer_client import (
     get_local_booter,
 )
-from astrbot.core.computer.providers.local import LocalShellComponent
 
 
 def _shell_failed(result: dict[str, Any]) -> bool:
@@ -80,7 +80,7 @@ class ExecuteShellTool(FunctionTool):
             return permission_error
         try:
             computer = computer_for_context(context)
-            if local_policy is not None:
+            if local_policy is not None or isinstance(self, LocalExecuteShellTool):
                 started_at = monotonic()
                 result = await computer.exec(
                     command,
@@ -90,7 +90,9 @@ class ExecuteShellTool(FunctionTool):
                     yield_time_ms=yield_time_ms,
                 )
                 elapsed_seconds = monotonic() - started_at
-                network_restricted = not local_policy.allow_network
+                network_restricted = (
+                    local_policy is not None and not local_policy.allow_network
+                )
                 if result.get("session_closed") and result.get("status") in {
                     "completed",
                     "failed",
@@ -212,7 +214,7 @@ class LocalExecuteShellTool(ExecuteShellTool):
 
 @dataclass
 class ShellSessionTool(FunctionTool):
-    """Manage shell sessions created by the local shell execution tool."""
+    """Manage sessions created by the current shell."""
 
     name: str = "astrbot_shell_session"
     description: str = (
@@ -283,7 +285,7 @@ class ShellSessionTool(FunctionTool):
         yield_time_ms: int = 5_000,
         max_output_chars: int = 10_000,
     ) -> ToolExecResult:
-        """Perform an identity-scoped local shell session operation.
+        """Perform an identity-scoped shell session operation.
 
         Args:
             context: Current agent tool context.
@@ -301,15 +303,20 @@ class ShellSessionTool(FunctionTool):
             context,
             "Shell session management",
         )
-        if permission_error and action != "terminate":
+        host = is_local_runtime(context)
+        if permission_error and not (host and action == "terminate"):
             return permission_error
-        if not is_local_runtime(context) and action != "terminate":
-            return "Error managing shell session: only local runtime is supported."
 
         try:
-            sb = get_local_booter()
-            if not isinstance(sb.shell, LocalShellComponent):
-                return "Error managing shell session: local shell component is unavailable."
+            if host:
+                # Stopping an owned process remains possible after execution is revoked.
+                sessions = get_local_booter().shell
+                if not isinstance(sessions, ShellSessions):
+                    return (
+                        "Error managing shell session: shell sessions are unavailable."
+                    )
+            else:
+                sessions = await computer_for_context(context).sandbox_sessions()
 
             owner_id = context.context.event.unified_msg_origin
             permissions = get_agent_permissions(context)
@@ -318,7 +325,7 @@ class ShellSessionTool(FunctionTool):
                 return "Error managing shell session: sender identity is unavailable."
             requester_is_admin = permissions.is_admin
             if action == "list":
-                result = await sb.shell.list_sessions(
+                result = await sessions.list_sessions(
                     owner_id=owner_id,
                     requester_id=requester_id,
                     requester_is_admin=requester_is_admin,
@@ -345,14 +352,14 @@ class ShellSessionTool(FunctionTool):
                             raise ValueError(
                                 "`cursor` must be greater than or equal to 0."
                             )
-                        written = await sb.shell.write_session(
+                        written = await sessions.write_session(
                             owner_id=owner_id,
                             requester_id=requester_id,
                             requester_is_admin=requester_is_admin,
                             session_id=session_id,
                             chars=f"{chars}\n" if action == "write_line" else chars,
                         )
-                    result = await sb.shell.poll_session(
+                    result = await sessions.poll_session(
                         owner_id=owner_id,
                         requester_id=requester_id,
                         requester_is_admin=requester_is_admin,
@@ -364,7 +371,7 @@ class ShellSessionTool(FunctionTool):
                     if written is not None:
                         result["written_chars"] = written["written_chars"]
                 elif action == "interrupt":
-                    result = await sb.shell.interrupt_session(
+                    result = await sessions.interrupt_session(
                         owner_id=owner_id,
                         requester_id=requester_id,
                         requester_is_admin=requester_is_admin,
@@ -373,7 +380,7 @@ class ShellSessionTool(FunctionTool):
                         max_output_chars=max_output_chars,
                     )
                 elif action == "terminate":
-                    result = await sb.shell.terminate_session(
+                    result = await sessions.terminate_session(
                         owner_id=owner_id,
                         requester_id=requester_id,
                         requester_is_admin=requester_is_admin,

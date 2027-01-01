@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from astrbot.core.astr_agent_runtime import computer_access
 from astrbot.core.computer.base import ComputerBooter
 from astrbot.core.computer.providers.local import (
     LocalBooter,
@@ -866,15 +867,15 @@ class TestComputerClient:
         with (
             patch.object(ShipyardBooter, "boot", new=AsyncMock()),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
             # Pre-set the booter
             computer_client.session_booter["test-session"] = mock_booter
 
-            booter1 = await computer_client.get_booter(mock_context, "test-session")
-            booter2 = await computer_client.get_booter(mock_context, "test-session")
+            booter1 = await computer_access.get_booter(mock_context, "test-session")
+            booter2 = await computer_access.get_booter(mock_context, "test-session")
             assert booter1 is booter2
             assert booter1 is mock_booter
 
@@ -895,18 +896,18 @@ class TestComputerClient:
         neo.reset_workspace = AsyncMock()
         monkeypatch.setitem(computer_client.session_booter, "switch", neo)
         monkeypatch.setattr(CuaBooter, "boot", AsyncMock())
-        monkeypatch.setattr(computer_client, "_sync_skills_to_sandbox", AsyncMock())
+        monkeypatch.setattr("astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", AsyncMock())
         settings = {"computer_use_runtime": "sandbox", "sandbox": {"booter": "cua"}}
         context = SimpleNamespace(
             get_config=lambda umo: {"provider_settings": settings}
         )
 
         cached = computer_client.get_cached_capabilities
-        assert cached("switch", "shipyard_neo") == ("filesystem",)
+        assert cached("switch", "shipyard_neo") == {"filesystem"} | neo.services
         assert cached("switch", "cua") is None
-        computer = await computer_client.get_booter(context, "switch")
+        computer = await computer_access.get_booter(context, "switch")
         assert isinstance(computer, CuaBooter)
-        assert cached("switch", "cua") == computer.capabilities
+        assert cached("switch", "cua") == set(computer.capabilities) | computer.services
         assert cached("switch", "shipyard_neo") is None
         neo.available.assert_not_awaited()
         neo.shutdown.assert_awaited_once_with()
@@ -982,7 +983,7 @@ class TestComputerClient:
                 return_value=mock_new_booter,
             ) as mock_booter_cls,
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
@@ -991,7 +992,7 @@ class TestComputerClient:
             computer_client.session_booter[session_id] = mock_unavailable_booter
 
             # get_booter should detect the booter is unavailable and create a new one
-            new_booter_instance = await computer_client.get_booter(
+            new_booter_instance = await computer_access.get_booter(
                 mock_context, session_id
             )
 
@@ -1011,21 +1012,22 @@ class TestSyncSkillsToSandbox:
     @pytest.mark.asyncio
     async def test_sync_skills_no_skills_dir(self):
         """Test sync does nothing when skills directory doesn't exist."""
-        from astrbot.core.computer import computer_client
+        from astrbot.core.skills import sandbox_sync
 
         mock_booter = MagicMock()
+        mock_booter.capabilities = ("filesystem", "shell", "upload", "skill_sync")
         mock_booter.shell.exec = AsyncMock()
         mock_booter.upload_file = AsyncMock(return_value={"success": True})
 
         with (
             patch(
-                "astrbot.core.computer.computer_client.get_astrbot_skills_path",
+                "astrbot.core.skills.sandbox_sync.get_astrbot_skills_path",
                 return_value="/nonexistent/path",
             ),
             patch(
-                "astrbot.core.computer.computer_client.os.path.isdir",
+                "os.path.isdir",
                 return_value=False,
             ),
         ):
-            await computer_client._sync_skills_to_sandbox(mock_booter)
+            await sandbox_sync.sync_skills_to_sandbox(mock_booter)
             mock_booter.upload_file.assert_not_called()

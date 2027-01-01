@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import os
 import platform
 
 from astrbot.core import logger
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools import build_computer_tools
+from astrbot.core.computer.computer_client import tool_capabilities
+from astrbot.core.computer.providers.registry import DEFAULT_SANDBOX, sandbox_provider
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
@@ -17,16 +18,7 @@ from astrbot.core.utils.runtime_env import resolve_windows_shell
 from .config import MainAgentBuildConfig
 from .workspace import resolve_workspace_path
 
-SANDBOX_MODE_PROMPT = (
-    "You have access to a sandboxed environment and can execute shell commands and Python code securely."
-    # "Your have extended skills library, such as PDF processing, image generation, data analysis, etc. "
-    # "Before handling complex tasks, please retrieve and review the documentation in the in /app/skills/ directory. "
-    # "If the current task matches the description of a specific skill, prioritize following the workflow defined by that skill."
-    # "Use `ls /app/skills/` to list all available skills. "
-    # "Use `cat /app/skills/{skill_name}/SKILL.md` to read the documentation of a specific skill."
-    # "SKILL.md might be large, you can read the description first, which is located in the YAML frontmatter of the file."
-    # "Use shell commands such as grep, sed, awk to extract relevant information from the documentation as needed.\n"
-)
+SANDBOX_MODE_PROMPT = "You have access to a sandboxed environment and can execute shell commands and Python code securely."
 
 
 def _apply_local_env_tools(req: ProviderRequest) -> str:
@@ -40,8 +32,11 @@ def _apply_local_env_tools(req: ProviderRequest) -> str:
     """
     if req.func_tool is None:
         req.func_tool = ToolSet()
-    for tool in build_computer_tools("local").values():
+    tools = build_computer_tools("local")
+    for tool in tools.values():
         req.func_tool.add_tool(tool)
+    if "astrbot_shell_session" not in tools:
+        return ""
     return f"## Shell and sessions\n{_build_local_mode_prompt()}\n"
 
 
@@ -120,44 +115,45 @@ def _apply_sandbox_tools(
     if req.func_tool is None:
         req.func_tool = ToolSet()
     runtime_prompt = ""
-    booter = config.sandbox_cfg.get("booter", "shipyard_neo")
-    if booter == "shipyard":
-        ep = config.sandbox_cfg.get("shipyard_endpoint", "")
-        at = config.sandbox_cfg.get("shipyard_access_token", "")
-        if not ep or not at:
-            logger.error("Shipyard sandbox configuration is incomplete.")
-            return ""
-        os.environ["SHIPYARD_ENDPOINT"] = ep
-        os.environ["SHIPYARD_ACCESS_TOKEN"] = at
-
-    tools = build_computer_tools("sandbox", booter, session_id=session_id)
+    name = config.sandbox_cfg.get("booter", DEFAULT_SANDBOX)
+    try:
+        provider = sandbox_provider(name)
+        if provider.configure:
+            provider.configure(config.sandbox_cfg)
+        capabilities = tool_capabilities("sandbox", name, session_id)
+    except ValueError as exc:
+        logger.error(str(exc))
+        return ""
+    tools = build_computer_tools("sandbox", capabilities=capabilities)
     for tool in tools.values():
         req.func_tool.add_tool(tool)
 
-    if booter == "shipyard_neo":
-        if "astrbot_file_read_tool" in tools:
-            runtime_prompt += (
-                "\n## Shipyard Neo File Path Rule\n"
-                "When using sandbox filesystem tools (upload/download/read/write/list/delete), "
-                "always pass paths relative to the sandbox workspace root. "
-                "Example: use `baidu_homepage.png` instead of `/workspace/baidu_homepage.png`.\n"
-            )
-
+    if "relative_paths" in capabilities and "astrbot_file_read_tool" in tools:
         runtime_prompt += (
-            "\n## Neo Skill Lifecycle Workflow\n"
-            "When user asks to create/update a reusable skill in Neo mode, use lifecycle tools instead of directly writing local skill folders.\n"
+            "\n## Workspace paths\n"
+            "Use paths relative to the sandbox workspace root for file operations. "
+            "Use `result.png` instead of `/workspace/result.png`.\n"
+        )
+    if "astrbot_create_skill_candidate" in tools:
+        runtime_prompt += (
+            "\n## Skill Lifecycle Workflow\n"
+            "When user asks to create/update a reusable skill, use lifecycle tools instead of directly writing local skill folders.\n"
             "Preferred sequence:\n"
             "1) Use `astrbot_create_skill_payload` to store canonical payload content and get `payload_ref`.\n"
             "2) Use `astrbot_create_skill_candidate` with `skill_key` + `source_execution_ids` (and optional `payload_ref`) to create a candidate.\n"
             "3) Use `astrbot_promote_skill_candidate` to release: `stage=canary` for trial; `stage=stable` for production.\n"
             "For stable release, set `sync_to_local=true` to sync `payload.skill_markdown` into local `SKILL.md`.\n"
-            "Do not treat ad-hoc generated files as reusable Neo skills unless they are captured via payload/candidate/release.\n"
+            "Do not treat ad-hoc generated files as reusable skills unless they are captured via payload/candidate/release.\n"
             "To update an existing skill, create a new payload/candidate and promote a new release version; avoid patching old local folders directly.\n"
         )
 
-    if booter == "cua":
+    if {
+        "astrbot_cua_screenshot",
+        "astrbot_cua_mouse_click",
+        "astrbot_cua_keyboard_type",
+    }.intersection(tools):
         runtime_prompt += "\n## CUA Desktop Control\n"
-        if "astrbot_execute_shell" in tools:
+        if "astrbot_execute_shell" in tools and "astrbot_shell_session" not in tools:
             runtime_prompt += (
                 "Use `astrbot_execute_shell` with `background=true` to launch GUI apps. "
                 'Use Firefox for browser tasks, for example `firefox "https://example.com"`. '
@@ -180,7 +176,7 @@ def _apply_sandbox_tools(
 
     sandbox_prompt = (
         SANDBOX_MODE_PROMPT
-        if "astrbot_execute_shell" in tools and "astrbot_execute_ipython" in tools
+        if "shell" in capabilities and "python" in capabilities
         else "You have access to a sandboxed environment."
     )
     return f"{runtime_prompt}\n## Sandbox\n{sandbox_prompt}\n"

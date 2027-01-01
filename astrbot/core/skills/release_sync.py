@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from astrbot.core.computer.computer_client import (
+from astrbot.core.skills.sandbox_sync import (
     sync_skills_to_active_sandboxes,
 )
 from astrbot.core.skills.skill_manager import SkillManager
@@ -110,7 +110,7 @@ def _ensure_skill_frontmatter(markdown: str, *, skill_name: str, skill_key: str)
 
 
 @dataclass
-class NeoSkillSyncResult:
+class SkillSyncResult:
     skill_key: str
     local_skill_name: str
     release_id: str
@@ -120,9 +120,9 @@ class NeoSkillSyncResult:
     synced_at: str
 
 
-class NeoSkillSyncManager:
+class SkillReleaseManager:
     @staticmethod
-    def sync_result_to_dict(result: NeoSkillSyncResult) -> dict[str, str]:
+    def sync_result_to_dict(result: SkillSyncResult) -> dict[str, str]:
         return {
             "skill_key": result.skill_key,
             "local_skill_name": result.local_skill_name,
@@ -239,7 +239,7 @@ class NeoSkillSyncManager:
         release_id: str | None = None,
         skill_key: str | None = None,
         require_stable: bool = True,
-    ) -> NeoSkillSyncResult:
+    ) -> SkillSyncResult:
         if release_id:
             release = await self._find_release(client, release_id=release_id)
         elif skill_key:
@@ -313,7 +313,7 @@ class NeoSkillSyncManager:
         # Best-effort synchronization to active sandboxes.
         await sync_skills_to_active_sandboxes()
 
-        return NeoSkillSyncResult(
+        return SkillSyncResult(
             skill_key=skill_key_val,
             local_skill_name=local_skill_name,
             release_id=release_id_val,

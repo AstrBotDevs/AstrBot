@@ -103,6 +103,7 @@ async def test_local_python_tool_uses_session_workspace(tmp_path, monkeypatch):
 
     event = SimpleNamespace(
         unified_msg_origin="onebot:GroupMessage:12345",
+        get_sender_id=lambda: "admin-user",
         role="admin",
         get_platform_name=lambda: "onebot",
     )
@@ -111,6 +112,7 @@ async def test_local_python_tool_uses_session_workspace(tmp_path, monkeypatch):
             event=event,
             context=SimpleNamespace(
                 get_config=lambda **_kwargs: {
+                    "admins_id": ["admin-user"] if event.role == "admin" else [],
                     "provider_settings": {
                         "computer_use_runtime": "local",
                         "computer_use_require_admin": True,
@@ -171,6 +173,7 @@ async def test_local_python_uses_sandbox_backend(
 
     event = SimpleNamespace(
         unified_msg_origin="onebot:GroupMessage:12345",
+        get_sender_id=lambda: "admin-user",
         role=role,
         get_platform_name=lambda: "onebot",
     )
@@ -179,6 +182,7 @@ async def test_local_python_uses_sandbox_backend(
             event=event,
             context=SimpleNamespace(
                 get_config=lambda **_kwargs: {
+                    "admins_id": ["admin-user"] if event.role == "admin" else [],
                     "provider_settings": {
                         "computer_use_runtime": "local",
                         "computer_use_require_admin": False,

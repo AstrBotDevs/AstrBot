@@ -1,7 +1,8 @@
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.astr_agent_runtime.computer_access import check_admin_permission
-from astrbot.core.computer.computer_client import get_cached_capabilities
+from astrbot.core.computer.computer_client import tool_capabilities
 
+from .browser import BrowserBatchExecTool, BrowserExecTool, RunBrowserSkillTool
 from .cua import (
     CuaKeyboardTypeTool,
     CuaMouseClickTool,
@@ -17,10 +18,8 @@ from .fs import (
 )
 from .python import LocalPythonTool, PythonTool
 from .shell import ExecuteShellTool, LocalExecuteShellTool, ShellSessionTool
-from .shipyard_neo import (
+from .skill_lifecycle import (
     AnnotateExecutionTool,
-    BrowserBatchExecTool,
-    BrowserExecTool,
     CreateSkillCandidateTool,
     CreateSkillPayloadTool,
     EvaluateSkillCandidateTool,
@@ -30,7 +29,6 @@ from .shipyard_neo import (
     ListSkillReleasesTool,
     PromoteSkillCandidateTool,
     RollbackSkillReleaseTool,
-    RunBrowserSkillTool,
     SyncSkillReleaseTool,
 )
 
@@ -74,6 +72,7 @@ def build_computer_tools(
     *,
     session_id: str | None = None,
     for_handoff: bool = False,
+    capabilities: frozenset[str] | None = None,
 ) -> dict[str, FunctionTool]:
     """Build fresh tools without booting a computer or extending its lifetime.
 
@@ -81,53 +80,43 @@ def build_computer_tools(
         runtime: Configured computer-use runtime.
         booter: Sandbox provider, when applicable.
         session_id: Unified message origin for a previously booted sandbox.
-        for_handoff: Omit Neo browser and skill tools from default handoffs.
+        for_handoff: Omit browser and skill administration from default handoffs.
+        capabilities: Resolved session capabilities shared with the prompt builder.
 
     Returns:
         Tools indexed by name. Until a sandbox reports its capabilities, the
         first turn retains the provider's default tools.
     """
-    if runtime not in {"local", "sandbox"}:
-        return {}
-    local = runtime == "local"
-    provider = str(booter or "shipyard_neo").lower() if not local else "local"
-    capabilities = (
-        get_cached_capabilities(session_id, provider)
-        if not local and session_id
-        else None
-    )
-
-    def supports(capability: str) -> bool:
-        return capabilities is None or capability in capabilities
-
+    if capabilities is None:
+        capabilities = tool_capabilities(runtime, booter, session_id)
     tools: list[FunctionTool] = []
-    if supports("shell"):
-        if local:
+    if "shell" in capabilities:
+        if "shell_session" in capabilities:
             tools.extend((LocalExecuteShellTool(), ShellSessionTool()))
         else:
             tools.append(ExecuteShellTool())
-    if supports("python"):
-        tools.append(LocalPythonTool() if local else PythonTool())
-    if supports("filesystem"):
-        if not local:
-            tools.extend((FileUploadTool(), FileDownloadTool()))
+    if "python" in capabilities:
+        tools.append(
+            LocalPythonTool() if "process_python" in capabilities else PythonTool()
+        )
+    if "filesystem" in capabilities:
+        if "upload" in capabilities:
+            tools.append(FileUploadTool())
+        if "download" in capabilities:
+            tools.append(FileDownloadTool())
         tools.extend((FileReadTool(), FileWriteTool(), FileEditTool()))
-        # Remote providers implement grep through the sandbox shell.
-        if supports("shell"):
+        if capabilities.intersection({"native_search", "shell"}):
             tools.append(GrepTool())
 
-    if provider == "cua":
-        if supports("screenshot"):
-            tools.append(CuaScreenshotTool())
-        if supports("mouse"):
-            tools.append(CuaMouseClickTool())
-        if supports("keyboard"):
-            tools.append(CuaKeyboardTypeTool())
-    elif provider == "shipyard_neo" and not for_handoff:
-        if supports("browser"):
-            tools.extend(
-                (BrowserExecTool(), BrowserBatchExecTool(), RunBrowserSkillTool())
-            )
+    if "screenshot" in capabilities:
+        tools.append(CuaScreenshotTool())
+    if "mouse" in capabilities:
+        tools.append(CuaMouseClickTool())
+    if "keyboard" in capabilities:
+        tools.append(CuaKeyboardTypeTool())
+    if "browser" in capabilities and not for_handoff:
+        tools.extend((BrowserExecTool(), BrowserBatchExecTool(), RunBrowserSkillTool()))
+    if "skill_lifecycle" in capabilities and not for_handoff:
         tools.extend(
             (
                 GetExecutionHistoryTool(),

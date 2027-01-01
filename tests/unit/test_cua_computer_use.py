@@ -24,7 +24,7 @@ class FakeContext:
 
 def _clear_cua_session_state(computer_client, session_id: str) -> None:
     computer_client.session_booter.pop(session_id, None)
-    state = getattr(computer_client, "cua_idle_state", {}).pop(session_id, None)
+    state = getattr(computer_client, "idle_state", {}).pop(session_id, None)
     if state is not None and not state.task.done():
         state.task.cancel()
 
@@ -201,7 +201,7 @@ async def test_get_booter_creates_cua_booter(monkeypatch):
             return True
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setitem(computer_client.session_booter, "cua-test", None)
     computer_client.session_booter.pop("cua-test", None)
@@ -228,7 +228,7 @@ async def test_get_booter_creates_cua_booter(monkeypatch):
         }
     )
 
-    booter = await computer_client.get_booter(ctx, "cua-test")
+    booter = await computer_util.get_booter(ctx, "cua-test")
 
     assert isinstance(booter, FakeCuaBooter)
     assert created == [("linux", "linux", 120, False, True, "")]
@@ -305,7 +305,7 @@ async def test_cua_config_log_does_not_include_api_key(monkeypatch):
             return True
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setitem(computer_client.session_booter, "cua-log-test", None)
     computer_client.session_booter.pop("cua-log-test", None)
@@ -329,7 +329,7 @@ async def test_cua_config_log_does_not_include_api_key(monkeypatch):
         }
     )
 
-    await computer_client.get_booter(ctx, "cua-log-test")
+    await computer_util.get_booter(ctx, "cua-log-test")
 
     assert log_messages
     assert all("sk-secret-value" not in message for message in log_messages)
@@ -355,7 +355,7 @@ async def test_get_booter_shuts_down_client_when_skill_sync_fails(monkeypatch):
     async def fail_sync(booter):
         raise RuntimeError("sync failed")
 
-    monkeypatch.setattr(computer_client, "_sync_skills_to_sandbox", fail_sync)
+    monkeypatch.setattr("astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", fail_sync)
     monkeypatch.setitem(computer_client.session_booter, "cua-sync-fail", None)
     computer_client.session_booter.pop("cua-sync-fail", None)
     monkeypatch.setattr(
@@ -374,7 +374,7 @@ async def test_get_booter_shuts_down_client_when_skill_sync_fails(monkeypatch):
     )
 
     with pytest.raises(RuntimeError, match="sync failed"):
-        await computer_client.get_booter(ctx, "cua-sync-fail")
+        await computer_util.get_booter(ctx, "cua-sync-fail")
 
     assert len(shutdowns) == 1
     assert "cua-sync-fail" not in computer_client.session_booter
@@ -400,7 +400,7 @@ async def test_cua_idle_timeout_shuts_down_session_proactively(monkeypatch):
             shutdowns.append(self.session_id)
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setattr(
         "astrbot.core.computer.providers.cua.CuaBooter",
@@ -421,7 +421,7 @@ async def test_cua_idle_timeout_shuts_down_session_proactively(monkeypatch):
         }
     )
 
-    booter = await computer_client.get_booter(ctx, "cua-idle-expire")
+    booter = await computer_util.get_booter(ctx, "cua-idle-expire")
     await asyncio.sleep(0.2)
 
     assert shutdowns == [booter.session_id]
@@ -448,7 +448,7 @@ async def test_cua_idle_timeout_refreshes_on_reuse(monkeypatch):
             shutdowns.append(self.session_id)
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setattr(
         "astrbot.core.computer.providers.cua.CuaBooter",
@@ -469,9 +469,9 @@ async def test_cua_idle_timeout_refreshes_on_reuse(monkeypatch):
         }
     )
 
-    booter1 = await computer_client.get_booter(ctx, "cua-idle-refresh")
+    booter1 = await computer_util.get_booter(ctx, "cua-idle-refresh")
     await asyncio.sleep(0.05)
-    booter2 = await computer_client.get_booter(ctx, "cua-idle-refresh")
+    booter2 = await computer_util.get_booter(ctx, "cua-idle-refresh")
     await asyncio.sleep(0.05)
 
     assert booter2 is booter1
@@ -503,7 +503,7 @@ async def test_cua_idle_timeout_zero_disables_proactive_shutdown(monkeypatch):
             shutdowns.append(self.session_id)
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setattr(
         "astrbot.core.computer.providers.cua.CuaBooter",
@@ -524,12 +524,12 @@ async def test_cua_idle_timeout_zero_disables_proactive_shutdown(monkeypatch):
         }
     )
 
-    await computer_client.get_booter(ctx, "cua-idle-disabled")
+    await computer_util.get_booter(ctx, "cua-idle-disabled")
     await asyncio.sleep(0.05)
 
     assert shutdowns == []
     assert "cua-idle-disabled" in computer_client.session_booter
-    assert "cua-idle-disabled" not in computer_client.cua_idle_state
+    assert "cua-idle-disabled" not in computer_client.idle_state
 
 
 @pytest.mark.asyncio
@@ -557,10 +557,10 @@ async def test_non_cua_booter_does_not_schedule_idle_cleanup(monkeypatch):
         }
     )
 
-    booter = await computer_client.get_booter(ctx, "shipyard-session")
+    booter = await computer_util.get_booter(ctx, "shipyard-session")
 
     assert isinstance(booter, FakeShipyardBooter)
-    assert "shipyard-session" not in computer_client.cua_idle_state
+    assert "shipyard-session" not in computer_client.idle_state
 
 
 @pytest.mark.asyncio
@@ -1663,6 +1663,7 @@ async def test_screenshot_tool_normalizes_supported_screenshot_shapes(
             return {"base64": base64.b64encode(_PNG_BYTES).decode()}
 
     class FakeBooter:
+        capabilities = ("screenshot",)
         gui = CuaGUIComponent(FakeSandbox())
 
     async def fake_get_booter(context, session_id):
@@ -1725,6 +1726,7 @@ async def test_screenshot_tool_can_control_llm_image_content(
             }
 
     class FakeBooter:
+        capabilities = ("screenshot",)
         gui = FakeGUI()
 
     async def fake_get_booter(context, session_id):
@@ -1854,7 +1856,7 @@ async def test_cua_mouse_click_tool_happy_path_forwards_args_and_serializes_json
         get_gui_called["value"] = True
         assert context is wrapper.context.context
         assert session_id == wrapper.context.event.unified_msg_origin
-        return SimpleNamespace(gui=fake_gui)
+        return SimpleNamespace(gui=fake_gui, capabilities=("mouse",))
 
     monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
 
@@ -1907,7 +1909,7 @@ async def test_cua_keyboard_type_tool_happy_path_forwards_args_and_serializes_js
         get_gui_called["value"] = True
         assert context is wrapper.context.context
         assert session_id == wrapper.context.event.unified_msg_origin
-        return SimpleNamespace(gui=fake_gui)
+        return SimpleNamespace(gui=fake_gui, capabilities=("keyboard",))
 
     monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
 

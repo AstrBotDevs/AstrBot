@@ -114,7 +114,7 @@ class TestApplySandboxToolsConditional:
         fn = _import_apply_sandbox_tools()
         config = _make_config("shipyard_neo")
         req = _make_req()
-        fake_booter = SimpleNamespace(capabilities=["python", "shell", "filesystem"])
+        fake_booter = SimpleNamespace(capabilities=["python", "shell", "filesystem"], services={"skill_lifecycle"})
 
         with patch(
             "astrbot.core.computer.computer_client.session_booter",
@@ -134,7 +134,7 @@ class TestApplySandboxToolsConditional:
         fn = _import_apply_sandbox_tools()
         config = _make_config("shipyard_neo")
         req = _make_req()
-        fake_booter = SimpleNamespace(capabilities=["python"])
+        fake_booter = SimpleNamespace(capabilities=["python"], services={"skill_lifecycle"})
 
         with patch(
             "astrbot.core.computer.computer_client.session_booter",

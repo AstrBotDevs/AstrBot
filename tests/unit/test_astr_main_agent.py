@@ -3629,7 +3629,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
         if runtime == "local"
         else "CUA Desktop Control"
         if booter == "cua"
-        else "Shipyard Neo File Path Rule",
+        else "Workspace paths",
     ]
     if runtime == "local":
         markers.append(f"Current workspace: `{workspace_root}`")

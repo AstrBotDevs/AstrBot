@@ -7,6 +7,7 @@ from astrbot.core.computer.computer_client import (
     get_cached_booter,
     reset_session_sandbox,
 )
+from astrbot.core.computer.providers.registry import DEFAULT_SANDBOX
 
 from ..i18n import translate
 
@@ -30,7 +31,7 @@ class SandboxCommand:
             msg = translate("sandbox_admin_required", locale)
         elif normalized in {"", "status"}:
             sandbox_cfg = ps.get("sandbox", {})
-            provider = sandbox_cfg.get("booter", "shipyard_neo")
+            provider = sandbox_cfg.get("booter", DEFAULT_SANDBOX).lower()
             active_booter = get_cached_booter(umo, provider)
             booter = active_booter or create_session_booter(sandbox_cfg, umo)
             meta = await booter.get_workspace_status(umo)

@@ -38,7 +38,7 @@ def _make_context(
     if local_permissions is not None:
         provider_settings["computer_use_local_permissions"] = local_permissions
     config_holder = SimpleNamespace(
-        get_config=lambda umo=None: {"provider_settings": provider_settings}
+        get_config=lambda umo=None: {"provider_settings": provider_settings, "admins_id": ["user-1"] if role=="admin" else []}
     )
     event = SimpleNamespace(
         role=role,
@@ -150,7 +150,7 @@ async def test_sandbox_file_download_handles_windows_remote_filename(
         # are platform-native, so only the basename is asserted here.
         assert local_path.endswith("report.txt")
 
-    booter = SimpleNamespace(download_file=AsyncMock(side_effect=_download_file))
+    booter = SimpleNamespace(capabilities=("download", "filesystem"), download_file=AsyncMock(side_effect=_download_file))
 
     async def _fake_get_booter(_ctx, _umo):
         return booter
@@ -184,7 +184,7 @@ async def test_sandbox_file_download_strips_trailing_remote_slash(
         lambda: str(temp_root),
     )
 
-    booter = SimpleNamespace(download_file=AsyncMock())
+    booter = SimpleNamespace(capabilities=("download", "filesystem"), download_file=AsyncMock())
 
     async def _fake_get_booter(_ctx, _umo):
         return booter

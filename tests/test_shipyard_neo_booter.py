@@ -246,7 +246,7 @@ class TestGetBooterRebuild:
 
         monkeypatch.setitem(computer_client.session_booter, "session-1", stale)
 
-        from astrbot.core.computer.computer_client import get_booter
+        from astrbot.core.astr_agent_runtime.computer_access import get_booter
 
         # get_booter should evict stale and rebuild.
         # We need to mock the entire rebuild path so it doesn't actually
@@ -266,7 +266,7 @@ class TestGetBooterRebuild:
         with (
             patch.object(ShipyardNeoBooter, "boot", _fake_boot),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
@@ -313,11 +313,11 @@ class TestGetBooterRebuild:
                 _FakeShipyardBooter,
             ),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
-            from astrbot.core.computer.computer_client import (
+            from astrbot.core.astr_agent_runtime.computer_access import (
                 get_booter,
             )
 

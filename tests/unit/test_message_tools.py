@@ -516,6 +516,7 @@ async def test_send_message_downloads_windows_sandbox_file_with_original_name(
             file.write("report")
 
     booter = SimpleNamespace(
+        capabilities=("download", "filesystem"),
         shell=SimpleNamespace(exec=AsyncMock(side_effect=_exec)),
         download_file=AsyncMock(side_effect=_download_file),
     )
@@ -562,6 +563,7 @@ async def test_send_message_downloads_trailing_slash_sandbox_file_with_basename(
             file.write("export")
 
     booter = SimpleNamespace(
+        capabilities=("download", "filesystem"),
         shell=SimpleNamespace(exec=AsyncMock(side_effect=_exec)),
         download_file=AsyncMock(side_effect=_download_file),
     )

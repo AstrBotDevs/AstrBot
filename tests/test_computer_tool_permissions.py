@@ -11,10 +11,10 @@ from astrbot.core.astr_agent_runtime.computer_access import (
     get_local_permission_policy,
 )
 from astrbot.core.astr_agent_runtime.tools.computer_tools import fs, python, shell
-from astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.browser import (
+from astrbot.core.astr_agent_runtime.tools.computer_tools.browser import (
     BrowserExecTool,
 )
-from astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills import (
+from astrbot.core.astr_agent_runtime.tools.computer_tools.skill_lifecycle import (
     GetExecutionHistoryTool,
 )
 from astrbot.core.computer import process_sandbox
@@ -584,7 +584,7 @@ async def test_browser_tool_allows_non_admin_when_admin_requirement_disabled(
     monkeypatch,
 ):
     async def _fake_get_booter(_ctx, _session_id):
-        return SimpleNamespace(browser=_FakeBrowser())
+        return SimpleNamespace(browser=_FakeBrowser(), capabilities=("browser",))
 
     monkeypatch.setattr(util, "get_booter", _fake_get_booter)
 
@@ -602,12 +602,12 @@ async def test_neo_skill_tool_allows_non_admin_when_admin_requirement_disabled(
 ):
     async def _fake_get_booter(_ctx, _session_id):
         return SimpleNamespace(
-            bay_client=object(),
-            sandbox=_FakeSandbox(),
+            capabilities=("skill_lifecycle",),
+            skill_lifecycle=SimpleNamespace(history=_FakeSandbox()),
         )
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills.get_booter",
+        "astrbot.core.astr_agent_runtime.computer_access.get_booter",
         _fake_get_booter,
     )
 

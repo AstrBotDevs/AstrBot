@@ -4,27 +4,7 @@ import shlex
 from typing import Any
 
 from ..components import ShellComponent
-
-_MAX_SEARCH_LINE_COLUMNS = 1000
-
-
-def _truncate_long_lines(text: str) -> str:
-    output_lines: list[str] = []
-    for line in text.splitlines(keepends=True):
-        line_ending = ""
-        line_body = line
-        if line.endswith("\r\n"):
-            line_body = line[:-2]
-            line_ending = "\r\n"
-        elif line.endswith("\n") or line.endswith("\r"):
-            line_body = line[:-1]
-            line_ending = line[-1]
-
-        if len(line_body) > _MAX_SEARCH_LINE_COLUMNS:
-            line_body = line_body[:_MAX_SEARCH_LINE_COLUMNS]
-
-        output_lines.append(f"{line_body}{line_ending}")
-    return "".join(output_lines)
+from ..file_read_utils import _MAX_SEARCH_LINE_COLUMNS, _truncate_long_lines
 
 
 def _build_rg_command(

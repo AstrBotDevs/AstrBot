@@ -3811,7 +3811,7 @@ async def test_neo_skills_routes(
         return
 
     monkeypatch.setattr(
-        "astrbot.dashboard.services.skills_service.NeoSkillSyncManager.sync_release",
+        "astrbot.dashboard.services.skills_service.SkillReleaseManager.sync_release",
         _fake_sync_release,
     )
     monkeypatch.setattr(

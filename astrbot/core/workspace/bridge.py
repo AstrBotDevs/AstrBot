@@ -9,6 +9,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from astrbot.core.computer.base import (
+    Execution,
+    HostComponent,
+    HostComputer,
+    SandboxExecution,
+    session_capabilities,
+)
+
 from .storage import ComputerWorkspaceStorage
 from .workspace import Workspace
 
@@ -68,15 +76,50 @@ class WorkspaceBinding:
     _sealed: bool = field(default=False, init=False)
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
 
+    _execution: Execution = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if isinstance(self.provider, HostComputer):
+            if not self.workdir or self.local_access is None or self.staged:
+                raise PermissionError("Host execution requires a scoped workspace.")
+            self._execution = self.provider.bind_execution(
+                self.workdir, self.local_access
+            )
+        else:
+            if self.local_access is not None or (
+                self.workdir is not None and not self.staged
+            ):
+                raise PermissionError(
+                    "Cannot bind a host directory to a remote computer."
+                )
+            self._execution = SandboxExecution(self.provider, self.workdir)
+
+    @property
+    def execution(self) -> Execution:
+        """Authorize every host adapter at the same boundary, including retained bindings."""
+        if self.released or self._sealed:
+            raise RuntimeError("Workspace binding is no longer writable.")
+        access = self.local_access
+        if access is not None:
+            if (
+                not access.policy.allow_execution
+                or access.policy.filesystem_scope == "none"
+            ):
+                raise PermissionError("Local execution is disabled.")
+            if not access.creator_id:
+                raise PermissionError("sender identity is unavailable.")
+            if not access.permission_check():
+                raise PermissionError("Local execution permissions changed.")
+        return self._execution
+
     @property
     def staged(self) -> bool:
         """Return whether this binding owns a temporary working copy."""
         return self.lease is not None
 
     def supports(self, capability: str) -> bool:
-        """Check provider capabilities, allowing providers without introspection."""
-        capabilities = getattr(self.provider, "capabilities", None)
-        return capabilities is None or capability in capabilities
+        """Check the current profile even for previously acquired bindings."""
+        return capability in session_capabilities(self.provider)
 
     def provider_files(self) -> Workspace:
         """Expose the remote filesystem only while its binding is usable."""
@@ -88,7 +131,12 @@ class WorkspaceBinding:
             async with self.operation():
                 if not self.supports("filesystem"):
                     raise RuntimeError("Computer does not support filesystem access.")
-                yield ComputerWorkspaceStorage(self.provider.fs)
+                component = self.provider.fs
+                if isinstance(component, HostComponent):
+                    raise PermissionError(
+                        "Host files require scoped workspace storage."
+                    )
+                yield ComputerWorkspaceStorage(component)
 
         return Workspace(resolve)
 
