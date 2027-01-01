@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from astrbot.core import logger
-from astrbot.core.agent.message import TextPart
+from astrbot.core.agent.message import FileURLPart, TextPart
 from astrbot.core.message.components import Reply, Video
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider import Provider
@@ -177,6 +177,15 @@ async def append_video_attachment(
         text = f"[Video Attachment: name {video_name}, path {video_path}]"
 
     req.extra_user_content_parts.append(TextPart(text=text))
+    if video_path:
+        req.extra_user_content_parts.append(
+            FileURLPart(
+                file_url=FileURLPart.FileURL(
+                    url=video_path,
+                    name=video_name,
+                )
+            )
+        )
 
 
 def get_quoted_message_settings(

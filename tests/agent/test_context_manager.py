@@ -14,6 +14,7 @@ from astrbot.core.agent.context.config import ContextConfig
 from astrbot.core.agent.context.manager import ContextManager
 from astrbot.core.agent.message import (
     AudioURLPart,
+    FileURLPart,
     ImageURLPart,
     Message,
     TextPart,
@@ -32,6 +33,7 @@ class MockProvider:
             "model": "gpt-4",
             "modalities": ["text", "image", "tool_use"],
         }
+        self.supports_file_input = False
         self.last_text_chat_kwargs = None
 
     async def text_chat(self, **kwargs):
@@ -156,13 +158,15 @@ class TestContextManager:
         assert recorded.data["usage"]["output_tokens"] == 3
 
     @pytest.mark.asyncio
-    async def test_llm_compressor_handles_textpart_content(self):
+    async def test_llm_compressor_preserves_supported_content_parts(self):
         from astrbot.core.agent.context.compressor import LLMSummaryCompressor
 
         provider = MockProvider()
+        provider.supports_file_input = True
+        file = FileURLPart(file_url=FileURLPart.FileURL(url="report.pdf"))
         compressor = LLMSummaryCompressor(provider=provider, keep_recent_ratio=0.01)  # type: ignore[arg-type]
         messages = [
-            Message(role="user", content=[TextPart(text="Hello")]),
+            Message(role="user", content=[TextPart(text="Hello"), file]),
             Message(role="assistant", content=[TextPart(text="Hi there")]),
             Message(role="user", content=[TextPart(text="Summarize our work")]),
             Message(role="assistant", content=[TextPart(text="Sure")]),
@@ -176,7 +180,7 @@ class TestContextManager:
         summary_contexts = provider.last_text_chat_kwargs["contexts"]
         assert summary_contexts[0] == {
             "role": "user",
-            "content": [{"type": "text", "text": "Hello"}],
+            "content": [{"type": "text", "text": "Hello"}, file.model_dump()],
         }
         assert summary_contexts[1] == {
             "role": "assistant",
