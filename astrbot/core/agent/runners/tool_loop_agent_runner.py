@@ -1927,7 +1927,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 if prepared is None:
                     omit_reason = omit_reason or "could not be prepared within limits"
                 else:
-                    prepared_path, is_montage, needs_cleanup, _ = prepared
+                    prepared_path = prepared.path
+                    is_montage = prepared.is_montage
+                    needs_cleanup = prepared.temporary
                     mime = cached_img.mime_type
                     try:
                         if needs_cleanup:
