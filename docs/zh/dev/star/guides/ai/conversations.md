@@ -1,8 +1,46 @@
 # 会话与对话
 
-会话由消息来源 `event.unified_msg_origin`（UMO）标识；对话由 `cid` 标识，用来保存一组模型消息历史。同一会话可以创建和切换不同的对话。
+<!--@include: ../../../_shared/ai/conversations.md#intro-->
 
-需要等待用户的后续消息时，参见[会话控制器](../session-control.md)。本页介绍对话历史的读取与写入。
+沿用[术语解释插件](../ai.md)的 `metadata.yaml`。
+
+将 `main.py` 替换为以下代码。在已有聊天记录的会话里发送 `/chatstats`，查看当前对话的 Token 用量。
+
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class GlossaryPlugin(Star):
+    @filter.command("chatstats")
+    async def chat_stats(self, event: AstrMessageEvent):
+        chats = self.context.conversations
+        origin = event.unified_msg_origin
+        cid = await chats.get_curr_conversation_id(origin)
+        if cid is None:
+            yield event.plain_result("还没有选中对话。")
+            return
+        chat = await chats.get_conversation(origin, cid)
+        if chat is None:
+            yield event.plain_result("未找到这段对话。")
+            return
+        yield event.plain_result(f"最近一次请求使用的 Token 数为 {chat.token_usage}。")
+```
+
+### 读取历史记录 {#history}
+
+`get_curr_conversation_id()` 返回当前对话 ID，未选择时返回 `None`。`get_conversation()` 也可能在对话已删除时返回 `None`。检查结果后，可以通过 `chat.history` 读取保存模型消息的 JSON 字符串。
+
+<!--@include: ../../../_shared/ai/conversations.md#append-->
+
+```python
+chats = self.context.conversations
+cid = await chats.get_curr_conversation_id(unified_msg_origin=event.unified_msg_origin)
+if cid is not None:
+    await chats.append_message(content="我更喜欢坐火车。", cid=cid)
+```
+
+<!--@include: ../../../_shared/ai/conversations.md#manage-->
 
 ## 对话管理器
 
@@ -31,7 +69,7 @@ message_id = await conversations.append_message(
 `content` 接受文本或 AstrBot 的 `ContentPart` 对象列表：
 
 ```py
-from astrbot.core.agent.message import ImageURLPart, TextPart
+from astrbot.api.agents import ImageURLPart, TextPart
 
 await conversations.append_message(
     [
@@ -64,6 +102,11 @@ event_id = await conversations.append_plugin_event(
 
 修改当前执行的上下文，请编辑相应 hook 的 `ProviderRequest.contexts` 或运行时消息列表。直接调用对话写入接口（包括 `update_conversation()` 和 `add_message_pair()`）不会更新正在运行的 Agent 上下文；并发修改已保存的历史可能触发 `ConversationConflictError`。
 
+如需要更细粒度的分支或带修订校验的写入控制，`conversations` 还提供两个高级方法：
+
+- `fork_conversation(unified_msg_origin, source_event_id)`：从指定历史位置复制独立上下文快照并创建一个分支对话，返回新对话 ID（不会切换当前选中对话）。
+- `create_event_writer(conversation_id, ...)`：创建绑定特定对话修订版本（支持 `expected_revision` / `snapshot` 乐观并发校验）的独立事件写入器，用于原子化追加事件。
+
 ### 获取会话当前的 LLM 对话历史 `get_conversation`
 
 ```py
@@ -74,7 +117,8 @@ from astrbot.api.provider import Conversation
 uid = event.unified_msg_origin
 conv_mgr = self.context.conversations
 curr_cid = await conv_mgr.get_curr_conversation_id(uid)
-conversation = await conv_mgr.get_conversation(uid, curr_cid)  # Conversation
+if curr_cid is not None:
+    conversation = await conv_mgr.get_conversation(uid, curr_cid)
 ```
 
 ::: details Conversation 类型定义
@@ -99,6 +143,7 @@ class Conversation:
     created_at: int = 0
     """The timestamp when the conversation was created."""
     updated_at: int = 0
+    token_usage: int = 0
     """The timestamp when the conversation was last updated."""
 ```
 
@@ -118,6 +163,8 @@ from astrbot.api.agents import (
 conv_mgr = self.context.conversations
 provider_id = await self.context.get_current_chat_provider_id(event.unified_msg_origin)
 curr_cid = await conv_mgr.get_curr_conversation_id(event.unified_msg_origin)
+if curr_cid is None:
+    return
 user_msg = UserMessageSegment(content=[TextPart(text="hi")])
 llm_resp = await self.context.llm_generate(
     chat_provider_id=provider_id,  # 聊天模型 ID
@@ -134,3 +181,5 @@ await conv_mgr.add_message_pair(
 )
 ```
 
+> [!WARNING]
+> 上面用 `unified_msg_origin` 作为会话历史的存储键。开启**隔离对话**（`platform_settings.unique_session`）后，群消息的 `unified_msg_origin` 会变化（仅限支持隔离的渠道），同一个群在不同开关状态下会解析到不同的会话。需要按群定位时请使用 `event.get_group_id()`，详见[事件处理](../listen-message-event.md)。

@@ -71,6 +71,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
   const selectedProviderSource = ref<any | null>(null)
   const selectedProviderSourceOriginalId = ref<string | null>(null)
   const editableProviderSource = ref<any | null>(null)
+  const providerSourceForm = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
   const availableModels = ref<any[]>([])
   const modelMetadata = ref<Record<string, any>>({})
   const loadingSources = ref(true)
@@ -410,6 +411,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       openai_whisper_selfhost: 'speech_to_text',
       sensevoice_stt_selfhost: 'speech_to_text',
       openai_tts_api: 'text_to_speech',
+      openai_realtime_tts_api: 'text_to_speech',
       mimo_tts_api: 'text_to_speech',
       edge_tts: 'text_to_speech',
       gsvi_tts_api: 'text_to_speech',
@@ -419,7 +421,8 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       minimax_tts_api: 'text_to_speech',
       volcengine_tts: 'text_to_speech',
       system_one_decision: 'decision',
-      openai_decision: 'decision'
+      openai_decision: 'decision',
+      gemini_decision: 'decision'
     }
     return oldVersionProviderTypeMapping[provider.type]
   }
@@ -450,6 +453,10 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
 
     if (source.provider === 'ollama' && source.ollama_disable_thinking === undefined) {
       source.ollama_disable_thinking = false
+    }
+
+    if (source.streaming_request === undefined) {
+      source.streaming_request = true
     }
 
     return source
@@ -564,6 +571,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
 
   async function saveProviderSource() {
     if (!selectedProviderSource.value) return
+    if (providerSourceForm.value && !(await providerSourceForm.value.validate()).valid) return false
 
     savingSource.value = true
     const sourceBeingSaved = selectedProviderSource.value
@@ -667,10 +675,11 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       }
     }
 
-    let max_context_tokens = 0
-    if (metadata?.limit?.context && typeof metadata.limit.context === 'number') {
-      max_context_tokens = metadata.limit.context
-    }
+    const contextLimit = metadata?.limit?.context
+    const maxContextTokens = selectedProviderType.value !== 'chat_completion'
+      && typeof contextLimit === 'number' && contextLimit > 0
+      ? contextLimit
+      : undefined
 
     return {
       id: newId,
@@ -679,7 +688,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       model: modelName,
       modalities,
       custom_extra_body: {},
-      max_context_tokens: max_context_tokens
+      max_context_tokens: maxContextTokens
     }
   }
 
@@ -855,6 +864,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     selectProviderSource,
     addProviderSource,
     deleteProviderSource,
+    providerSourceForm,
     saveProviderSource,
     fetchAvailableModels,
     buildModelProviderConfig,

@@ -285,6 +285,8 @@ class KnowledgeBaseManager:
         kb_names: list[str],
         top_k_fusion: int = 20,
         top_m_final: int = 5,
+        *,
+        dense_weight: float | None = None,
     ) -> dict | None:
         """从指定知识库中检索相关内容"""
         kb_ids = []
@@ -313,6 +315,7 @@ class KnowledgeBaseManager:
             kb_id_helper_map=kb_id_helper_map,
             top_k_fusion=top_k_fusion,
             top_m_final=top_m_final,
+            dense_weight=dense_weight,
         )
         if not results:
             return None
@@ -339,24 +342,21 @@ class KnowledgeBaseManager:
             "results": results_dict,
         }
 
-    def _format_context(self, results: list[RetrievalResult]) -> str:
-        """格式化知识上下文
-
-        Args:
-            results: 检索结果列表
-
-        Returns:
-            str: 格式化的上下文文本
-
-        """
-        lines = ["以下是相关的知识库内容,请参考这些信息回答用户的问题:\n"]
+    @staticmethod
+    def _format_context(results: list[RetrievalResult]) -> str:
+        """Format ranked knowledge base results for the model."""
+        lines = [
+            "Here is the relevant knowledge base content. "
+            "Please refer to this information when answering the user's question:\n"
+        ]
 
         for i, result in enumerate(results, 1):
-            lines.append(f"【知识 {i}】")
-            lines.append(f"来源: {result.kb_name} / {result.doc_name}")
-            lines.append(f"内容: {result.content}")
-            lines.append(f"相关度: {result.score:.2f}")
-            lines.append("")
+            lines.append(
+                f"[Knowledge {i}]\n"
+                f"Source: {result.kb_name} / {result.doc_name}\n"
+                f"Content: {result.content}\n"
+                f"Relevance: {result.score:.2f}\n"
+            )
 
         return "\n".join(lines)
 

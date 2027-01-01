@@ -1,26 +1,32 @@
 # Agents
 
-Use `ctx.agent.run_turn()` to invoke an existing conversation’s Agent, or `tool_loop_agent()` to assemble your own model, prompt, and tools. Use the examples in an async plugin method.
+<!--@include: ../../../_shared/ai/agent.md#intro-->
 
-## Run an Agent in an Existing Conversation {#run-session-agent}
+Try each complete example as `main.py` in the [glossary plugin](../ai.md). Use the shorter snippets inside async handlers.
 
-Use `self.context.agent.run_turn()` to submit programmatic inputs to a conversation. With the built-in runtime, turns use that conversation’s persona, history, tools, skills, and Agent hooks. Plugins do not need to construct events or runners.
+<!--@include: ../../../_shared/ai/agent.md#recap-->
 
-```py
+```python
 from astrbot.api.agents import PlainInput
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
 
-run = await self.context.agent.run_turn(
-    umo=event.unified_msg_origin,
-    input_message=[PlainInput(text="Video analysis is complete. Explain the result briefly.")],
-)
-result = await run.result()
+
+class GlossaryPlugin(Star):
+    @filter.command("recap")
+    async def recap(self, event: AstrMessageEvent) -> None:
+        run = await self.context.agent.run_turn(
+            umo=event.unified_msg_origin,
+            source_event=event,
+            input_message=[PlainInput(text="Summarize our conversation in three sentences.")],
+            send_to_user=True,
+        )
+        await run.result()
 ```
 
-`run_turn()` submits a turn without waiting for completion. Turns in the same session execute serially. `await run.result()` waits for execution, history persistence, and output handling. AstrBot sends replies by default; do not send `result.text` again.
+<!--@include: ../../../_shared/ai/agent.md#delivery-->
 
-Pass `conversation_id=cid` to target an existing conversation that belongs to `umo`. Omitting it uses the current conversation.
-
-Use `await run.cancel()` to stop execution. Cancelling a result waiter does not stop the turn.
+The deprecated `session_id` alias for `conversation_id` emits a `DeprecationWarning`. Passing different values for both raises `ValueError`.
 
 ### Pass metadata to hooks
 
@@ -30,6 +36,7 @@ Pass `metadata` to identify a plugin-triggered turn in existing hooks:
 run = await self.context.agent.run_turn(
     umo=event.unified_msg_origin,
     input_message=[PlainInput(text="Check in with the user briefly.")],
+    send_to_user=True,
     metadata={
         "private_companion": {
             "kind": "proactive_message",
@@ -52,7 +59,7 @@ Metadata defaults to `{}` and is not inherited from `source_event` or by `follow
 
 ### Collect messages before sending
 
-Set `send_to_user=False` to collect prepared messages through `run.events()`, then process and send them from your plugin. Use this example inside an async plugin method:
+With the default settings, your plugin can collect prepared messages through `run.events()` before sending them. This handler replies directly to the current event and sends any messages for other chats to their respective destinations.
 
 ```py
 from astrbot.api.agents import PlainInput, TurnStatus, chain_from_content
@@ -71,9 +78,11 @@ result = await run.result()
 if result.status == TurnStatus.COMPLETED:
     # Review or transform the outputs before sending.
     for output in outputs:
-        await self.context.send_message(
-            output.target_umo, chain_from_content(output.content)
-        )
+        chain = chain_from_content(output.content)
+        if output.target_umo == event.unified_msg_origin:
+            await event.send(chain)
+        else:
+            await self.context.send_message(output.target_umo, chain)
 ```
 
 The `output.ready` payload is an `OutputReady` instance:
@@ -86,92 +95,57 @@ The `output.ready` payload is an `OutputReady` instance:
 
 These events already include the final reply; do not send `result.text` again. To keep only the final reply, filter on `output.source == "reply"`. An `output.ready` event means content is prepared, not that the platform has received it.
 
-### Continue or steer a turn
+<!--@include: ../../../_shared/ai/agent.md#continue-turn-->
 
-```py
-# Queue another turn in this exact conversation, inheriting the output policy.
-next_run = await run.follow_up(
-    input_message=[PlainInput(text="Now suggest three improvements.")],
-)
+<!--@include: ../../../_shared/ai/agent.md#runtime-events-->
 
-# Submit steering while the current turn is still active.
-receipt = await run.steer(
-    input_message=[PlainInput(text="Also focus on safety concerns.")],
-)
-if receipt is not None:
-    consumed = await receipt
+Replace reads of the former `run.session` property with `await run.get_session()`. Use `event.payload` instead of `event.data`, and `result.content` instead of `result.chain`. Replace `streaming_delta` / `llm_result` with `text.delta`, `reasoning.delta` / `message.completed`, and `agent_stats` with `usage.updated`. Read status, errors, and metrics from the final result.
+
+<!--@include: ../../../_shared/ai/agent.md#custom-agent-->
+
+```python
+from pydantic import Field
+from pydantic.dataclasses import dataclass
+
+from astrbot.api import FunctionTool, ToolExecResult, ToolSet
+from astrbot.api.agents import AstrAgentContext, ContextWrapper
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+@dataclass
+class LookupPrice(FunctionTool[AstrAgentContext]):
+    name: str = "lookup_price"
+    description: str = "Return the unit price of a drink in USD."
+    parameters: dict = Field(default_factory=lambda: {
+        "type": "object",
+        "properties": {"drink": {"type": "string", "enum": ["tea", "coffee"]}},
+        "required": ["drink"],
+    })
+
+    async def call(self, context: ContextWrapper[AstrAgentContext], **kwargs) -> ToolExecResult:
+        return {"tea": "$3", "coffee": "$4"}.get(kwargs["drink"], "Unknown drink")
+
+
+class GlossaryPlugin(Star):
+    @filter.command("quote")
+    async def quote(self, event: AstrMessageEvent):
+        provider_id = await self.context.get_current_chat_provider_id(
+            event.unified_msg_origin
+        )
+        reply = await self.context.tool_loop_agent(
+            event=event,
+            chat_provider_id=provider_id,
+            system_prompt="Call lookup_price with tea or coffee to get unit prices.",
+            prompt="How much are two cups of tea?",
+            tools=ToolSet([LookupPrice()]),
+            max_steps=5,
+            tool_call_timeout=120,
+        )
+        yield event.plain_result(reply.completion_text or "Could not get a quote.")
 ```
 
-`follow_up()` queues a turn in the original runtime and conversation. `steer()` adds input to an active turn: it returns `None` if rejected, or an `InputReceipt` whose awaited boolean indicates whether the input was consumed and saved. Rejected input is not queued automatically. Steering images and files are currently passed as text references.
-
-In the native runtime, steering interrupts in-progress model generation and starts a new model request in the same turn with the additional input. If a tool batch is already executing, the runner waits for its results and adds the steering input before the next model request. A temporary reminder asks the model to briefly explain how it will adjust when the steer changes its approach and work remains.
-
-For event-backed main sessions, user and assistant messages are committed incrementally. Assistant tool calls are committed before tool execution, and tool results are stored as `message.appended`. `tool.started` and `tool.finished` remain runtime notifications and are not stored in the conversation journal. Missing tool results after an interrupted execution are represented as unknown results when preparing the next turn.
-
-Call `session = await run.get_session()` to read the latest session snapshot. Its `state` is `idle`, `queued`, `running`, or `closed`. It also contains `ref`, `pending_turn_count`, and `active_turn_id`. Replace reads of the former `run.session` property with this call.
-
-Core resolves permissions from `source_event` or the current active same-UMO event. Background calls without a source run as members. A source event from another UMO is rejected.
-
-A tool must not wait for another queued turn in its own session: that turn is waiting for the tool's current turn to finish. Submit and return, or use steering as appropriate.
-
-### Agent Runtime Events {#runtime-events}
-
-`run.events()` yields typed `RuntimeEvent` objects. Read `event.type` for the event name and `event.payload` for its data. Events can be replayed by independent readers; reading them does not send messages.
-
-```py
-from astrbot.api.agents import MessageCompleted, TextDelta
-
-async for event in run.events():
-    payload = event.payload
-    if isinstance(payload, TextDelta):
-        print(payload.text, end="")
-    elif isinstance(payload, MessageCompleted):
-        # Replace earlier deltas for this message_id with the complete content.
-        print(payload.message_id, payload.content)
-
-result = await run.result()
-print(result.status, result.text)
-```
-
-| Event | Use |
-| --- | --- |
-| `text.delta`, `reasoning.delta` | Display incremental content. |
-| `message.completed` | Replace a message's deltas with its complete snapshot, matched by `message_id`. |
-| `output.ready` | Collect prepared messages when `send_to_user=False`. |
-| `tool.started/progress/finished/rejected` | Track tool execution. |
-| `request.started/finished` | Track provider calls. |
-| `usage.updated` | Read cumulative usage; replace the previous snapshot rather than adding it. |
-| `turn.started/prepared/finished` | Track turn lifecycle. The SDK's `turn.finished` follows output handling. |
-
-`result.content` contains the final reply; `result.text` extracts its plain text. `result.usage` contains cumulative usage and `result.metrics.steps` the executed step count. Unknown usage counts are `None`, not zero; cached input tokens are included in input tokens.
-
-Migration: use `event.payload` instead of `event.data`, and `result.content` instead of `result.chain`. Replace `streaming_delta` / `llm_result` with `text.delta`, `reasoning.delta` / `message.completed`, and `agent_stats` with `usage.updated`. Read status, errors, and metrics from the final result.
-
-## Build a Custom Agent {#build-agent}
-
-> [!TIP]
-> Use this section and the multi-agent orchestration example below to build an Agent workflow with models, prompts, context, and tools configured by your plugin. To trigger a task using an existing conversation’s persona, history, and tool configuration, see [Run an Agent in an Existing Conversation](#run-session-agent).
-
-Use `tool_loop_agent()` to combine a model, prompt, and tools. This example uses `BilibiliTool` from [Defining Tools](./tools.md#defining-tools):
-
-```py
-# Before AstrBot v4.30.0:
-# from astrbot.core.agent.tool import ToolSet
-from astrbot.api import ToolSet
-
-prov_id = await self.context.get_current_chat_provider_id(event.unified_msg_origin)
-llm_resp = await self.context.tool_loop_agent(
-    event=event,
-    chat_provider_id=prov_id,
-    prompt="Search for videos related to AstrBot on Bilibili.",
-    tools=ToolSet([BilibiliTool()]),
-    max_steps=30,  # Maximum agent execution steps
-    tool_call_timeout=120,  # Tool invocation timeout
-)
-# print(llm_resp.completion_text) # Get the returned text
-```
-
-`tool_loop_agent()` method automatically handles the loop of tool invocations and LLM requests until the model stops calling tools or the maximum number of steps is reached.
+`tool_loop_agent()` repeats the model and tool calls until the model stops requesting tools or reaches `max_steps`. Pass [other tools](./tools.md#defining-tools) in the `ToolSet`.
 
 ### Example: Multi-Agent Orchestration {#multi-agent}
 
@@ -331,4 +305,3 @@ async def test(self, event: AstrMessageEvent):
     )
     yield event.plain_result(llm_resp.completion_text)
 ```
-

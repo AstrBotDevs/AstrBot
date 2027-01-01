@@ -24,17 +24,16 @@
         "description": {
             "openai": "Поддерживаются все провайдеры, совместимые с OpenAI API.",
             "kimi_code": "Специальная интеграция Kimi CodingPlan / Kimi Code с отдельной совместимой адаптацией Anthropic API.",
+            "opencode_go": "Интеграция подписки OpenCode Go. Список моделей загружается из Go API динамически, текстовые запросы отправляются через OpenAI Chat Completions API.",
             "vllm_rerank": "Также поддерживает Jina AI, Cohere, PPIO и другие.",
             "default": "Преобразование речи в текст"
         },
         "decisionHints": {
-            "apiBase": "Адрес System One. К базовому URL автоматически добавляется /systemone; завершите URL символом /, чтобы использовать его без изменений.",
-            "model": "ID модели System One, например jev-latest, jev-preview или имя модели, указанное провайдером.",
             "customHeaders": "HTTP-заголовки, добавляемые AstrBot к запросам принятия решений."
         },
-        "openaiDecisionHints": {
-            "apiBase": "Базовый URL OpenAI API, по умолчанию https://api.openai.com/v1. Если URL не оканчивается на /decisions, этот путь добавляется автоматически.",
-            "model": "OpenAI Decisions сейчас поддерживает gpt-6-luna."
+        "openaiTtsHints": {
+            "apiBase": "Базовый URL совместимого с OpenAI Speech API (/v1/audio/speech). Используйте его для совместимых шлюзов; для официального API OpenAI используйте OpenAI Realtime TTS(API).",
+            "model": "ID модели Speech (например, tts-1). OpenAI отключает tts-1, tts-1-hd и gpt-4o-mini-tts 2027-01-06; для официального API OpenAI используйте OpenAI Realtime TTS(API) с gpt-realtime-2.1-mini."
         },
         "deepseekTtsHints": {
             "apiBase": "Базовый URL DeepSeek TTS API, по умолчанию https://api.deepseek.com/v1. Путь /tools/tts добавляется автоматически; не добавляйте ещё один /v1."
@@ -116,7 +115,6 @@
     "website": "Сайт",
     "setupGuide": "Руководство по подключению",
         "selector": {
-          "ssycloud": "SSYCloud",
           "title": "Новый провайдер моделей",
           "sponsors": "Спонсоры",
           "sponsorInfoTitle": "Спонсоры AstrBot",
@@ -160,6 +158,17 @@
         }
     },
     "models": {
+        "reasoningEffort": {
+            "none": "Выкл.",
+            "auto": "Авто",
+            "minimal": "Минимальный",
+            "low": "Низкий",
+            "medium": "Средний",
+            "high": "Высокий",
+            "xhigh": "Очень высокий",
+            "max": "Max",
+            "ultra": "Ultra"
+        },
         "title": "Модели",
         "available": "Доступные модели",
         "configured": "Настроенные модели",

@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 
 import certifi
@@ -12,6 +13,16 @@ import httpx
 
 from astrbot.core import logger
 from astrbot.core.repository import GitHubRepository
+from astrbot.core.utils.archive import (
+    DEFAULT_MAX_ENTRIES,
+    is_macos_metadata,
+    normalize_zip_entry,
+    path_lock,
+    replace_dir_with_rollback,
+    safe_extract_zip,
+    staging_dir,
+)
+from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.io import ensure_dir, on_error
 from astrbot.core.utils.version_comparator import VersionComparator
 
@@ -253,45 +264,100 @@ class _RepoZipUpdater:
 
         await self._download_file(release_url, target_path + ".zip")
 
-    def _extract_archive(self, zip_path: str, target_dir: str) -> None:
-        """解压缩文件, 并将压缩包内**第一个**文件夹内的文件移动到 target_dir"""
+    def _extract_archive(
+        self,
+        zip_path: str,
+        target_dir: str,
+        *,
+        require_core_layout: bool = False,
+    ) -> None:
+        """Extract an archive into staging and transactionally replace top-level items."""
         ensure_dir(target_dir)
-        with zipfile.ZipFile(zip_path, "r") as z:
+        target_root = Path(target_dir).resolve()
+        data_root = Path(get_astrbot_data_path()).resolve()
+        with path_lock(target_root), zipfile.ZipFile(zip_path, "r") as z:
             update_dir = self._resolve_archive_root_dir(z.namelist())
-            z.extractall(target_dir)
-        logger.debug(f"Finished extracting archive: {zip_path}")
+            with staging_dir(target_root, ".ab-", backup_name="b") as (
+                staging_root,
+                backups_dir,
+            ):
+                payload_dir = staging_root / "p"
+                safe_extract_zip(
+                    z, payload_dir, entry_filter=lambda n: not is_macos_metadata(n)
+                )
+                logger.debug(f"Finished extracting archive: {zip_path}")
+                source_root = payload_dir / update_dir if update_dir else payload_dir
+                items = sorted(source_root.iterdir()) if source_root.is_dir() else []
+                if not items:
+                    raise ValueError("Update archive contains no files.")
+                if (
+                    require_core_layout
+                    and not (source_root / "astrbot" / "__init__.py").is_file()
+                ):
+                    raise ValueError(
+                        "Incomplete AstrBot core archive: missing astrbot/__init__.py."
+                    )
+                for item in items:
+                    dst = target_root / item.name
+                    if (
+                        item.name.casefold() in {"data", ".git"}
+                        or dst == data_root
+                        or data_root.is_relative_to(dst)
+                    ):
+                        raise ValueError(
+                            f"Refusing to overwrite protected path: {item.name}"
+                        )
+                    if dst.is_symlink() or dst.is_junction() or dst.is_mount():
+                        raise ValueError(f"Refusing to overwrite special path: {dst}")
+                    if dst.exists() and dst.is_dir() != item.is_dir():
+                        raise ValueError(f"Archive entry type conflict: {item.name}")
+                with ExitStack() as stack:
+                    for item in items:
+                        stack.enter_context(
+                            replace_dir_with_rollback(
+                                item,
+                                target_root / item.name,
+                                backup_dir=backups_dir / item.name,
+                                label=f"Core entry '{item.name}'",
+                            )
+                        )
 
-        self._finalize_extracted_archive(zip_path, target_dir, update_dir)
+        try:
+            os.remove(zip_path)
+        except Exception:
+            logger.warning(
+                f"Failed to delete the update file; delete it manually: {zip_path}"
+            )
 
     @staticmethod
     def _resolve_archive_root_dir(entries: list[str]) -> str:
-        normalized_entries = [os.path.normpath(entry) for entry in entries]
-        portable_entries = [entry.replace("\\", "/") for entry in normalized_entries]
-        root_candidates: list[str] = []
+        if len(entries) > DEFAULT_MAX_ENTRIES:
+            raise ValueError(f"Archive contains too many entries ({len(entries)}).")
+        portable = [
+            (raw, norm)
+            for raw in entries
+            if (norm := normalize_zip_entry(raw)) and not is_macos_metadata(norm)
+        ]
+        parent_dirs: set[str] = set()
+        for _, norm in portable:
+            while norm := norm.rpartition("/")[0]:
+                parent_dirs.add(norm)
 
-        for raw_entry, normalized_entry, portable_entry in zip(
-            entries, normalized_entries, portable_entries
-        ):
-            if normalized_entry == ".":
-                continue
-
-            has_children = any(
-                other_entry != portable_entry
-                and other_entry.startswith(f"{portable_entry}/")
-                for other_entry in portable_entries
-            )
-            if raw_entry.endswith(("/", "\\")) or has_children:
-                root_candidates.append(normalized_entry)
-                continue
-
-            parent_portable, _, _ = portable_entry.rpartition("/")
-            if not parent_portable:
+        candidates: list[list[str]] = []
+        for raw, norm in portable:
+            if raw.endswith(("/", "\\")) or norm in parent_dirs:
+                candidates.append(norm.split("/"))
+            elif parent := norm.rpartition("/")[0]:
+                candidates.append(parent.split("/"))
+            else:
                 return ""
-            root_candidates.append(parent_portable.replace("/", os.sep))
 
-        if not root_candidates:
-            return ""
-        return os.path.commonpath(root_candidates)
+        common: list[str] = []
+        for level in zip(*candidates):
+            if len(set(level)) != 1:
+                break
+            common.append(level[0])
+        return os.sep.join(common)
 
     def _finalize_extracted_archive(
         self,
