@@ -1088,10 +1088,11 @@ class ProviderOpenAIOfficial(Provider):
                     completion_text = self._normalize_content(
                         delta.content, strip=False
                     )
-                    llm_response.result_chain = MessageChain(
-                        chain=[Comp.Plain(completion_text)],
-                    )
-                    _y = True
+                    if completion_text:
+                        llm_response.result_chain = MessageChain(
+                            chain=[Comp.Plain(completion_text)],
+                        )
+                        _y = True
                 if reported_usage is not None:
                     llm_response.usage = request.usage
                 if not chunk.usage and choice_usage:
@@ -1787,9 +1788,20 @@ class ProviderOpenAIOfficial(Provider):
         model=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        *,
+        caller_uses_final_only: bool = False,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
-        """流式对话，与服务商交互并逐步返回结果"""
+        """流式对话，与服务商交互并逐步返回结果。
+
+        Args:
+            caller_uses_final_only: 仅当调用方忽略中间片段、只使用最终回复时设为 True。
+                默认在输出有效内容后停止重试。设为 True 时，返回最终回复前仍可重试，
+                调用方也会收到失败请求的中间片段。
+
+        Yields:
+            中间片段和最终回复。
+        """
         conversation_id = kwargs.pop("conversation_id", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
@@ -1808,6 +1820,7 @@ class ProviderOpenAIOfficial(Provider):
         available_api_keys = self.api_keys.copy()
         chosen_key = random.choice(available_api_keys)
         image_fallback_used = False
+        output_sent = False
 
         last_exception = None
         retry_cnt = 0
@@ -1826,9 +1839,22 @@ class ProviderOpenAIOfficial(Provider):
                     )
                 ) as responses:
                     async for response in responses:
+                        if not response.is_chunk:
+                            output_sent = True
+                        elif not caller_uses_final_only and not output_sent:
+                            output_sent = bool(
+                                response.completion_text
+                                or response.reasoning_content
+                                or (
+                                    response.result_chain
+                                    and response.result_chain.chain
+                                )
+                            )
                         yield response
                 break
             except Exception as e:
+                if output_sent:
+                    raise
                 last_exception = e
                 (
                     success,

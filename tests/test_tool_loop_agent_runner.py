@@ -4536,6 +4536,61 @@ class _NoStreamProvider(Provider):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("streaming", "partial"), [(True, "Order"), (True, ""), (False, "Order")]
+)
+async def test_openai_stream_retries_only_before_output(
+    runner,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    monkeypatch,
+    streaming,
+    partial,
+):
+    from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
+
+    provider = ProviderOpenAIOfficial({"key": ["test-key"], "model": "test"}, {})
+    attempts = 0
+
+    async def query_stream(payloads, tools, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if tools:
+            yield LLMResponse("assistant", completion_text=partial, is_chunk=True)
+            raise RuntimeError("Function calling is not enabled")
+        yield LLMResponse("assistant", completion_text="Order shipped", is_chunk=True)
+        yield LLMResponse("assistant", completion_text="Order shipped")
+
+    monkeypatch.setattr(provider, "_query_stream", query_stream)
+    try:
+        await runner.reset(
+            provider=provider,
+            request=provider_request,
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=streaming,
+        )
+        events = await collect_events(runner.step_until_done(2))
+    finally:
+        await provider.terminate()
+
+    answer = runner.get_final_llm_resp()
+    assert answer is not None
+    deltas = [event.text for event in events if event.type == "text.delta"]
+    if streaming and partial:
+        assert attempts == 1
+        assert deltas == [partial]
+        assert answer.role == "err"
+        assert "Function calling is not enabled" in answer.completion_text
+    else:
+        assert attempts == 2
+        assert deltas == (["Order shipped"] if streaming else [])
+        assert answer.completion_text == "Order shipped"
+
+
+@pytest.mark.asyncio
 async def test_non_streaming_request_uses_provider_stream(
     runner, provider_request, mock_tool_executor, mock_hooks
 ):
