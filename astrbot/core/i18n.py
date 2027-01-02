@@ -5,6 +5,16 @@ from typing import Any
 
 CORE_MESSAGES = {
     "zh-CN": {
+        "mcptask_started": "已提交 MCP 任务。使用 /mcptask get {handle} 查看进度，或 /mcptask cancel {handle} 请求取消。",
+        "mcptask_none": "当前会话中没有你的 MCP 任务。",
+        "mcptask_unavailable": "任务不存在或当前会话无权访问。",
+        "mcptask_input": "请检查上面的请求，确认后使用 /mcptask update {handle} <JSON> 回复。请勿提交密码或密钥。",
+        "mcptask_invalid_input": "请先查询任务，只回答当前待处理的表单请求。",
+        "mcptask_updated": "已提交回复，等待服务器处理。",
+        "mcptask_check_update": "尚未确认服务器是否收到回复。请先用 /mcptask get {handle} 查询，仅在仍需回复时重试。",
+        "mcptask_cancelling": "已请求取消任务，最终状态由服务器确认。",
+        "mcptask_no_cancel": "服务器不支持取消此任务。",
+        "mcptask_error": "无法完成 MCP 任务操作，请稍后查询任务状态。",
         "tool_call": "🔨 调用工具: {name}",
         "tool_call_pending": "🔨 调用工具...",
         "tool_result": "📎 返回结果: {result}",
@@ -22,6 +32,16 @@ CORE_MESSAGES = {
         "command_group_help": "参数不足。{group} 指令组下有如下指令，请参考：\n{tree}",
     },
     "en-US": {
+        "mcptask_started": "MCP task submitted. Use /mcptask get {handle} to check progress or /mcptask cancel {handle} to request cancellation.",
+        "mcptask_none": "You have no MCP tasks in this chat.",
+        "mcptask_unavailable": "Task unavailable for this user or chat.",
+        "mcptask_input": "Review the request above before replying with /mcptask update {handle} <JSON>. Do not send passwords or keys.",
+        "mcptask_invalid_input": "Check the task first and answer only outstanding form requests.",
+        "mcptask_updated": "Response submitted. Waiting for the server.",
+        "mcptask_check_update": "Delivery is unconfirmed. Check /mcptask get {handle} and retry only if the server still requests input.",
+        "mcptask_cancelling": "Cancellation requested. The server will confirm the final status.",
+        "mcptask_no_cancel": "The server does not support cancellation for this task.",
+        "mcptask_error": "MCP task operation failed. Check the status again later.",
         "tool_call": "🔨 Calling tool: {name}",
         "tool_call_pending": "🔨 Calling tool...",
         "tool_result": "📎 Result: {result}",

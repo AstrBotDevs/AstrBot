@@ -185,6 +185,71 @@ class TestMCPToolSchemaNormalization:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("supports_tasks", [False, True])
+async def test_modern_http_retries_only_ordinary_calls(monkeypatch, supports_tasks):
+    """An unanswered task-capable POST may already have started remote work."""
+    import json
+    from functools import partial
+
+    import httpx
+    from mcp.shared.exceptions import McpError
+
+    from astrbot.core.agent.mcp_task_http import TASKS
+
+    calls = []
+    capabilities = {"extensions": {TASKS: {}}} if supports_tasks else {}
+
+    def handle(request):
+        rpc = json.loads(request.content)
+        response = {"jsonrpc": "2.0", "id": rpc["id"]}
+        if rpc["method"] == "server/discover":
+            response["result"] = {"capabilities": capabilities}
+        elif rpc["method"] == "tools/list":
+            response["result"] = {"tools": [{"name": "job", "inputSchema": {}}]}
+        else:
+            params = rpc["params"]
+            calls.append(params["arguments"])
+            if len(calls) == 1:
+                raise httpx.ReadTimeout("Response lost")
+            if params["arguments"]:
+                response["error"] = {"code": -32602, "message": "Invalid document"}
+            else:
+                response["result"] = {"content": [{"type": "text", "text": "done"}]}
+        return httpx.Response(200, json=response)
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(handle)),
+    )
+    monkeypatch.setattr(mcp_client, "wait_exponential", lambda **_: lambda _: 0)
+    client = mcp_client.MCPClient()
+    context = SimpleNamespace(
+        tool_call_timeout=3,
+        context=SimpleNamespace(
+            context=SimpleNamespace(get_config=lambda umo: {}),
+            event=SimpleNamespace(
+                unified_msg_origin="test:room", get_sender_id=lambda: "alice"
+            ),
+        ),
+    )
+    try:
+        await client.connect_to_server({"url": "https://example.org/mcp"}, "demo")
+        await client.list_tools_and_save()
+        tool = MCPTool(client.tools[0], client, "demo")
+        result = await tool.call(context)
+        if supports_tasks:
+            assert result.isError and calls == [{}]
+        else:
+            assert result.content[0].text == "done" and calls == [{}, {}]
+            with pytest.raises(McpError, match="Invalid document"):
+                await tool.call(context, doc="bad")
+            assert len(calls) == 3
+    finally:
+        await client.cleanup()
+
+
+@pytest.mark.asyncio
 async def test_connect_to_server_rejects_unsupported_mcp_major(monkeypatch):
     monkeypatch.setattr(
         mcp_client,
