@@ -56,6 +56,55 @@ from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .request_retry import retry_provider_request
 
+# Gemini OpenAI 兼容层不识别的 JSON Schema 注解，直接透传会触发
+# 400 Unknown name（如 examples，#7572）
+_GEMINI_UNSUPPORTED_SCHEMA_KEYS = frozenset(
+    {
+        "examples",
+        "const",
+        "default",
+        "$schema",
+        "additionalProperties",
+    }
+)
+
+
+def _strip_gemini_schema_keys(schema):
+    """Return a deep copy of a JSON schema without Gemini-unsupported keys."""
+    if isinstance(schema, dict):
+        sanitized = {}
+        for key, value in schema.items():
+            if key in _GEMINI_UNSUPPORTED_SCHEMA_KEYS:
+                continue
+            if key == "properties" and isinstance(value, dict):
+                # 参数名可能是 default/examples 等，不能当成 schema 注解删掉
+                sanitized[key] = {
+                    prop_name: _strip_gemini_schema_keys(prop_schema)
+                    for prop_name, prop_schema in value.items()
+                }
+                continue
+            sanitized[key] = _strip_gemini_schema_keys(value)
+        return sanitized
+    if isinstance(schema, list):
+        return [_strip_gemini_schema_keys(item) for item in schema]
+    return schema
+
+
+def _sanitize_gemini_tool_list(tool_list: list[dict]) -> list[dict]:
+    """Strip Gemini-unsupported schema keys from OpenAI-style tool definitions."""
+    sanitized: list[dict] = []
+    for entry in tool_list:
+        entry = dict(entry)
+        function = entry.get("function")
+        if isinstance(function, dict) and isinstance(function.get("parameters"), dict):
+            function = dict(function)
+            function["parameters"] = _strip_gemini_schema_keys(
+                function["parameters"]
+            )
+            entry["function"] = function
+        sanitized.append(entry)
+    return sanitized
+
 
 @register_provider_adapter(
     "openai_chat_completion",
@@ -865,6 +914,9 @@ class ProviderOpenAIOfficial(Provider):
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
     ) -> LLMResponse:
+        is_gemini_request = "gemini" in str(payloads.get("model", "")).lower() or (
+            "googleapis" in str(getattr(self.client, "base_url", ""))
+        )
         if tools:
             tool_list = (
                 tools.openai_schema(omit_empty_parameter_field=False)
@@ -893,6 +945,12 @@ class ProviderOpenAIOfficial(Provider):
             extra_body,
             model=payloads.get("model"),
         )
+
+        if is_gemini_request:
+            if isinstance(extra_body.get("tools"), list):
+                extra_body["tools"] = _sanitize_gemini_tool_list(extra_body["tools"])
+            elif isinstance(payloads.get("tools"), list):
+                payloads["tools"] = _sanitize_gemini_tool_list(payloads["tools"])
 
         self._sanitize_assistant_messages(payloads)
 
@@ -938,6 +996,9 @@ class ProviderOpenAIOfficial(Provider):
         conversation_id: str | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
+        is_gemini_request = "gemini" in str(payloads.get("model", "")).lower() or (
+            "googleapis" in str(getattr(self.client, "base_url", ""))
+        )
         if tools:
             tool_list = (
                 tools.openai_schema(omit_empty_parameter_field=False)
@@ -966,6 +1027,12 @@ class ProviderOpenAIOfficial(Provider):
             extra_body,
             model=payloads.get("model"),
         )
+
+        if is_gemini_request:
+            if isinstance(extra_body.get("tools"), list):
+                extra_body["tools"] = _sanitize_gemini_tool_list(extra_body["tools"])
+            elif isinstance(payloads.get("tools"), list):
+                payloads["tools"] = _sanitize_gemini_tool_list(payloads["tools"])
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1108,7 +1175,10 @@ class ProviderOpenAIOfficial(Provider):
             final_completion = state.current_completion_snapshot
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
-            return
+            raise EmptyModelOutputError(
+                "OpenAI stream ended without a buildable final completion. "
+                f"response_id={llm_response.id}"
+            ) from e
         replay_origin = self.get_replay_origin(
             model=payloads.get("model"),
             extra_body=extra_body,
@@ -1852,7 +1922,7 @@ class ProviderOpenAIOfficial(Provider):
                 if success:
                     break
 
-        if retry_cnt == max_retries - 1:
+        else:
             logger.error(f"API 调用失败，重试 {max_retries} 次仍然失败。")
             if last_exception is None:
                 raise Exception("未知错误")
