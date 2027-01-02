@@ -36,7 +36,7 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         proxy = provider_config.get("proxy", "")
         if proxy:
             http_options.async_client_args = {"proxy": proxy}
-            logger.info(f"[Gemini Embedding] 使用代理: {proxy}")
+            logger.info("[Gemini Embedding] Using configured proxy.")
 
         self.client = genai.Client(api_key=api_key, http_options=http_options).aio
         # Keep only AstrBot's UA across SDK versions that merge header case variants.

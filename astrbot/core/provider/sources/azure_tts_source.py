@@ -35,7 +35,7 @@ class OTTSProvider:
         self.retry_count = 3
         self.proxy = config.get("proxy", "")
         if self.proxy:
-            logger.info(f"[Azure TTS] 使用代理: {self.proxy}")
+            logger.info("[Azure TTS] Using configured proxy.")
         self._client: AsyncClient | None = None
 
     @property
@@ -138,7 +138,7 @@ class AzureNativeProvider(TTSProvider):
         }
         self.proxy = provider_config.get("proxy", "")
         if self.proxy:
-            logger.info(f"[Azure TTS Native] 使用代理: {self.proxy}")
+            logger.info("[Azure TTS Native] Using configured proxy.")
 
     @property
     def client(self) -> AsyncClient:

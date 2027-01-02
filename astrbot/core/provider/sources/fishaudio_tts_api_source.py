@@ -103,7 +103,7 @@ class ProviderFishAudioTTSAPI(TTSProvider):
             self.timeout = 20
         self.proxy: str = provider_config.get("proxy", "")
         if self.proxy:
-            logger.info(f"[FishAudio TTS] 使用代理: {self.proxy}")
+            logger.info("[FishAudio TTS] Using configured proxy.")
         self.headers = {
             **self.request_headers,
             "Authorization": f"Bearer {self.chosen_api_key}",

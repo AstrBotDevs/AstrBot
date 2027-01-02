@@ -54,6 +54,12 @@ class StreamingClient:
         self._running = False
         self._last_pong = None
 
+    def _redact_token(self, value: object) -> str:
+        text = str(value)
+        if self.access_token:
+            return text.replace(self.access_token, "[REDACTED]")
+        return text
+
     async def connect(self) -> bool:
         try:
             ws_url = self.instance_url.replace("https://", "wss://").replace(
@@ -85,8 +91,12 @@ class StreamingClient:
                     pass
             return True
 
+        except websockets.exceptions.InvalidProxy as e:
+            logger.error(f"[Misskey WebSocket] 连接失败 (InvalidProxy): {e.msg}")
+            self.is_connected = False
+            return False
         except Exception as e:
-            logger.error(f"[Misskey WebSocket] 连接失败: {e}")
+            logger.error(f"[Misskey WebSocket] 连接失败: {self._redact_token(e)}")
             self.is_connected = False
             return False
 
@@ -157,7 +167,7 @@ class StreamingClient:
                     logger.error(f"[Misskey WebSocket] 处理消息失败: {e}")
 
         except websockets.exceptions.ConnectionClosedError as e:
-            logger.warning(f"[Misskey WebSocket] 连接意外关闭: {e}")
+            logger.warning(f"[Misskey WebSocket] 连接意外关闭: {self._redact_token(e)}")
             self.is_connected = False
             try:
                 await self.disconnect()
@@ -165,7 +175,7 @@ class StreamingClient:
                 pass
         except websockets.exceptions.ConnectionClosed as e:
             logger.warning(
-                f"[Misskey WebSocket] 连接已关闭 (代码: {e.code}, 原因: {e.reason})",
+                f"[Misskey WebSocket] 连接已关闭 (代码: {e.code}, 原因: {self._redact_token(e.reason)})",
             )
             self.is_connected = False
             try:
@@ -173,14 +183,14 @@ class StreamingClient:
             except Exception:
                 pass
         except websockets.exceptions.InvalidHandshake as e:
-            logger.error(f"[Misskey WebSocket] 握手失败: {e}")
+            logger.error(f"[Misskey WebSocket] 握手失败: {self._redact_token(e)}")
             self.is_connected = False
             try:
                 await self.disconnect()
             except Exception:
                 pass
         except Exception as e:
-            logger.error(f"[Misskey WebSocket] 监听消息失败: {e}")
+            logger.error(f"[Misskey WebSocket] 监听消息失败: {self._redact_token(e)}")
             self.is_connected = False
             try:
                 await self.disconnect()

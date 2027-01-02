@@ -1,15 +1,25 @@
 """Tests for the plugin-aware logger exposed by ``astrbot.api``."""
 
 import asyncio
+import io
 import json
 import logging
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from loguru._logger import Core, Logger
 
 import astrbot.api as api
-from astrbot.core.log import LogBroker, LogManager, LogQueueHandler, log_context
+from astrbot.core.log import (
+    BoundedConsoleSink,
+    LogBroker,
+    LogManager,
+    LogQueueHandler,
+    _LoguruInterceptHandler,
+    _patch_record,
+    log_context,
+)
 from astrbot.core.star import Star
 from astrbot.core.star.star import StarMetadata, star_map
 
@@ -326,3 +336,127 @@ def test_log_queue_handler_handles_record_with_trace_id_without_span_id() -> Non
     assert entry["trace_id"] == "1234567890abcdef1234567890abcdef"
     assert entry["span_id"] is None
     assert entry["trace_flags"] == 1
+
+
+def test_websockets_logger_suppressed_on_debug_configure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure DEBUG log configuration keeps websockets loggers at WARNING."""
+    ws_logger = logging.getLogger("websockets")
+    root_logger = logging.getLogger()
+    previous_levels = {
+        name: logging.getLogger(name).level for name in LogManager._NOISY_LOGGER_LEVELS
+    }
+    previous_root_level = root_logger.level
+    monkeypatch.setattr("astrbot.core.log._loguru", MagicMock())
+    monkeypatch.setattr(LogManager, "_console_output", MagicMock())
+    monkeypatch.setattr(LogManager, "_console_sink_id", None)
+    monkeypatch.setattr(LogManager, "_file_sink_id", None)
+    monkeypatch.setattr(LogManager, "_plugin_logger_names", set())
+    monkeypatch.setattr(LogManager, "_plugin_level_overrides", {})
+
+    try:
+        ws_logger.setLevel(logging.NOTSET)
+        LogManager.configure_logger(
+            logging.Logger("ws_debug_test"), {"log_level": "DEBUG"}
+        )
+
+        assert ws_logger.level == logging.WARNING
+        assert logging.getLogger("websockets.client").getEffectiveLevel() == (
+            logging.WARNING
+        )
+    finally:
+        root_logger.setLevel(previous_root_level)
+        for name, level in previous_levels.items():
+            logging.getLogger(name).setLevel(level)
+
+
+def test_loguru_sinks_disable_diagnose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ensure rendered tracebacks preserve call frames without local secret values."""
+    secret_value = "sk-diagnose-leak-12345"
+    log_file = tmp_path / "diagnose_check.log"
+
+    def _fail_with_secret(secret_api_key: str) -> None:
+        raise RuntimeError("boom")
+
+    def _trigger_with_secret() -> None:
+        secret_api_key = secret_value
+        _fail_with_secret(secret_api_key)
+
+    isolated_loguru = Logger(
+        core=Core(),
+        exception=None,
+        depth=0,
+        record=False,
+        lazy=False,
+        colors=False,
+        raw=False,
+        capture=True,
+        patchers=[_patch_record],
+        extra={},
+    )
+    console_stream = io.StringIO()
+    writer = BoundedConsoleSink(console_stream)
+    root_logger = logging.getLogger()
+    previous_root_level = root_logger.level
+    previous_levels = {
+        name: logging.getLogger(name).level for name in LogManager._NOISY_LOGGER_LEVELS
+    }
+    monkeypatch.setattr("astrbot.core.log._loguru", isolated_loguru)
+    monkeypatch.setattr(LogManager, "_configured", False)
+    monkeypatch.setattr(LogManager, "_console_output", writer)
+    monkeypatch.setattr(LogManager, "_console_sink_id", None)
+    monkeypatch.setattr(LogManager, "_file_sink_id", None)
+    monkeypatch.setattr(LogManager, "_plugin_logger_names", set())
+    monkeypatch.setattr(LogManager, "_plugin_level_overrides", {})
+
+    temp_logger = logging.Logger("diagnose_test_logger")
+    temp_logger.setLevel(logging.ERROR)
+    temp_logger.propagate = False
+    temp_logger.addHandler(_LoguruInterceptHandler())
+
+    try:
+        LogManager._setup_loguru()
+        file_sink_id = LogManager._add_file_sink(
+            file_path=str(log_file),
+            level=logging.ERROR,
+            max_mb=None,
+            backup_count=0,
+        )
+
+        # Emit via initial console sink and file sink.
+        try:
+            _trigger_with_secret()
+        except RuntimeError:
+            temp_logger.error("initial sink failure", exc_info=True)
+
+        # Reconfigure console sink and emit again.
+        LogManager.configure_logger(
+            logging.Logger("diagnose_reconfigure_logger"), {"log_level": "ERROR"}
+        )
+        try:
+            _trigger_with_secret()
+        except RuntimeError:
+            temp_logger.error("reconfigured sink failure", exc_info=True)
+
+        isolated_loguru.complete()
+        LogManager._remove_sink(file_sink_id)
+        assert writer.drain(timeout=1.0)
+
+        rendered_console = console_stream.getvalue()
+        rendered_file = log_file.read_text(encoding="utf-8")
+        for output in (rendered_console, rendered_file):
+            assert "RuntimeError: boom" in output
+            assert "_trigger_with_secret" in output
+            assert "_fail_with_secret" in output
+            assert secret_value not in output
+        assert "initial sink failure" in rendered_console
+        assert "reconfigured sink failure" in rendered_console
+    finally:
+        isolated_loguru.remove()
+        writer.close()
+        root_logger.setLevel(previous_root_level)
+        for name, level in previous_levels.items():
+            logging.getLogger(name).setLevel(level)

@@ -117,7 +117,7 @@ class ProviderElevenLabsTTSAPI(TTSProvider):
 
         proxy = provider_config.get("proxy", "")
         if proxy:
-            logger.info(f"[ElevenLabs TTS] 使用代理: {proxy}")
+            logger.info("[ElevenLabs TTS] Using configured proxy.")
         self.client = httpx.AsyncClient(
             headers=self.request_headers,
             timeout=timeout,
