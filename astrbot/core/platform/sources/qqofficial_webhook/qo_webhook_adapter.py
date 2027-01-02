@@ -9,8 +9,10 @@ from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
 from ..qqofficial.qqofficial_platform_adapter import (
+    DEFAULT_QQOFFICIAL_WEBHOOK_REQUEST_TIMEOUT_MS,
     QQOfficialClient,
     QQOfficialPlatformAdapter,
+    _resolve_qqofficial_request_timeout,
 )
 from .qo_webhook_event import QQOfficialWebhookMessageEvent
 from .qo_webhook_server import QQOfficialWebhook
@@ -35,8 +37,12 @@ class QQOfficialWebhookPlatformAdapter(Platform):
                 "base_url": "https://sandbox.api.sgroup.qq.com",
                 "token_url": "https://api.bot.qq.com/app/getAppAccessToken",
             }
+        timeout = _resolve_qqofficial_request_timeout(
+            platform_config,
+            default_ms=DEFAULT_QQOFFICIAL_WEBHOOK_REQUEST_TIMEOUT_MS,
+        )
         self.client = QQOfficialClient(
-            str(self.appid), self.secret, self, timeout=300, **endpoints
+            str(self.appid), self.secret, self, timeout=timeout, **endpoints
         )
         self.webhook_helper = None
         self._session_last_message_id: dict[str, str] = {}

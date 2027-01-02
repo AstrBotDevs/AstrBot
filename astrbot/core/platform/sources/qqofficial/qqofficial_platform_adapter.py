@@ -59,6 +59,29 @@ from .qqofficial_plugin_api import QQOfficialPluginAPI
 
 _CHANNEL_MENTION = re.compile(r'<qqbot-at-user\s+id="([\w-]+)"\s*/>|<@!?([\w-]+)>')
 
+DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS = 20_000
+DEFAULT_QQOFFICIAL_WEBHOOK_REQUEST_TIMEOUT_MS = 300_000
+_MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS = 1_000
+_MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS = 3_600_000
+
+
+def _resolve_qqofficial_request_timeout(
+    platform_config: dict[str, Any],
+    default_ms: int = DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+) -> float:
+    timeout_ms = platform_config.get("qqofficial_request_timeout_ms", default_ms)
+    try:
+        timeout_ms = int(timeout_ms)
+    except (TypeError, ValueError, OverflowError):
+        timeout_ms = default_ms
+    # Clamp while still an int: converting or dividing a huge int raises
+    # OverflowError, so bound it before converting to seconds.
+    timeout_ms = min(
+        max(timeout_ms, _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS),
+        _MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+    )
+    return timeout_ms / 1000
+
 
 async def _handle_interaction_create(client: Any, interaction: Interaction) -> None:
     """Acknowledge and dispatch a QQ button or quick-menu interaction.
@@ -198,7 +221,10 @@ class QQOfficialPlatformAdapter(Platform):
             self.intents |= Intents.GROUP_AND_C2C_EVENT
         if guild_dm:
             self.intents |= Intents.DIRECT_MESSAGE
-        self.client = QQOfficialClient(str(self.appid), self.secret, self)
+        timeout = _resolve_qqofficial_request_timeout(platform_config)
+        self.client = QQOfficialClient(
+            str(self.appid), self.secret, self, timeout=timeout
+        )
 
         self._session_last_message_id: dict[str, str] = {}
         self._session_scene: dict[str, str] = {}

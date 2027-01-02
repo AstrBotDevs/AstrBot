@@ -105,5 +105,6 @@
 - secret: QQ 官方机器人中获取的 secret。
 - 启用消息列表单聊(enable_group_c2c): 如果需要通过 QQ 消息列表私聊机器人，保持开启。
 - 启用频道私聊(enable_guild_direct_message): 如果需要频道私聊，保持开启。
+- HTTP 请求超时(qqofficial_request_timeout_ms): QQ 机器人接口的超时时间（毫秒），默认 20000。小文件与 URL 媒体上传由 QQ 服务端回源，网络较慢时可适当调大。
 
 点击 `保存`。
