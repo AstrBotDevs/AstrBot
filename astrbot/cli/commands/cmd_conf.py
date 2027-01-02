@@ -1,6 +1,11 @@
 import json
+import os
+import secrets
+import stat
+import tempfile
 import zoneinfo
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import click
@@ -78,37 +83,109 @@ CONFIG_VALIDATORS: dict[str, Callable[[str], Any]] = {
 }
 
 
-def _load_config() -> dict[str, Any]:
-    """Load or initialize config file"""
+def _resolve_cli_config_path() -> Path:
+    """Validate AstrBot root and return the CLI config path."""
     root = get_astrbot_root()
     if not check_astrbot_root(root):
         raise click.ClickException(
             f"{root} is not a valid AstrBot root directory. Use 'astrbot init' to initialize",
         )
+    return root / "data" / "cmd_config.json"
 
-    config_path = root / "data" / "cmd_config.json"
-    if not config_path.exists():
+
+def _read_config_file(target_path: Path) -> dict[str, Any]:
+    """Read or initialize the config file at target_path."""
+    if not target_path.exists():
         from astrbot.core.config.default import DEFAULT_CONFIG
 
-        config_path.write_text(
-            json.dumps(DEFAULT_CONFIG, ensure_ascii=False, indent=2),
-            encoding="utf-8-sig",
-        )
+        _write_config_unlocked(DEFAULT_CONFIG, target_path)
 
     try:
-        return json.loads(config_path.read_text(encoding="utf-8-sig"))
-    except json.JSONDecodeError as e:
+        return json.loads(target_path.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, RecursionError) as e:
         raise click.ClickException(f"Failed to parse config file: {e!s}")
 
 
-def _save_config(config: dict[str, Any]) -> None:
-    """Save config file"""
-    config_path = get_astrbot_root() / "data" / "cmd_config.json"
+def _write_config_unlocked(config: dict[str, Any], target_path: Path) -> None:
+    """Atomically write config to target_path while preserving POSIX file mode."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    existing_mode: int | None = None
+    if os.name != "nt":
+        try:
+            existing_mode = stat.S_IMODE(target_path.stat().st_mode)
+        except FileNotFoundError:
+            existing_mode = None
 
-    config_path.write_text(
-        json.dumps(config, ensure_ascii=False, indent=2),
-        encoding="utf-8-sig",
-    )
+    if existing_mode is None and os.name != "nt":
+        while True:
+            candidate = (
+                target_path.parent / f".{target_path.name}.{secrets.token_hex(8)}.tmp"
+            )
+            try:
+                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+                temp_path = candidate
+                break
+            except FileExistsError:
+                continue
+    else:
+        fd, temp_name = tempfile.mkstemp(
+            dir=target_path.parent,
+            prefix=f".{target_path.name}.",
+            suffix=".tmp",
+        )
+        temp_path = Path(temp_name)
+
+    committed = False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        if existing_mode is not None:
+            temp_path.chmod(existing_mode)
+        from astrbot.core.config.astrbot_config import replace_config_file
+
+        replace_config_file(temp_path, target_path)
+        committed = True
+    finally:
+        if not committed:
+            temp_path.unlink(missing_ok=True)
+
+
+def _update_config[T](mutator: Callable[[dict[str, Any]], T]) -> T:
+    """Run a read-modify-write mutation under the shared config file lock."""
+    from filelock import Timeout
+
+    from astrbot.core.config.astrbot_config import config_file_lock
+
+    try:
+        with config_file_lock(_resolve_cli_config_path()) as target_path:
+            config = _read_config_file(target_path)
+            result = mutator(config)
+            _write_config_unlocked(config, target_path)
+            return result
+    except Timeout:
+        raise click.ClickException(
+            "Cannot acquire config lock file. Please retry after other config writes finish."
+        )
+
+
+def _load_config() -> dict[str, Any]:
+    """Load or initialize config file"""
+    config_path = _resolve_cli_config_path()
+    if not config_path.exists():
+        from filelock import Timeout
+
+        from astrbot.core.config.astrbot_config import config_file_lock
+
+        try:
+            with config_file_lock(config_path) as target_path:
+                return _read_config_file(target_path)
+        except Timeout:
+            raise click.ClickException(
+                "Cannot acquire config lock file. Please retry after other config writes finish."
+            )
+    return _read_config_file(config_path)
 
 
 def _set_nested_item(obj: dict[str, Any], path: str, value: Any) -> None:
@@ -182,16 +259,19 @@ def set_config(key: str, value: str) -> None:
     if key not in CONFIG_VALIDATORS:
         raise click.ClickException(f"Unsupported config key: {key}")
 
-    config = _load_config()
+    validated_value = CONFIG_VALIDATORS[key](value)
 
     try:
-        old_value = _get_nested_item(config, key)
-        validated_value = CONFIG_VALIDATORS[key](value)
-        if key == "dashboard.password":
-            _set_dashboard_password(config, validated_value)
-        else:
-            _set_nested_item(config, key, validated_value)
-        _save_config(config)
+
+        def _apply(config: dict[str, Any]) -> Any:
+            old_val = _get_nested_item(config, key)
+            if key == "dashboard.password":
+                _set_dashboard_password(config, validated_value)
+            else:
+                _set_nested_item(config, key, validated_value)
+            return old_val
+
+        old_value = _update_config(_apply)
 
         click.echo(f"Config updated: {key}")
         if key == "dashboard.password":
@@ -201,6 +281,8 @@ def set_config(key: str, value: str) -> None:
             click.echo(f"  Old value: {old_value}")
             click.echo(f"  New value: {validated_value}")
 
+    except click.ClickException:
+        raise
     except KeyError:
         raise click.ClickException(f"Unknown config key: {key}")
     except Exception as e:

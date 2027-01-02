@@ -9,7 +9,11 @@ import jwt
 import pyotp
 
 from astrbot import logger
-from astrbot.core.config.astrbot_config import AstrBotConfig
+from astrbot.core.config.astrbot_config import (
+    AstrBotConfig,
+    DashboardAuthConflictError,
+    sync_external_dashboard_auth_async,
+)
 from astrbot.core.db import BaseDatabase
 from astrbot.core.desktop_runtime import (
     is_desktop_session_auth_enabled,
@@ -17,6 +21,8 @@ from astrbot.core.desktop_runtime import (
     verify_desktop_session_secret,
 )
 from astrbot.core.utils.auth_password import (
+    hash_dashboard_password,
+    hash_md5_dashboard_password,
     is_default_dashboard_password,
     is_md5_dashboard_password,
     validate_dashboard_password,
@@ -46,7 +52,6 @@ from astrbot.dashboard.password_state import (
     get_dashboard_password_hash,
     is_password_change_required,
     is_password_storage_upgraded,
-    set_dashboard_password_hashes,
     set_password_change_required,
     set_password_storage_upgraded,
 )
@@ -125,7 +130,28 @@ class AuthService:
         self.config = config
         self.demo_mode = demo_mode
 
+    async def _sync_external_dashboard_auth(self) -> None:
+        await sync_external_dashboard_auth_async(self.config)
+
+    def _get_persisted_dashboard_auth(self) -> dict[str, str | bool] | None:
+        getter = getattr(self.config, "get_persisted_dashboard_auth", None)
+        return getter() if callable(getter) else None
+
+    async def _commit_dashboard_auth(
+        self,
+        dashboard_updates: dict[str, object],
+        *,
+        expected_auth: dict[str, str | bool] | None = None,
+    ) -> None:
+        commit_async = getattr(self.config, "commit_dashboard_auth_async", None)
+        if callable(commit_async):
+            await commit_async(dashboard_updates, expected_auth=expected_auth)
+            return
+        self.config["dashboard"].update(dashboard_updates)
+        await asyncio.to_thread(self.config.save_config)
+
     async def setup_status(self) -> AuthServiceResult:
+        await self._sync_external_dashboard_auth()
         if is_desktop_session_auth_enabled():
             return AuthServiceResult(
                 data={
@@ -150,6 +176,7 @@ class AuthService:
         provided_secret: str | None,
         client_host: str | None,
     ) -> AuthServiceResult:
+        await self._sync_external_dashboard_auth()
         if not is_desktop_session_auth_enabled() or not is_loopback_client_host(
             client_host
         ):
@@ -242,6 +269,8 @@ class AuthService:
         return await self.complete_setup(post_data)
 
     async def complete_setup(self, post_data: object) -> AuthServiceResult:
+        await self._sync_external_dashboard_auth()
+        setup_baseline = self._get_persisted_dashboard_auth()
         if not isinstance(post_data, dict):
             return self.error("Invalid request payload")
 
@@ -266,12 +295,25 @@ class AuthService:
             self.config.get(key) for key in ("platform", "provider", "provider_sources")
         )
         username = new_username.strip()
-        self.config["dashboard"]["username"] = username
-        set_dashboard_password_hashes(self.config, new_password)
+        dashboard_updates: dict[str, object] = {
+            "username": username,
+            "pbkdf2_password": hash_dashboard_password(new_password),
+            "password": hash_md5_dashboard_password(new_password),
+            "password_storage_upgraded": True,
+            "password_change_required": False,
+            "onboarding_pending": False,
+        }
+        try:
+            await self._commit_dashboard_auth(
+                dashboard_updates, expected_auth=setup_baseline
+            )
+        except DashboardAuthConflictError:
+            return self.error(
+                "Dashboard credentials were updated externally; please refresh and try again.",
+                status_code=409,
+            )
         await set_password_storage_upgraded(self.db, self.config, True)
         await set_password_change_required(self.db, self.config, False)
-        self.config["dashboard"]["onboarding_pending"] = False
-        self.config.save_config()
 
         token = self.generate_jwt(username)
         return AuthServiceResult(
@@ -293,6 +335,7 @@ class AuthService:
         *,
         trusted_device_cookie_token: str,
     ) -> AuthServiceResult:
+        await self._sync_external_dashboard_auth()
         username = self.config["dashboard"]["username"]
         storage_upgraded = await is_password_storage_upgraded(self.db, self.config)
         password = get_dashboard_password_hash(self.config, upgraded=storage_upgraded)
@@ -353,7 +396,11 @@ class AuthService:
                         "recovery_code_hash": "",
                     }
                     await revoke_user_trusted_devices(self.db)
-                    self.config.save_config()
+                    save_async = getattr(self.config, "save_config_async", None)
+                    if callable(save_async):
+                        await save_async()
+                    else:
+                        await asyncio.to_thread(self.config.save_config)
                 elif len(totp_code) == 6 and totp_code.isdigit():
                     return self.error("TOTP 验证码无效", status_code=401)
                 else:
@@ -396,10 +443,12 @@ class AuthService:
         return result
 
     async def edit_account(self, post_data: object) -> AuthServiceResult:
+        await self._sync_external_dashboard_auth()
         if self.demo_mode:
             return self.error("You are not permitted to do this operation in demo mode")
 
         storage_upgraded = await is_password_storage_upgraded(self.db, self.config)
+        edit_baseline = self._get_persisted_dashboard_auth()
         password = get_dashboard_password_hash(self.config, upgraded=storage_upgraded)
         if not isinstance(post_data, dict):
             return self.error("Invalid request payload")
@@ -413,10 +462,19 @@ class AuthService:
 
         new_pwd = post_data.get("new_password", None)
         new_username = post_data.get("new_username", None)
+        had_stored_change_required = (
+            self.config["dashboard"].get("password_change_required", None) is not None
+        )
         password_change_required = await is_password_change_required(
             self.db,
             self.config,
         )
+        if (
+            not had_stored_change_required
+            and password_change_required
+            and edit_baseline is not None
+        ):
+            edit_baseline["password_change_required"] = True
         if (not storage_upgraded or password_change_required) and not new_pwd:
             return self.error("请设置新密码以完成安全升级")
         if not new_pwd and not new_username:
@@ -428,6 +486,7 @@ class AuthService:
                 return self.error("用户名长度至少3位")
             username_to_save = new_username.strip()
 
+        dashboard_updates: dict[str, object] = {}
         if new_pwd:
             if not isinstance(new_pwd, str):
                 return self.error("新密码无效")
@@ -438,15 +497,28 @@ class AuthService:
                 validate_dashboard_password(new_pwd)
             except ValueError as exc:
                 return self.error(str(exc))
-            set_dashboard_password_hashes(self.config, new_pwd)
+            dashboard_updates["pbkdf2_password"] = hash_dashboard_password(new_pwd)
+            dashboard_updates["password"] = hash_md5_dashboard_password(new_pwd)
+            dashboard_updates["password_storage_upgraded"] = True
+            dashboard_updates["password_change_required"] = False
+        if username_to_save:
+            dashboard_updates["username"] = username_to_save
+
+        try:
+            await self._commit_dashboard_auth(
+                dashboard_updates, expected_auth=edit_baseline
+            )
+        except DashboardAuthConflictError:
+            return self.error(
+                "Dashboard credentials were updated externally; please refresh and try again.",
+                status_code=409,
+            )
+
+        if new_pwd:
             await set_password_storage_upgraded(self.db, self.config, True)
             await set_password_change_required(self.db, self.config, False)
             if is_totp_enabled(self.config):
                 await revoke_user_trusted_devices(self.db)
-        if username_to_save:
-            self.config["dashboard"]["username"] = username_to_save
-
-        self.config.save_config()
 
         return AuthServiceResult(message="Updated account successfully")
 
@@ -463,6 +535,7 @@ class AuthService:
         return jwt.encode(payload, jwt_token, algorithm="HS256")
 
     async def is_setup_required(self) -> bool:
+        await self._sync_external_dashboard_auth()
         if self.demo_mode:
             return False
 
