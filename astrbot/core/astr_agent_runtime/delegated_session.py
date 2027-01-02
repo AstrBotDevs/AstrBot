@@ -11,6 +11,7 @@ from astrbot.core.resource_settings import PersonaSelection
 
 if TYPE_CHECKING:
     from astrbot.core.agent.prompt import PromptSection
+    from astrbot.core.agent.runners.tool_loop_agent_runner import ContextUsageSnapshot
     from astrbot.core.db import BaseDatabase
 
 
@@ -36,6 +37,7 @@ class DelegatedAgentSession(NativeAgentSession):
         super().__init__(session_id, db=db)
         self.store = db.conversation_store
         self.conversation: NativeConversation | None = None
+        self._usage_snapshot: ContextUsageSnapshot | None = None
 
     async def _commit_history(
         self,

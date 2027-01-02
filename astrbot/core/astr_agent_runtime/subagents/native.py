@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -419,11 +418,23 @@ async def run_native_child(
     runner = await create_native_runner(
         caller.context, provider, req, build_config, context
     )
-    # The previous usage report covers only the system prompt and prior history.
+    runner.context_usage_snapshot = session._usage_snapshot
     runner.run_context.messages.append(user_message)
     result = MainAgentBuildResult(
         agent_runner=runner, provider_request=req, provider=provider
     )
+
+    async def commit(history: list[dict], token_usage: int | None) -> None:
+        await session._commit_history(
+            history, token_usage, system_sections=req.system_sections
+        )
+        # Only a committed prefix from this live runner can validate reported usage.
+        session._usage_snapshot = (
+            runner.capture_context_usage(token_usage)
+            if token_usage and token_usage > 0
+            else None
+        )
+
     requested_images = (
         sum(isinstance(item, ImageInput) for item in request.content)
         if sequence > 1
@@ -440,7 +451,7 @@ async def run_native_child(
         chat,
         result,
         build_config.max_steps,
-        partial(session._commit_history, system_sections=req.system_sections),
+        commit,
     )
     if requested_images and outcome.status == TurnStatus.COMPLETED:
         modalities = runner.provider.provider_config.get("modalities")
