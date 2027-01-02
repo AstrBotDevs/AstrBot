@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
@@ -17,6 +18,14 @@ from astrbot.core.knowledge_base.retrieval.tokenizer import (
 )
 
 FTS_TABLE_NAME = "documents_fts"
+# An index with another column name is recreated and filled again from the documents.
+# Rename the column when `tokenize_text` or `FTS_TOKENIZER` changes: old rows hold the
+# old tokens.
+FTS_COLUMN_NAME = "search_tokens"
+# unicode61 alone splits words at vowel signs and other marks (M*) and at zero width
+# joiners (Cf), which `tokenize_text` keeps. SQLite before 3.25 has no `categories`
+# and gets the BM25 fallback.
+FTS_TOKENIZER = "unicode61 categories 'L* M* N* Cf Co'"
 FTS_REBUILD_BATCH_SIZE = 1000
 
 
@@ -55,6 +64,8 @@ class DocumentStorage:
         self.fts5_available = False
         self._fts_contentless_delete = False
         self._fts_index_ready = False
+        # Held by writes too: SQLite gives up on a write that waits 5 s for a rebuild.
+        self._fts_index_lock = asyncio.Lock()
         self._stopwords: set[str] | None = None
 
     async def initialize(self) -> None:
@@ -146,10 +157,10 @@ class DocumentStorage:
                     f"""
                     {create_clause} {FTS_TABLE_NAME}
                     USING fts5(
-                        search_text,
+                        {FTS_COLUMN_NAME},
                         content='',
                         contentless_delete=1,
-                        tokenize='unicode61'
+                        tokenize="{FTS_TOKENIZER}"
                     )
                     """,
                 ),
@@ -160,9 +171,9 @@ class DocumentStorage:
                     f"""
                     {create_clause} {FTS_TABLE_NAME}
                     USING fts5(
-                        search_text,
+                        {FTS_COLUMN_NAME},
                         content='',
-                        tokenize='unicode61'
+                        tokenize="{FTS_TOKENIZER}"
                     )
                     """,
                 ),
@@ -191,7 +202,7 @@ class DocumentStorage:
             text(f"PRAGMA table_info({FTS_TABLE_NAME})"),
         )
         columns = {row[1] for row in pragma_result.fetchall()}
-        if "search_text" not in columns:
+        if FTS_COLUMN_NAME not in columns:
             return False, False
 
         normalized_sql_no_whitespace = "".join(normalized_sql.split())
@@ -301,7 +312,7 @@ class DocumentStorage:
         """
         assert self.engine is not None, "Database connection is not initialized."
 
-        async with self.get_session() as session, session.begin():
+        async with self._fts_index_lock, self.get_session() as session, session.begin():
             document = Document(
                 id=integer_id,
                 doc_id=doc_id,
@@ -335,7 +346,7 @@ class DocumentStorage:
         """
         assert self.engine is not None, "Database connection is not initialized."
 
-        async with self.get_session() as session, session.begin():
+        async with self._fts_index_lock, self.get_session() as session, session.begin():
             import json
 
             documents = []
@@ -363,7 +374,7 @@ class DocumentStorage:
         """
         assert self.engine is not None, "Database connection is not initialized."
 
-        async with self.get_session() as session, session.begin():
+        async with self._fts_index_lock, self.get_session() as session, session.begin():
             query = select(Document).where(col(Document.doc_id) == doc_id)
             result = await session.execute(query)
             document = result.scalar_one_or_none()
@@ -407,7 +418,7 @@ class DocumentStorage:
             )
             return
 
-        async with self.get_session() as session, session.begin():
+        async with self._fts_index_lock, self.get_session() as session, session.begin():
             query = select(Document)
 
             for key, val in metadata_filters.items():
@@ -458,19 +469,21 @@ class DocumentStorage:
 
         assert self.engine is not None, "Database connection is not initialized."
 
-        async with self.get_session() as session:
-            doc_count = await self._count_documents_in_session(session)
-            fts_count = await self._count_fts_rows(session)
-            if doc_count == fts_count:
-                self._fts_index_ready = True
-                return True
+        # Searches that start together wait for one rebuild; then the counts match.
+        async with self._fts_index_lock:
+            async with self.get_session() as session:
+                doc_count = await self._count_documents_in_session(session)
+                fts_count = await self._count_fts_rows(session)
+                if doc_count == fts_count:
+                    self._fts_index_ready = True
+                    return True
 
-        logger.info(
-            f"Rebuilding FTS5 sparse index for {self.db_path}: "
-            f"documents={doc_count}, fts_rows={fts_count}",
-        )
-        await self.rebuild_fts_index()
-        return self.fts5_available
+            logger.info(
+                f"Rebuilding FTS5 sparse index for {self.db_path}: "
+                f"documents={doc_count}, fts_rows={fts_count}",
+            )
+            await self.rebuild_fts_index()
+            return self.fts5_available
 
     async def rebuild_fts_index(self) -> None:
         """Rebuild the contentless FTS5 sparse index from documents."""
@@ -595,7 +608,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}(rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}(rowid, {FTS_COLUMN_NAME})
                 VALUES (:rowid, :search_text)
                 """,
             ),
@@ -625,7 +638,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}(rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}(rowid, {FTS_COLUMN_NAME})
                 VALUES (:rowid, :search_text)
                 """,
             ),
@@ -655,7 +668,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, {FTS_COLUMN_NAME})
                 VALUES ('delete', :rowid, :search_text)
                 """,
             ),
@@ -699,7 +712,7 @@ class DocumentStorage:
         await session.execute(
             text(
                 f"""
-                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, search_text)
+                INSERT INTO {FTS_TABLE_NAME}({FTS_TABLE_NAME}, rowid, {FTS_COLUMN_NAME})
                 VALUES ('delete', :rowid, :search_text)
                 """,
             ),

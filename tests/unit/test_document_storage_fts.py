@@ -1,8 +1,10 @@
+import asyncio
 import sqlite3
 
 import pytest
 
 from astrbot.core.db.vec_db.faiss_impl.document_storage import DocumentStorage
+from astrbot.core.knowledge_base.retrieval.tokenizer import tokenize_text
 
 
 @pytest.mark.asyncio
@@ -99,5 +101,102 @@ async def test_document_storage_fts_recovers_from_legacy_non_fts_table(tmp_path)
 
     assert results is not None
     assert [result["doc_id"] for result in results] == ["legacy-fix"]
+
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_document_storage_fts_rebuilds_index_of_split_words(tmp_path):
+    db_path = tmp_path / "doc.db"
+    # "Hoàn tiền" with separate accents, as in text copied from a PDF or macOS.
+    texts = {
+        "cat": "Кот спит",
+        "current": "Ток",
+        "refund": "Hoa\u0300n tie\u0302\u0300n",
+    }
+    storage = DocumentStorage(str(db_path))
+    await storage.initialize()
+    await storage.insert_documents_batch(
+        doc_ids=list(texts),
+        texts=list(texts.values()),
+        metadatas=[{"chunk_index": index} for index in range(len(texts))],
+    )
+    await storage.close()
+
+    # The index as it was written when such words were stored letter by letter.
+    conn = sqlite3.connect(db_path)
+    conn.execute("DROP TABLE documents_fts")
+    conn.execute(
+        "CREATE VIRTUAL TABLE documents_fts"
+        " USING fts5(search_text, content='', tokenize='unicode61')"
+    )
+    conn.executemany(
+        "INSERT INTO documents_fts(rowid, search_text) VALUES (?, ?)",
+        [(index, " ".join(text)) for index, text in enumerate(texts.values(), 1)],
+    )
+    conn.commit()
+    conn.close()
+
+    storage = DocumentStorage(str(db_path))
+    await storage.initialize()
+    for query, expected in (("кот", ["cat"]), ("tiền", ["refund"])):
+        results = await storage.search_sparse(tokenize_text(query, set()), limit=10)
+        assert results is not None
+        assert [result["doc_id"] for result in results] == expected
+
+    await storage.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "other_word"),
+    [
+        ("दान", "दिन"),  # Differ in a vowel sign only.
+        ("می\u200cرود", "رود"),  # A zero width non-joiner inside the word.
+    ],
+)
+async def test_document_storage_fts_keeps_marks_and_joiners_in_words(
+    tmp_path, text, other_word
+):
+    storage = DocumentStorage(str(tmp_path / "doc.db"))
+    await storage.initialize()
+    await storage.insert_document(doc_id="chunk", text=text, metadata={})
+
+    for query, expected in ((text, ["chunk"]), (other_word, [])):
+        results = await storage.search_sparse(tokenize_text(query, set()), limit=10)
+        assert results is not None
+        assert [result["doc_id"] for result in results] == expected
+
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_document_storage_fts_rebuilds_once_for_simultaneous_searches(
+    tmp_path, monkeypatch
+):
+    storage = DocumentStorage(str(tmp_path / "doc.db"))
+    await storage.initialize()
+    storage.fts5_available = False
+    await storage.insert_document(doc_id="chunk", text="legacy", metadata={})
+    storage.fts5_available = True
+
+    rebuild = storage.rebuild_fts_index
+    rebuilds = 0
+
+    async def slow_rebuild():
+        nonlocal rebuilds
+        rebuilds += 1
+        await asyncio.sleep(0.05)
+        await rebuild()
+
+    monkeypatch.setattr(storage, "rebuild_fts_index", slow_rebuild)
+    searches = await asyncio.gather(
+        *(storage.search_sparse(["legacy"], limit=10) for _ in range(4))
+    )
+
+    assert rebuilds == 1
+    for results in searches:
+        assert results is not None
+        assert [result["doc_id"] for result in results] == ["chunk"]
 
     await storage.close()
