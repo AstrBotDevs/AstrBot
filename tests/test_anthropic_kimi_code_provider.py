@@ -339,7 +339,8 @@ async def test_text_chat_keeps_persona_alongside_later_system_message(monkeypatc
     )
 
     assert captured_payloads["system"] == [
-        {"type": "text", "text": "You are Miko.\n\nFile Extract Results: 12 months."}
+        {"type": "text", "text": "You are Miko."},
+        {"type": "text", "text": "File Extract Results: 12 months."},
     ]
 
 
