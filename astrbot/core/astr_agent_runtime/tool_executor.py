@@ -221,27 +221,46 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
             AsyncGenerator[None | mcp.types.CallToolResult, None]
 
         """
-        if isinstance(tool, HandoffTool):
+        target_tool = (
+            tool._wrapped if isinstance(tool, _PermissionGuardedTool) else tool
+        )
+        if isinstance(target_tool, HandoffTool):
+            if isinstance(tool, _PermissionGuardedTool):
+                perm_error = await tool.check_permission(run_context)
+                if perm_error is not None:
+                    yield mcp.types.CallToolResult(
+                        content=[mcp.types.TextContent(type="text", text=perm_error)]
+                    )
+                    return
             is_bg = tool_args.pop("background_task", False)
             tool_args.pop("image_urls_prepared", None)
             # Caller-owned outputs must settle before the turn's stream closes.
             if is_bg and getattr(run_context.context, "send_to_user", True):
                 async with aclosing(
-                    cls._execute_handoff_background(tool, run_context, **tool_args)
+                    cls._execute_handoff_background(
+                        target_tool, run_context, **tool_args
+                    )
                 ) as results:
                     async for r in results:
                         yield r
                 return
             async with aclosing(
-                cls._execute_handoff(tool, run_context, **tool_args)
+                cls._execute_handoff(target_tool, run_context, **tool_args)
             ) as results:
                 async for r in results:
                     yield r
             return
 
-        elif isinstance(tool, MCPTool):
+        elif isinstance(target_tool, MCPTool):
+            if isinstance(tool, _PermissionGuardedTool):
+                perm_error = await tool.check_permission(run_context)
+                if perm_error is not None:
+                    yield mcp.types.CallToolResult(
+                        content=[mcp.types.TextContent(type="text", text=perm_error)]
+                    )
+                    return
             async with aclosing(
-                cls._execute_mcp(tool, run_context, **tool_args)
+                cls._execute_mcp(target_tool, run_context, **tool_args)
             ) as results:
                 async for r in results:
                     yield r
