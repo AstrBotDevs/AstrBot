@@ -28,6 +28,8 @@ class GlossaryPlugin(Star):
 
 The deprecated `session_id` alias for `conversation_id` emits a `DeprecationWarning`. Passing different values for both raises `ValueError`.
 
+Programmatic turns created by `run_turn()`, cron jobs, background tasks, and subagent deliveries run as internal wakeups. They do not activate `AdapterMessageEvent` plugin handlers or command handlers (`@filter.event_message_type` / `@filter.command`); use Agent hooks such as `OnWaitingLLMRequestEvent`, `OnLLMRequestEvent`, or `OnAgentBeginEvent` to observe these turns. See [Pass metadata to hooks](#pass-metadata-to-hooks).
+
 ### Pass metadata to hooks
 
 Pass `metadata` to identify a plugin-triggered turn in existing hooks:

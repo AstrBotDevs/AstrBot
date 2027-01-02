@@ -28,6 +28,8 @@ class GlossaryPlugin(Star):
 
 `session_id` 是 `conversation_id` 的旧别名，使用时会触发 `DeprecationWarning`。两者同时传入且值不同时会抛出 `ValueError`。
 
+由 `run_turn()`、定时任务、后台任务和子代理结果回传产生的程序化 turn 属于内部唤醒（wakeup），不会激活 `AdapterMessageEvent` 插件处理器或指令处理器（`@filter.event_message_type` / `@filter.command`）。需要感知这些 turn 时，请使用 Agent hooks，例如 `OnWaitingLLMRequestEvent`、`OnLLMRequestEvent` 或 `OnAgentBeginEvent`，并参考[向 hooks 传递 metadata](#向-hooks-传递-metadata)。
+
 ### 向 hooks 传递 metadata
 
 可以通过 `metadata` 传入业务标记，让已有 hooks 识别插件触发的这一轮：
