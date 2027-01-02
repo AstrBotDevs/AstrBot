@@ -88,6 +88,9 @@ class LarkPlatformAdapter(Platform):
         self.event_handler = (
             lark.EventDispatcherHandler.builder("", "")
             .register_p2_im_message_receive_v1(do_v2_msg_event)
+            # Acknowledge subscribed reactions without turning them into chat messages.
+            .register_p2_im_message_reaction_created_v1(lambda _: None)
+            .register_p2_im_message_reaction_deleted_v1(lambda _: None)
             .register_p2_card_action_trigger(do_card_action_trigger)
             .build()
         )
