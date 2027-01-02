@@ -1995,7 +1995,7 @@
       },
       "sensevoice_hint": {
         "description": "SenseVoice をデプロイ",
-        "hint": "有効にする前に、pip で funasr、funasr_onnx、torchaudio、torch、modelscope、jieba ライブラリをインストールし（デフォルトは CPU を使用し、約 1 GB をダウンロードします）、ffmpeg もインストールしてください。未導入の場合、正常に文字起こしできません。"
+        "hint": "AstrBot の Python 環境で pip install funasr-onnx modelscope を実行し、FFmpeg をインストールしてください。既定のモデルは初回に約 242 MB をダウンロードし、CPU で認識します。"
       },
       "is_emotion": {
         "description": "感情認識",
@@ -2003,7 +2003,7 @@
       },
       "stt_model": {
         "description": "モデル名",
-        "hint": "modelscope 上のモデル名です。デフォルト: iic/SenseVoiceSmall。"
+        "hint": "既定値は iic/SenseVoiceSmall-onnx です。AstrBot の環境で pip install funasr-onnx modelscope を実行し、FFmpeg をインストールしてください。"
       },
       "variables": {
         "description": "ワークフローの固定入力変数",

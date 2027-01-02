@@ -49,3 +49,11 @@ In addition to chat models, you can add other model types under **Providers** in
 - **Embedding and Rerank**: Mainly used for Knowledge Base search; configure them in their respective tabs.
 
 Related guides: [Custom LLM Integration](./llm.md), [Configure Custom Model Parameters](../config/model-config.md), and [Model input images](./image-formats.md).
+
+## Transcribe voice messages locally with SenseVoice
+
+1. Run `python -m pip install funasr-onnx modelscope` in AstrBot's Python environment and make sure FFmpeg is on its path. For Docker, install the dependencies inside the container.
+2. Open **Providers → Speech to Text → Add**, select **SenseVoice(Local)**, turn on **Enable** and save. The default [iic/SenseVoiceSmall-onnx](https://modelscope.cn/models/iic/SenseVoiceSmall-onnx) downloads about 242 MB on first use and runs on CPU without PyTorch or a local export.
+3. In **Config**, select your profile and make sure AI is enabled. Under **AI → Common Settings → Image and Voice**, enable **Speech Recognition**, choose this provider as the **Default Speech-to-Text Model** and click **Save Configuration**. Send a voice message. AstrBot passes the transcript to your current chat model.
+
+Existing providers keep their configured model. To skip local export, set the model name to `iic/SenseVoiceSmall-onnx` or enter the path to the complete downloaded model directory containing `model_quant.onnx`.
