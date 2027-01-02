@@ -56,6 +56,17 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
         self.only_use_webhook_url_to_send = only_use_webhook_url_to_send
         self.long_connection_sender = long_connection_sender
         self.long_connection_update_sender = long_connection_update_sender
+        self._aux_stream_seq = 0
+
+    def _next_aux_stream_id(self, stream_id: str) -> str:
+        """Allocate a distinct stream id for intermediate status messages.
+
+        WeCom streaming messages cannot be updated after finish=true. Reusing
+        the main reply's stream id for tool status messages makes the final
+        answer disappear.
+        """
+        self._aux_stream_seq += 1
+        return f"{stream_id}_aux{self._aux_stream_seq}"
 
     async def _mark_stream_complete(self, stream_id: str) -> None:
         back_queue = self.queue_mgr.get_or_create_back_queue(stream_id)
@@ -274,11 +285,16 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
                 if action_rows
                 else None
             )
+            body_stream_id = (
+                self._next_aux_stream_id(stream_id)
+                if message.type in {"tool_call", "tool_direct_result"}
+                else stream_id
+            )
             if template_card:
                 body = {
                     "msgtype": "stream_with_template_card",
                     "stream": {
-                        "id": stream_id,
+                        "id": body_stream_id,
                         "finish": True,
                         "content": content,
                     },
@@ -288,7 +304,7 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
                 body = {
                     "msgtype": "stream",
                     "stream": {
-                        "id": stream_id,
+                        "id": body_stream_id,
                         "finish": True,
                         "content": content,
                     },
