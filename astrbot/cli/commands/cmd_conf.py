@@ -6,6 +6,7 @@ from typing import Any
 import click
 
 from ..utils import check_astrbot_root, get_astrbot_root
+from .cmd_password import update_legacy_password
 
 
 def _validate_log_level(value: str) -> str:
@@ -36,17 +37,6 @@ def _validate_dashboard_username(value: str) -> str:
     return value
 
 
-def _validate_dashboard_password(value: str) -> str:
-    """Validate Dashboard password"""
-    from astrbot.core.utils.auth_password import validate_dashboard_password
-
-    try:
-        validate_dashboard_password(value)
-    except ValueError as e:
-        raise click.ClickException(str(e))
-    return value
-
-
 def _validate_timezone(value: str) -> str:
     """Validate timezone"""
     try:
@@ -73,7 +63,6 @@ CONFIG_VALIDATORS: dict[str, Callable[[str], Any]] = {
     "log_level": _validate_log_level,
     "dashboard.port": _validate_dashboard_port,
     "dashboard.username": _validate_dashboard_username,
-    "dashboard.password": _validate_dashboard_password,
     "callback_api_base": _validate_callback_api_base,
 }
 
@@ -133,27 +122,6 @@ def _get_nested_item(obj: dict[str, Any], path: str) -> Any:
     return obj
 
 
-def _set_dashboard_password(config: dict[str, Any], raw_password: str) -> None:
-    """Set dashboard password hashes and clear password migration flags."""
-    from astrbot.core.utils.auth_password import (
-        hash_dashboard_password,
-        hash_md5_dashboard_password,
-    )
-
-    _set_nested_item(
-        config,
-        "dashboard.pbkdf2_password",
-        hash_dashboard_password(raw_password),
-    )
-    _set_nested_item(
-        config,
-        "dashboard.password",
-        hash_md5_dashboard_password(raw_password),
-    )
-    _set_nested_item(config, "dashboard.password_storage_upgraded", True)
-    _set_nested_item(config, "dashboard.password_change_required", False)
-
-
 @click.group(name="conf")
 def conf() -> None:
     """Configuration management commands
@@ -179,6 +147,12 @@ def conf() -> None:
 @click.argument("value")
 def set_config(key: str, value: str) -> None:
     """Set the value of a config item"""
+    if key == "dashboard.password":
+        update_legacy_password(new_password=value)
+        click.echo("Config updated: dashboard.password")
+        click.echo("  Old value: ********")
+        click.echo("  New value: ********")
+        return
     if key not in CONFIG_VALIDATORS:
         raise click.ClickException(f"Unsupported config key: {key}")
 
@@ -187,19 +161,12 @@ def set_config(key: str, value: str) -> None:
     try:
         old_value = _get_nested_item(config, key)
         validated_value = CONFIG_VALIDATORS[key](value)
-        if key == "dashboard.password":
-            _set_dashboard_password(config, validated_value)
-        else:
-            _set_nested_item(config, key, validated_value)
+        _set_nested_item(config, key, validated_value)
         _save_config(config)
 
         click.echo(f"Config updated: {key}")
-        if key == "dashboard.password":
-            click.echo("  Old value: ********")
-            click.echo("  New value: ********")
-        else:
-            click.echo(f"  Old value: {old_value}")
-            click.echo(f"  New value: {validated_value}")
+        click.echo(f"  Old value: {old_value}")
+        click.echo(f"  New value: {validated_value}")
 
     except KeyError:
         raise click.ClickException(f"Unknown config key: {key}")
@@ -213,8 +180,9 @@ def get_config(key: str | None = None) -> None:
     """Get the value of a config item. If no key is provided, show all configurable items"""
     config = _load_config()
 
+    keys = (*CONFIG_VALIDATORS, "dashboard.password")
     if key:
-        if key not in CONFIG_VALIDATORS:
+        if key not in keys:
             raise click.ClickException(f"Unsupported config key: {key}")
 
         try:
@@ -228,7 +196,7 @@ def get_config(key: str | None = None) -> None:
             raise click.UsageError(f"Failed to get config: {e!s}")
     else:
         click.echo("Current config:")
-        for key in CONFIG_VALIDATORS:
+        for key in keys:
             try:
                 value = (
                     "********"

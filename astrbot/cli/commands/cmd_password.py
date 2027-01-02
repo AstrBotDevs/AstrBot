@@ -1,13 +1,25 @@
 import click
 
-from .cmd_conf import (
-    _load_config,
-    _save_config,
-    _set_dashboard_password,
-    _set_nested_item,
-    _validate_dashboard_password,
-    _validate_dashboard_username,
-)
+from astrbot.manage import update_password
+
+from ..utils import check_astrbot_root, get_astrbot_root
+
+
+def update_legacy_password(
+    *, username: str | None = None, new_password: str | None = None
+) -> None:
+    """Select the current Python CLI workspace before offline recovery.
+
+    Args:
+        username: Optional WebUI username to set at the same time.
+        new_password: Existing conf argument, otherwise prompt interactively.
+    """
+    root = get_astrbot_root()
+    if not check_astrbot_root(root):
+        raise click.ClickException(
+            f"{root} is not a valid AstrBot root directory. Use 'astrbot init' to initialize",
+        )
+    update_password(root, username=username, new_password=new_password, legacy=True)
 
 
 @click.command(name="password")
@@ -17,22 +29,7 @@ from .cmd_conf import (
 )
 def password(username: str | None) -> None:
     """Change the AstrBot dashboard password."""
-    config = _load_config()
-
-    new_password = click.prompt(
-        "New dashboard password",
-        hide_input=True,
-        confirmation_prompt=True,
-    )
-    validated_password = _validate_dashboard_password(new_password)
-
-    if username is not None:
-        validated_username = _validate_dashboard_username(username.strip())
-        _set_nested_item(config, "dashboard.username", validated_username)
-
-    _set_dashboard_password(config, validated_password)
-    _save_config(config)
-
+    update_legacy_password(username=username)
     click.echo("Dashboard password updated.")
     if username is not None:
-        click.echo(f"Dashboard username updated: {validated_username}")
+        click.echo(f"Dashboard username updated: {username.strip()}")

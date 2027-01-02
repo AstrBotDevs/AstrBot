@@ -43,6 +43,7 @@ from astrbot.core.utils.totp import (
     verify_configured_2fa_code,
 )
 from astrbot.dashboard.password_state import (
+    change_dashboard_password,
     get_dashboard_password_hash,
     is_password_change_required,
     is_password_storage_upgraded,
@@ -124,6 +125,7 @@ class AuthService:
         self.db = db
         self.config = config
         self.demo_mode = demo_mode
+        self._account_lock = asyncio.Lock()
 
     async def setup_status(self) -> AuthServiceResult:
         if is_desktop_session_auth_enabled():
@@ -389,13 +391,31 @@ class AuthService:
         )
 
         if totp_verified and trust_device_flag:
-            result.trusted_device_token = await issue_totp_trusted_device(
-                self.config,
-                self.db,
-            )
+            # A login can be waiting for TOTP or the database during a reset.
+            # Never grant device trust based on a previous password.
+            async with self._account_lock:
+                current = get_dashboard_password_hash(
+                    self.config, upgraded=storage_upgraded
+                )
+                if (
+                    password != current
+                    or username != self.config["dashboard"]["username"]
+                ):
+                    return self.error(
+                        "Account changed. Please log in again.", status_code=401
+                    )
+                result.trusted_device_token = await issue_totp_trusted_device(
+                    self.config,
+                    self.db,
+                )
         return result
 
     async def edit_account(self, post_data: object) -> AuthServiceResult:
+        """Serialize account updates with trusted-device issuance."""
+        async with self._account_lock:
+            return await self._edit_account(post_data)
+
+    async def _edit_account(self, post_data: object) -> AuthServiceResult:
         if self.demo_mode:
             return self.error("You are not permitted to do this operation in demo mode")
 
@@ -435,14 +455,9 @@ class AuthService:
             if not isinstance(confirm_pwd, str) or confirm_pwd != new_pwd:
                 return self.error("两次输入的新密码不一致")
             try:
-                validate_dashboard_password(new_pwd)
+                await change_dashboard_password(self.config, new_pwd, self.db)
             except ValueError as exc:
                 return self.error(str(exc))
-            set_dashboard_password_hashes(self.config, new_pwd)
-            await set_password_storage_upgraded(self.db, self.config, True)
-            await set_password_change_required(self.db, self.config, False)
-            if is_totp_enabled(self.config):
-                await revoke_user_trusted_devices(self.db)
         if username_to_save:
             self.config["dashboard"]["username"] = username_to_save
 

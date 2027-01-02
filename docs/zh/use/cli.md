@@ -110,18 +110,31 @@ astrbot conf set dashboard.port 6185
 | `dashboard.password` | WebUI 密码。 |
 | `callback_api_base` | 回调 API 基础地址，需要以 `http://` 或 `https://` 开头。 |
 
-修改密码时会自动写入新版密码哈希：
+### 在本机恢复 WebUI 密码
 
-```bash
-astrbot conf set dashboard.password "new-password"
-```
-
-也可以使用专门的交互式密码指令：
+先停止目标实例。在执行过 `astrbot init` 的工作目录里，任选一条命令，按提示输入两次新密码。第二条命令会同时更新用户名。
 
 ```bash
 astrbot password
 astrbot password --username admin
 ```
+
+旧命令 `astrbot conf set dashboard.password` 仍可在停机后使用。建议优先使用交互式输入，避免密码出现在终端历史和进程参数中。
+
+### 供实例管理工具调用的本地接口
+
+使用**目标实例**的 Python 解释器和 Core 代码。改密前先查询该版本支持的操作。
+
+```bash
+python -m astrbot.manage capabilities
+python -m astrbot.manage password --root /srv/my-bot
+```
+
+第一条命令向标准输出写入 `{"protocol_version": 1, "commands": ["password"]}`，不会打开实例。第二条命令要求本地交互式终端和已有实例的写权限。`--root` 指向包含 `data/cmd_config.json` 的实例根目录，无需 `.astrbot` 标记。省略时使用 Core 的运行根目录，通常为 `ASTRBOT_ROOT` 或当前目录。可加 `--username NAME` 同时更新用户名。
+
+恢复期间请保持实例停止，关闭自动拉起服务，并确认没有仍在写入数据的旧版进程。旧版本可能没有使用同一把锁。已启用双重验证时，改密会撤销受信任设备，双重验证保持开启。运行中的实例请在 WebUI 中验证原密码后修改。
+
+管理命令的退出码为 `0` 成功、`1` 取消或校验失败、`2` 参数错误或缺少交互式终端、`3` 配置缺失或无效、`4` 实例忙、`5` 存储错误。
 
 ## 插件
 

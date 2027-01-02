@@ -110,18 +110,31 @@ Supported keys:
 | `dashboard.password` | WebUI password. |
 | `callback_api_base` | Callback API base URL. Must start with `http://` or `https://`. |
 
-Changing the dashboard password writes the current password hashes automatically:
+### Recover the WebUI password locally
 
-```bash
-astrbot conf set dashboard.password "new-password"
-```
-
-You can also use the dedicated interactive password command:
+Stop the instance first. In a directory initialized by `astrbot init`, run either command and enter the new password twice. The second form changes the username too.
 
 ```bash
 astrbot password
 astrbot password --username admin
 ```
+
+The legacy `astrbot conf set dashboard.password` command still works offline. Prefer the interactive prompt to keep passwords out of shell history and process arguments.
+
+### Local interface for instance managers
+
+Use the Python interpreter and Core code of the **target instance**. Check capabilities before requesting a password change.
+
+```bash
+python -m astrbot.manage capabilities
+python -m astrbot.manage password --root /srv/my-bot
+```
+
+The first command writes `{"protocol_version": 1, "commands": ["password"]}` to stdout without opening an instance. The second requires a local terminal and write access to an existing instance. Pass the directory containing `data/cmd_config.json`, without the final `data/`. No `.astrbot` marker is required. Without `--root`, Core uses its runtime root, normally `ASTRBOT_ROOT` or the current directory. Pass `--username NAME` to change the username too.
+
+Keep the instance stopped during recovery. Disable automatic restarts and check for older processes that do not share the instance lock. A password change revokes trusted devices when two-factor authentication is enabled. It leaves two-factor authentication enabled. For a running instance, use the WebUI with the current password.
+
+The management command exits with `0` on success, `1` for cancellation or validation failure, `2` for invalid usage or a missing terminal, `3` for a missing or invalid configuration, `4` for a busy instance, and `5` for a storage error.
 
 ## Plugins
 

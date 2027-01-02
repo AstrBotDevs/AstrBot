@@ -9,6 +9,8 @@ from pathlib import Path
 if sys.version_info < (3, 12):  # noqa: UP036
     raise SystemExit("Please run this project with Python 3.12 or later.")
 
+from filelock import Timeout  # noqa: E402
+
 import runtime_bootstrap  # noqa: E402
 
 runtime_bootstrap.initialize_runtime_bootstrap()
@@ -29,6 +31,7 @@ from astrbot.core.utils.astrbot_path import (  # noqa: E402
     get_astrbot_temp_path,
 )
 from astrbot.core.utils.runtime_env import is_packaged_desktop_runtime  # noqa: E402
+from astrbot.utils.instance_lock import instance_lock  # noqa: E402
 
 # 将父目录添加到 sys.path
 sys.path.append(Path(__file__).parent.as_posix())
@@ -156,11 +159,22 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     check_env()
-    config = AstrBotConfig()
-    reset_env = os.environ.pop("ASTRBOT_RESET_DASHBOARD_PASSWORD", "")
-    if args.reset_password or reset_env.strip().lower() in {"1", "true", "yes", "on"}:
-        config.reset_dashboard_password()
-    asyncio.run(main_async(args.webui_dir, config))
+    try:
+        with instance_lock(Path(get_astrbot_root()), timeout=5):
+            config = AstrBotConfig()
+            reset_env = os.environ.pop("ASTRBOT_RESET_DASHBOARD_PASSWORD", "")
+            if args.reset_password or reset_env.strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }:
+                config.reset_dashboard_password()
+            asyncio.run(main_async(args.webui_dir, config))
+    except Timeout as exc:
+        raise SystemExit(
+            "AstrBot is already running or this instance is busy."
+        ) from exc
 
 
 if __name__ == "__main__":
