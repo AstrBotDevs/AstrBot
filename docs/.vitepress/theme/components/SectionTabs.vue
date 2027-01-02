@@ -1,6 +1,9 @@
 <script setup>
 import { computed } from 'vue'
 import { useData, useRoute } from 'vitepress'
+import { guideBase } from '../../pluginGuides.mjs'
+
+defineProps({ api: { type: String, required: true } })
 
 const route = useRoute()
 const { frontmatter } = useData()
@@ -16,7 +19,7 @@ const zhTabs = [
   { text: '接入消息平台', link: '/platform/start', matchers: ['/platform/'] },
   { text: '接入 AI', link: '/providers/start', matchers: ['/providers/'] },
   { text: '使用', link: '/use/webui', matchers: ['/use/'] },
-  { text: '开发', link: '/dev/star/plugin-new', matchers: ['/dev/'] }
+  { text: '开发', link: `${guideBase.sdk}/introduction`, matchers: ['/dev/'] }
 ]
 
 const enTabs = [
@@ -28,7 +31,7 @@ const enTabs = [
   { text: 'Messaging Platforms', link: '/en/platform/start', matchers: ['/en/platform/'] },
   { text: 'AI Integration', link: '/en/providers/start', matchers: ['/en/providers/'] },
   { text: 'Usage', link: '/en/use/webui', matchers: ['/en/use/'] },
-  { text: 'Development', link: '/en/dev/star/plugin-new', matchers: ['/en/dev/'] }
+  { text: 'Development', link: `/en${guideBase.sdk}/introduction`, matchers: ['/en/dev/'] }
 ]
 
 const tabs = computed(() => (isEnglish.value ? enTabs : zhTabs))
@@ -52,7 +55,7 @@ function isActive(tab) {
           :key="tab.link"
           class="tab"
           :class="{ active: isActive(tab) }"
-          :href="tab.link"
+          :href="tab.link.replace(guideBase.sdk, guideBase[api])"
         >
           {{ tab.text }}
         </a>
@@ -77,6 +80,7 @@ function isActive(tab) {
   }
 
   .VPSectionTabs {
+    --vp-section-tab-padding-inline: 12px;
     display: block;
     position: fixed;
     left: 0;
@@ -95,12 +99,13 @@ function isActive(tab) {
     gap: 10px;
     box-sizing: border-box;
     height: var(--vp-section-tabs-height, 44px);
-    padding: 0 32px 8px;
+    padding: 0 var(--vp-docs-nav-padding) 8px
+      calc(var(--vp-docs-nav-padding) - var(--vp-section-tab-padding-inline));
   }
 
   .tab {
     border-radius: 999px;
-    padding: 6px 12px;
+    padding: 6px var(--vp-section-tab-padding-inline);
     font-size: 13px;
     line-height: 20px;
     color: var(--vp-c-text-2);

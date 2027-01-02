@@ -9,7 +9,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from astrbot.core.computer.computer_client import _discover_bay_credentials
+from astrbot.core.astr_agent_runtime.computer.computer_client import (
+    _discover_bay_credentials,
+)
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.dashboard.services.config_service import (
     _log_computer_config_changes,
@@ -43,7 +45,7 @@ def test_saving_local_permissions_enforces_linked_permissions(
             }
         }
     }
-    payload["agent_runner"] = {"runner_type": "local"}
+    payload["agent"] = {"runtime": "astrbot"}
     config = Mock(keys=lambda: [])
 
     save_config(payload, config, is_core=True)
@@ -68,6 +70,10 @@ def test_saving_local_permissions_enforces_linked_permissions(
         {"allow_execution": "false"},
         {"allow_network": 1},
         {"filesystem_scope": "none", "allow_execution": "true"},
+        {"shell_command_mode": "unknown"},
+        {"shell_command_blocklist": "echo"},
+        {"shell_command_blocklist": ["  "]},
+        {"shell_command_allowlist": [42]},
     ],
 )
 def test_local_permissions_reject_invalid_values(policy):
@@ -300,7 +306,7 @@ class TestDiscoverBayCredentials:
         result = _discover_bay_credentials("http://127.0.0.1:8114")
         assert result == ""
 
-    @patch("astrbot.core.computer.computer_client.logger")
+    @patch("astrbot.core.astr_agent_runtime.computer.computer_client.logger")
     def test_endpoint_mismatch_still_returns_key(
         self, mock_logger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -330,7 +336,7 @@ class TestDiscoverBayCredentials:
         )
         monkeypatch.setenv("BAY_DATA_DIR", str(data_dir))
 
-        with patch("astrbot.core.computer.computer_client.logger") as mock_logger:
+        with patch("astrbot.core.astr_agent_runtime.computer.computer_client.logger") as mock_logger:
             result = _discover_bay_credentials("http://127.0.0.1:8114")
 
         assert result == "sk-bay-match"
@@ -361,7 +367,7 @@ class TestDiscoverBayCredentials:
         )
         monkeypatch.setenv("BAY_DATA_DIR", str(data_dir))
 
-        with patch("astrbot.core.computer.computer_client.logger") as mock_logger:
+        with patch("astrbot.core.astr_agent_runtime.computer.computer_client.logger") as mock_logger:
             result = _discover_bay_credentials("http://127.0.0.1:8114")
 
         assert result == "sk-bay-slash"
@@ -411,6 +417,7 @@ class TestLogComputerConfigChanges:
                         "allow_execution": False,
                         "allow_network": False,
                         "filesystem_scope": "workspace",
+                        "shell_command_blocklist": ["private-command-old"],
                     }
                 }
             }
@@ -422,6 +429,8 @@ class TestLogComputerConfigChanges:
                         "allow_execution": True,
                         "allow_network": False,
                         "filesystem_scope": "workspace",
+                        "shell_command_blocklist": ["private-command-new"],
+                        "shell_command_allowlist": ["private-command-allowed"],
                     }
                 }
             }
@@ -433,6 +442,12 @@ class TestLogComputerConfigChanges:
             call.args[1:3] == ("member", "allow_execution")
             for call in mock_logger.info.call_args_list
         )
+        messages = [
+            call.args[0] % call.args[1:] for call in mock_logger.info.call_args_list
+        ]
+        assert any("member.shell_command_blocklist 1 -> 1" in msg for msg in messages)
+        assert any("member.shell_command_allowlist 0 -> 1" in msg for msg in messages)
+        assert "private-command" not in str(mock_logger.info.call_args_list)
 
     @patch("astrbot.dashboard.services.config_service.logger")
     def test_logs_sandbox_key_change(self, mock_logger) -> None:

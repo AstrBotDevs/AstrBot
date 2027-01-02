@@ -2,9 +2,12 @@ import inspect
 import re
 import types
 import typing
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from astrbot.core.config import AstrBotConfig
+from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 from ..star_handler import StarHandlerMetadata
@@ -27,6 +30,15 @@ def unwrap_optional(annotation) -> tuple:
     return ()
 
 
+@dataclass(frozen=True, slots=True)
+class CommandParameter:
+    """A command argument independent of its handler's calling convention."""
+
+    name: str
+    annotation: Any
+    default: Any = inspect.Parameter.empty
+
+
 # 标准指令受到 wake_prefix 的制约。
 class CommandFilter(HandlerFilter):
     """标准指令过滤器"""
@@ -37,6 +49,8 @@ class CommandFilter(HandlerFilter):
         alias: set | None = None,
         handler_md: StarHandlerMetadata | None = None,
         parent_command_names: list[str] | None = None,
+        *,
+        parameters: Iterable[CommandParameter] | None = None,
     ) -> None:
         self.command_name = command_name
         self.alias = alias if alias else set()
@@ -44,8 +58,8 @@ class CommandFilter(HandlerFilter):
         self.parent_command_names = (
             parent_command_names if parent_command_names is not None else [""]
         )
-        if handler_md:
-            self.init_handler_md(handler_md)
+        if handler_md is not None:
+            self.init_handler_md(handler_md, parameters=parameters)
         self.custom_filter_list: list[CustomFilter] = []
 
         # Cache for complete command names list
@@ -63,20 +77,34 @@ class CommandFilter(HandlerFilter):
         result = "".join(parts).rstrip(",")
         return result
 
-    def init_handler_md(self, handle_md: StarHandlerMetadata) -> None:
+    def init_handler_md(
+        self,
+        handle_md: StarHandlerMetadata,
+        *,
+        parameters: Iterable[CommandParameter] | None = None,
+    ) -> None:
+        """Bind the command once, before any events are matched.
+
+        Args:
+            handle_md: Owning Core handler.
+            parameters: Explicit arguments in command order, including an empty
+                sequence for a zero-argument command. Only native handlers omit
+                this and expose their arguments after self and event.
+        """
         self.handler_md = handle_md
-        signature = inspect.signature(self.handler_md.handler, eval_str=True)
-        self.handler_params = {}  # 参数名 -> 参数类型，如果有默认值则为默认值
-        idx = 0
-        for k, v in signature.parameters.items():
-            if idx < 2:
-                # 忽略前两个参数，即 self 和 event
-                idx += 1
-                continue
-            if v.default == inspect.Parameter.empty:
-                self.handler_params[k] = v.annotation
-            else:
-                self.handler_params[k] = v.default
+        if parameters is None:
+            signature = inspect.signature(handle_md.handler, eval_str=True)
+            parameters = (
+                CommandParameter(p.name, p.annotation, p.default)
+                for p in list(signature.parameters.values())[2:]
+            )
+        # Keep the type-or-default mapping used by command help and conversion.
+        self.handler_params = {
+            param.name: param.annotation
+            if param.default is inspect.Parameter.empty
+            else param.default
+            for param in parameters
+        }
 
     def get_handler_md(self) -> StarHandlerMetadata:
         return self.handler_md
@@ -94,8 +122,21 @@ class CommandFilter(HandlerFilter):
         self,
         params: list[Any],
         param_type: dict[str, type],
+        locale: str = "zh-CN",
     ) -> dict[str, Any]:
-        """将参数列表 params 根据 param_type 转换为参数字典。"""
+        """Convert command arguments and localize validation errors.
+
+        Args:
+            params: Raw command arguments.
+            param_type: Parameter types or default values.
+            locale: Bot reply language for validation errors.
+
+        Returns:
+            Converted arguments keyed by parameter name.
+
+        Raises:
+            ValueError: An argument is missing, invalid, or incorrectly declared.
+        """
         result = {}
         param_items = list(param_type.items())
         for i, (param_name, param_type_or_default_val) in enumerate(param_items):
@@ -105,7 +146,7 @@ class CommandFilter(HandlerFilter):
                 # GreedyStr 必须是最后一个参数
                 if i != len(param_items) - 1:
                     raise ValueError(
-                        f"参数 '{param_name}' (GreedyStr) 必须是最后一个参数。",
+                        translate("greedy_param_not_last", locale, name=param_name),
                     )
 
                 # 将剩余的所有部分合并成一个字符串
@@ -121,7 +162,9 @@ class CommandFilter(HandlerFilter):
                 ):
                     # 是类型
                     raise ValueError(
-                        f"必要参数缺失。该指令完整参数: {self.print_types()}",
+                        translate(
+                            "missing_required_param", locale, params=self.print_types()
+                        ),
                     )
                 # 是默认值
                 result[param_name] = param_type_or_default_val
@@ -136,7 +179,9 @@ class CommandFilter(HandlerFilter):
                     elif isinstance(param_type_or_default_val, str):
                         # 如果 param_type_or_default_val 是字符串，直接赋值
                         result[param_name] = params[i]
-                    elif isinstance(param_type_or_default_val, bool):
+                    elif param_type_or_default_val is bool or isinstance(
+                        param_type_or_default_val, bool
+                    ):
                         # 处理布尔类型
                         lower_param = str(params[i]).lower()
                         if lower_param in ["true", "yes", "1"]:
@@ -145,7 +190,9 @@ class CommandFilter(HandlerFilter):
                             result[param_name] = False
                         else:
                             raise ValueError(
-                                f"参数 {param_name} 必须是布尔值（true/false, yes/no, 1/0）。",
+                                translate(
+                                    "invalid_boolean_param", locale, name=param_name
+                                ),
                             )
                     elif isinstance(param_type_or_default_val, int):
                         result[param_name] = int(params[i])
@@ -168,7 +215,12 @@ class CommandFilter(HandlerFilter):
                             result[param_name] = param_type_or_default_val(params[i])
                 except ValueError:
                     raise ValueError(
-                        f"参数 {param_name} 类型错误。完整参数: {self.print_types()}",
+                        translate(
+                            "invalid_param_type",
+                            locale,
+                            name=param_name,
+                            params=self.print_types(),
+                        ),
                     )
         return result
 
@@ -211,7 +263,9 @@ class CommandFilter(HandlerFilter):
         ls = [param for param in ls if param]
         params = {}
         try:
-            params = self.validate_and_convert_params(ls, self.handler_params)
+            params = self.validate_and_convert_params(
+                ls, self.handler_params, locale=get_config_locale(cfg)
+            )
         except ValueError as e:
             raise e
 

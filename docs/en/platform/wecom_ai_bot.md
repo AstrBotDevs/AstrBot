@@ -23,8 +23,10 @@ Proactive message push: Supported, but requires a message push Webhook URL.
 
 ![Management Tools - AI Bot](https://files.astrbot.app/docs/source/images/wecom_ai_bot/image-1.png)
 
-3. On the create page, choose `Create via API Mode`. Fill bot name/avatar and other basic info.
-Generate `Token` and `EncodingAESKey` using random generation, but do not click Create yet.
+3. Choose a connection mode at the bottom of the create page:
+
+   - **Long Connection mode (recommended default)**: obtain the bot's `BotID` and `Secret`; no public IP or callback domain is required.
+   - **API / Webhook mode**: choose `Create via API Mode`, fill bot name/avatar and other basic info, and generate `Token` and `EncodingAESKey` using random generation, without clicking Create yet.
 
 ![Create AI Bot Account](https://files.astrbot.app/docs/source/images/wecom_ai_bot/image.png)
 
@@ -32,33 +34,27 @@ Generate `Token` and `EncodingAESKey` using random generation, but do not click 
 
 1. Open AstrBot Dashboard, click `Platforms`, then click `+ Add Adapter`, choose `WeCom AI Bot`.
 
-2. Fill AstrBot fields with values from the WeCom AI Bot create page:
+2. Fill in the fields matching the mode selected in WeCom (`ID` can be any unique value, and you can optionally set a friend welcome message):
 
-- Bot name
-- `token`
-- `encoding_aes_key`
-- `id` (any unique value)
-- `port` (default `6198`, change if needed)
+   - **Long Connection mode (default)**: enter `BotID` and `Secret`, then click `Save`. No callback URL setup is needed.
+   - **Webhook mode**: switch the connection mode to Webhook, enter the bot name, `Token`, and `EncodingAESKey` (`port` defaults to `6198`). Keep `Unified Webhook Mode` enabled and click `Save`.
 
-Keep `Unified Webhook Mode (unified_webhook_mode)` enabled and click `Save`.
+3. (Webhook mode only) Return to the WeCom AI Bot create page and set `URL`:
 
-3. Return to WeCom AI Bot create page and set `URL`:
+   - If unified mode is enabled, AstrBot generates a unique callback URL after save. Copy it from `Data & Logs → Logs`, or select the bot in `Platforms` and click `View Webhook URL`.
+   - If unified mode is disabled, use `http://IP:port/webhook/wecom-ai-bot`.
 
-- If unified mode is enabled, AstrBot generates a unique callback URL after save. Copy it from `Data & Logs → Logs`, or select the bot in `Platforms` and click `View Webhook URL`.
-- If unified mode is disabled, use `http://IP:port/webhook/wecom-ai-bot`.
+> It is recommended to use a domain + reverse proxy + HTTPS forwarding requests to AstrBot port `6185` (when Unified Webhook Mode is enabled) or your configured adapter port (when disabled). You can also use [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/tunnel-guide/).
 
-> It is recommended to use a domain + reverse proxy + HTTPS. You can also use [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/tunnel-guide/).
-
-4. Click `Create`. If successful, you will enter bot details page.
+4. (Webhook mode only) Click `Create`. If successful, you will enter the bot details page.
 If you see `Service did not respond correctly`, re-check AstrBot config and firewall rules.
 
 ![Bot Details](https://files.astrbot.app/docs/source/images/wecom_ai_bot/image-3.png)
 
 5. Optional (recommended): Configure WeCom message push Webhook URL.
-By default, WeCom AI Bot replies only when users send messages first. Configuring message push enables proactive notifications.
+By default, WeCom AI Bot replies only when users send messages first. To enable proactive notifications, open an internal WeCom group, go to group settings → message push, create a push bot, and paste its Webhook URL here (requires AstrBot `>= v4.15.0`). WeCom AI Bot only supports text and image replies natively; once configured, AstrBot uses the push Webhook to deliver video, audio, and file messages as well. **Configuring this option is strongly recommended for full message-type support.**
 
-6. Optional (recommended): Enable `Send messages via Webhook only` for richer multi-message output and to bypass single-bubble reply limits.
-This option requires the message push Webhook URL from step 5.
+6. Optional (recommended): Enable `Send messages via Webhook only` for richer multi-message output (such as consecutive replies or messages with images/files) and to bypass single-bubble reply limits. **If you do not need the native typewriter streaming effect, enabling this option is strongly recommended.** This option requires the message push Webhook URL from step 5.
 
 ## Use the Bot
 

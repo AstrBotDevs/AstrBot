@@ -25,7 +25,7 @@ from astrbot.api.platform import (
     PlatformMetadata,
 )
 from astrbot.core.platform.astr_message_event import MessageSesion
-from astrbot.core.platform.button_interaction import decode_button_callback
+from astrbot.core.platform.button_interaction import decode_button_callback_async
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import MediaResolver
 from astrbot.core.utils.webhook_utils import log_webhook_info
@@ -124,9 +124,21 @@ class LinePlatformAdapter(Platform):
         message_chain: MessageChain,
     ) -> None:
         messages = await LineMessageEvent.build_line_messages(message_chain)
-        if messages:
-            await self.line_api.push_message(session.session_id, messages)
-        await super().send_by_session(session, message_chain)
+        any_sent = False
+        for idx in range(0, len(messages), 5):
+            batch = messages[idx : idx + 5]
+            if await self.line_api.push_message(session.session_id, batch):
+                any_sent = True
+            else:
+                logger.warning(
+                    "[LINE] Failed to push batch at index %d (%d/%d messages).",
+                    idx,
+                    len(batch),
+                    len(messages),
+                )
+                break
+        if any_sent:
+            await super().send_by_session(session, message_chain)
 
     def meta(self) -> PlatformMetadata:
         return PlatformMetadata(
@@ -139,7 +151,9 @@ class LinePlatformAdapter(Platform):
     async def run(self) -> None:
         webhook_uuid = self.config.get("webhook_uuid")
         if webhook_uuid:
-            log_webhook_info(f"{self.meta().id}(LINE)", webhook_uuid)
+            log_webhook_info(
+                f"{self.meta().id}(LINE)", webhook_uuid, self.webhook_config
+            )
         else:
             logger.warning("[LINE] webhook_uuid 为空，统一 Webhook 可能无法接收消息。")
         await self.shutdown_event.wait()
@@ -273,7 +287,9 @@ class LinePlatformAdapter(Platform):
             if not isinstance(payload, str):
                 return None
             try:
-                action_id, data = decode_button_callback(payload, allow_expired=True)
+                action_id, data = await decode_button_callback_async(
+                    payload, allow_expired=True
+                )
             except ValueError:
                 logger.debug("[LINE] ignored unrecognized postback payload")
                 return None

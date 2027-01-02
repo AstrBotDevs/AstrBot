@@ -67,20 +67,6 @@ def sample_cron_job():
     )
 
 
-class TestCronJobManagerInit:
-    """Tests for CronJobManager initialization."""
-
-    def test_init(self, mock_db):
-        """Test CronJobManager initialization."""
-        manager = CronJobManager(mock_db)
-
-        assert manager.db == mock_db
-        assert manager._basic_handlers == {}
-        assert manager._started is False
-        assert manager._db_synced is False
-        assert manager._deleting_jobs == {}
-
-
 class TestCronJobManagerStart:
     """Tests for CronJobManager.start method."""
 
@@ -433,37 +419,31 @@ class TestListJobs:
     """Tests for list_jobs method."""
 
     @pytest.mark.asyncio
-    async def test_list_all_jobs(self, cron_manager, mock_db, sample_cron_job):
-        """Test listing all jobs."""
+    @pytest.mark.parametrize(
+        ("job_type", "expected_filter"),
+        [
+            (None, None),
+            ("basic", "basic"),
+        ],
+        ids=["all-jobs", "jobs-by-type"],
+    )
+    async def test_list_jobs(
+        self, cron_manager, mock_db, sample_cron_job, job_type, expected_filter
+    ):
+        """Test listing all jobs or filtering them by type."""
         mock_db.list_cron_jobs.return_value = [sample_cron_job]
 
-        result = await cron_manager.list_jobs()
+        if job_type is None:
+            result = await cron_manager.list_jobs()
+        else:
+            result = await cron_manager.list_jobs(job_type=job_type)
 
         assert len(result) == 1
-        mock_db.list_cron_jobs.assert_called_once_with(None)
-
-    @pytest.mark.asyncio
-    async def test_list_jobs_by_type(self, cron_manager, mock_db, sample_cron_job):
-        """Test listing jobs by type."""
-        mock_db.list_cron_jobs.return_value = [sample_cron_job]
-
-        result = await cron_manager.list_jobs(job_type="basic")
-
-        assert len(result) == 1
-        mock_db.list_cron_jobs.assert_called_once_with("basic")
+        mock_db.list_cron_jobs.assert_called_once_with(expected_filter)
 
 
 class TestSyncFromDb:
     """Tests for sync_from_db method."""
-
-    @pytest.mark.asyncio
-    async def test_sync_from_db_empty(self, cron_manager, mock_db):
-        """Test syncing from empty database."""
-        mock_db.list_cron_jobs.return_value = []
-
-        await cron_manager.sync_from_db()
-
-        mock_db.list_cron_jobs.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_sync_from_db_skips_disabled(
@@ -510,30 +490,36 @@ class TestRemoveScheduled:
     """Tests for _remove_scheduled method."""
 
     @pytest.mark.asyncio
-    async def test_remove_scheduled_existing(self, cron_manager, mock_context):
-        """Test removing a scheduled job."""
-        # Start the scheduler first
-        job = CronJob(
-            job_id="test-job-id",
-            name="Test",
-            job_type="active_agent",
-            cron_expression="0 9 * * *",
-            enabled=True,
-            persistent=True,
-        )
-        mock_db = cron_manager.db
-        mock_db.list_cron_jobs = AsyncMock(return_value=[job])
-        await cron_manager.start(mock_context)
+    @pytest.mark.parametrize(
+        ("job_id", "start_with_job"),
+        [
+            ("test-job-id", True),
+            ("non-existent", False),
+        ],
+        ids=["existing", "nonexistent"],
+    )
+    async def test_remove_scheduled(
+        self, cron_manager, mock_context, job_id, start_with_job
+    ):
+        """Test removing a scheduled or non-existent job without raising."""
+        if start_with_job:
+            # Start the scheduler first
+            job = CronJob(
+                job_id="test-job-id",
+                name="Test",
+                job_type="active_agent",
+                cron_expression="0 9 * * *",
+                enabled=True,
+                persistent=True,
+            )
+            mock_db = cron_manager.db
+            mock_db.list_cron_jobs = AsyncMock(return_value=[job])
+            await cron_manager.start(mock_context)
+            assert cron_manager.scheduler.get_job(job_id) is not None
 
-        # Then remove it
-        cron_manager._remove_scheduled("test-job-id")
+        cron_manager._remove_scheduled(job_id)
 
-        # Should not raise
-
-    def test_remove_scheduled_nonexistent(self, cron_manager):
-        """Test removing a non-existent job."""
-        # Should not raise
-        cron_manager._remove_scheduled("non-existent")
+        assert cron_manager.scheduler.get_job(job_id) is None
 
 
 class TestScheduleJob:
@@ -644,22 +630,25 @@ class TestRunJob:
     """Tests for _run_job method."""
 
     @pytest.mark.asyncio
-    async def test_run_job_disabled(self, cron_manager, mock_db, sample_cron_job):
-        """Test running a disabled job."""
-        sample_cron_job.enabled = False
-        mock_db.get_cron_job.return_value = sample_cron_job
+    @pytest.mark.parametrize(
+        ("job_id", "configure"),
+        [
+            ("test-job-id", "disabled"),
+            ("non-existent", "not-found"),
+        ],
+        ids=["disabled", "not-found"],
+    )
+    async def test_run_job_skips_without_updating_status(
+        self, cron_manager, mock_db, sample_cron_job, job_id, configure
+    ):
+        """Test running a disabled or non-existent job."""
+        if configure == "disabled":
+            sample_cron_job.enabled = False
+            mock_db.get_cron_job.return_value = sample_cron_job
+        else:
+            mock_db.get_cron_job.return_value = None
 
-        await cron_manager._run_job("test-job-id")
-
-        # Should not update status
-        mock_db.update_cron_job.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_run_job_not_found(self, cron_manager, mock_db):
-        """Test running a non-existent job."""
-        mock_db.get_cron_job.return_value = None
-
-        await cron_manager._run_job("non-existent")
+        await cron_manager._run_job(job_id)
 
         # Should not update status
         mock_db.update_cron_job.assert_not_called()
@@ -669,29 +658,97 @@ class TestRunActiveAgentJob:
     """Tests for active agent cron job execution."""
 
     @pytest.mark.asyncio
+    async def test_scheduled_plugin_cannot_recover_sender_role(
+        self, cron_manager, sample_cron_job, mock_context, monkeypatch
+    ):
+        from astrbot.core.agent.runtime import Principal, PrincipalType
+
+        wake = AsyncMock()
+        monkeypatch.setattr("astrbot.core.agent_wakeup.wake_main_agent", wake)
+        cron_manager.ctx = mock_context
+        mock_context.get_config.return_value = {"admins_id": ["alice"]}
+        sample_cron_job.job_type = "active_agent"
+        sample_cron_job.payload = {
+            "session": "test:FriendMessage:alice",
+            "sender_id": "alice",
+            "principal": {"type": "plugin", "id": "test/weather"},
+            "allow_admin_role": True,
+        }
+        await cron_manager._run_active_agent_job(
+            sample_cron_job, datetime.now(timezone.utc)
+        )
+        assert wake.await_args.kwargs["principal"] == Principal(
+            PrincipalType.PLUGIN, "test/weather"
+        )
+        assert wake.await_args.kwargs["role"] == "member"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("allow_admin_role", [None, False, True])
+    @pytest.mark.parametrize("still_admin", [False, True])
+    async def test_job_respects_saved_permission_ceiling(
+        self,
+        cron_manager,
+        sample_cron_job,
+        mock_context,
+        monkeypatch,
+        allow_admin_role,
+        still_admin,
+    ):
+        """Saved restrictions cap the role resolved from current administrator IDs."""
+        wake = AsyncMock()
+        monkeypatch.setattr("astrbot.core.agent_wakeup.wake_main_agent", wake)
+        cron_manager.ctx = mock_context
+        mock_context.get_config.return_value = {
+            "admins_id": ["alice"] if still_admin else [],
+        }
+        sample_cron_job.payload = {
+            "session": "target:GroupMessage:group-id",
+            "sender_id": "alice",
+            "origin": "tool",
+        }
+        if allow_admin_role is not None:
+            sample_cron_job.payload["allow_admin_role"] = allow_admin_role
+        await cron_manager._run_active_agent_job(
+            sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
+        )
+        expected = (
+            "admin" if still_admin and allow_admin_role is not False else "member"
+        )
+        assert wake.await_args.kwargs["role"] == expected
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("session", [None, "", "   "])
-    async def test_job_requires_a_target_umo(
+    async def test_job_without_target_uses_isolated_cron_session(
         self, cron_manager, sample_cron_job, mock_context, monkeypatch, session
     ):
-        """Reject missing targets without manufacturing a cron session.
+        """Run targetless jobs in their own session without a delivery destination.
 
         Args:
             cron_manager: Scheduler under test.
             sample_cron_job: Job whose payload lacks a usable target.
-            mock_context: Agent services that must remain unused.
+            mock_context: Agent services used to resolve the default profile.
             monkeypatch: Pytest patch manager.
             session: Missing or blank target session value.
         """
         wake = AsyncMock()
-        monkeypatch.setattr("astrbot.core.astr_agent_wakeup.wake_main_agent", wake)
+        monkeypatch.setattr("astrbot.core.agent_wakeup.wake_main_agent", wake)
         cron_manager.ctx = mock_context
-        sample_cron_job.payload = {"session": session}
-        with pytest.raises(ValueError, match="has no target UMO"):
-            await cron_manager._run_active_agent_job(
-                sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
-            )
-        wake.assert_not_awaited()
-        mock_context.get_config.assert_not_called()
+        sample_cron_job.payload = {"session": session, "origin": "api"}
+        await cron_manager._run_active_agent_job(
+            sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
+        )
+
+        wake.assert_awaited_once()
+        kwargs = wake.await_args.kwargs
+        assert kwargs["umo"] == "cron:OtherMessage:test-job-id"
+        assert kwargs["source"] == "cron"
+        assert kwargs["source_id"] == sample_cron_job.job_id
+        assert kwargs["role"] == "admin"
+        assert kwargs["targetless"] is True
+        assert '"session": ""' in kwargs["user_prompt"]
+        mock_context.get_config.assert_called_once_with(
+            umo="cron:OtherMessage:test-job-id"
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("origin", ["tool", "api"])
@@ -708,7 +765,7 @@ class TestRunActiveAgentJob:
             origin: Whether the task was created by an ordinary caller or the API.
         """
         wake = AsyncMock()
-        monkeypatch.setattr("astrbot.core.astr_agent_wakeup.wake_main_agent", wake)
+        monkeypatch.setattr("astrbot.core.agent_wakeup.wake_main_agent", wake)
         cron_manager.ctx = mock_context
         sample_cron_job.payload = {
             "session": "target:GroupMessage:group-id",

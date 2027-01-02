@@ -12,6 +12,9 @@ FENCED_BLOCK_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 INLINE_CODE_RE = re.compile(r"(`[^`]*`)")
+GUIDE_INCLUDE_RE = re.compile(
+    r"<!--\s*@include:\s*((?:\.\./)+_shared/[\w./-]+\.md)(?:#([\w-]+))?\s*-->"
+)
 MANIFEST_NAME = ".astrbot-wiki-sync-manifest"
 SOURCE_ALIASES = {
     "zh/config/providers/start.md": "zh/providers/start.md",
@@ -101,6 +104,8 @@ def discover_source_pages(source_root: str) -> tuple[str, ...]:
         if not language_root.exists():
             continue
         for path in language_root.rglob("*.md"):
+            if "_shared" in path.relative_to(language_root).parts:
+                continue
             pages.append(path.relative_to(root).as_posix())
     return tuple(sorted(pages))
 
@@ -395,13 +400,39 @@ def rewrite_links(
     return "".join(output)
 
 
+def read_doc(source_root: Path, source_path: str) -> str:
+    """Expand shared Markdown before resolving links relative to the guide."""
+    page = source_root / source_path
+
+    def expand(match: re.Match[str]) -> str:
+        path, region = match.groups()
+        fragment = (page.parent / path).resolve()
+        shared = source_root / PurePosixPath(source_path).parts[0] / "dev" / "_shared"
+        if not fragment.is_relative_to(shared.resolve()):
+            raise ValueError(f"Invalid guide include in {source_path}: {path}")
+        content = fragment.read_text(encoding="utf-8")
+        if not region:
+            return content.rstrip("\n")
+        section = re.search(
+            rf"^<!--\s*#region\s+{region}\s*-->\n(.*?)\n"
+            rf"<!--\s*#endregion(?:\s+{region})?\s*-->",
+            content,
+            re.MULTILINE | re.DOTALL,
+        )
+        if not section:
+            raise ValueError(f"Missing region {region} in {path} for {source_path}")
+        return section[1]
+
+    return GUIDE_INCLUDE_RE.sub(expand, page.read_text(encoding="utf-8"))
+
+
 def find_unresolved_doc_links(source_root: Path) -> list[str]:
     unresolved: list[str] = []
     root = Path(source_root)
     resolver = LinkResolver(root)
 
     for source_path in resolver.source_pages:
-        content = (root / source_path).read_text(encoding="utf-8")
+        content = read_doc(root, source_path)
         for link in iter_markdown_links(content):
             resolved_path, _ = resolver.resolve_markdown_target(
                 link.target, source_path
@@ -525,8 +556,7 @@ def build_sidebar(page_infos: list[PageInfo]) -> str:
 def build_page_info(
     source_root: Path, source_path: str, resolver: LinkResolver
 ) -> PageInfo:
-    source_file = source_root / source_path
-    content = source_file.read_text(encoding="utf-8")
+    content = read_doc(source_root, source_path)
     content = strip_frontmatter(content)
     content = rewrite_links(content, source_path=source_path, resolver=resolver)
     content = normalize_content(content)
@@ -534,6 +564,11 @@ def build_page_info(
     relative = PurePosixPath(source_path)
     parts = relative.parts
     group = "Top Level" if len(parts) <= 2 else parts[1].replace("-", " ")
+
+    if parts[1:3] == ("dev", "sdk-star"):
+        group = "dev · SDK"
+    elif parts[1:3] == ("dev", "star"):
+        group = "dev · In-Process"
 
     return PageInfo(
         source_path=source_path,

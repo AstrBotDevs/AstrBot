@@ -8,38 +8,22 @@ import csv
 import re
 import unicodedata
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-import chardet
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
+if __package__:
+    from ._delimited import decode_delimited
+else:
+    from _delimited import decode_delimited
+
 _INTEGER_RE = re.compile(r"^[+-]?(?:0|[1-9]\d*)$")
 _FLOAT_RE = re.compile(r"^[+-]?(?:(?:\d+\.\d*)|(?:\d*\.\d+)|(?:\d+))(?:[eE][+-]?\d+)?$")
-
-
-def _decode_source(path: Path) -> str:
-    """Decode a delimited text file without silently replacing bytes.
-
-    Args:
-        path: Source text file.
-
-    Returns:
-        Decoded text.
-
-    Raises:
-        UnicodeError: If the detected encoding cannot decode the file.
-    """
-    content = path.read_bytes()
-    try:
-        return content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        detected = chardet.detect(content)
-        encoding = str(detected.get("encoding") or "").strip()
-        if not encoding:
-            raise UnicodeError("Unable to detect the source encoding.")
-        return content.decode(encoding)
+# Excel numbers keep 15 significant digits; longer integers lose their last digits.
+_MAX_INTEGER_DIGITS = 15
 
 
 def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | None:
@@ -58,9 +42,19 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
         return stripped.upper() == "TRUE"
     if _INTEGER_RE.fullmatch(stripped):
         unsigned = stripped.lstrip("+-")
+        if len(unsigned) > _MAX_INTEGER_DIGITS:
+            return stripped
         if len(unsigned) == 1 or not unsigned.startswith("0"):
             return int(stripped)
     if _FLOAT_RE.fullmatch(stripped) and any(char in stripped for char in ".eE"):
+        # Check the integer part before float() rounds IDs written with a
+        # decimal point or exponent, e.g. 1234567890123456.0 or 1.234567890123456e15.
+        try:
+            number = Decimal(stripped)
+        except InvalidOperation:
+            return stripped
+        if number.copy_abs() >= 10**_MAX_INTEGER_DIGITS:
+            return stripped
         return float(stripped)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", stripped):
         try:
@@ -69,7 +63,9 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
             pass
     if "T" in stripped:
         try:
-            return datetime.fromisoformat(stripped.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(stripped)
+            # Excel cannot store time zones. Keep the original offset in text.
+            return parsed if parsed.tzinfo is None else value
         except ValueError:
             pass
     return value
@@ -111,7 +107,7 @@ def convert_csv_to_xlsx(
     Raises:
         ValueError: If the source is empty or has no columns.
     """
-    text = _decode_source(input_path)
+    text = decode_delimited(input_path)
     if not text.strip():
         raise ValueError("Delimited input is empty.")
     if delimiter is None:

@@ -24,13 +24,26 @@
     "description": {
       "openai": "Supports all OpenAI API-style providers.",
       "kimi_code": "Dedicated Kimi CodingPlan / Kimi Code integration using a custom Anthropic API adapter.",
+      "opencode_go": "OpenCode Go subscription integration. Models are fetched dynamically from the Go API, and text requests use the OpenAI Chat Completions endpoint.",
       "vllm_rerank": "Also supports Jina AI, Cohere, PPIO and other providers.",
       "default": ""
     },
     "decisionHints": {
-      "apiBase": "System One endpoint. /systemone is appended to base URLs; end the URL with / to use it as-is.",
-      "model": "System One model ID, such as jev-latest, jev-preview, or the provider's model name.",
       "customHeaders": "HTTP headers added by AstrBot to decision requests."
+    },
+    "openaiTtsHints": {
+      "apiBase": "OpenAI-compatible Speech API base URL (/v1/audio/speech). Keep this for compatible gateways; for OpenAI's official API, use OpenAI Realtime TTS(API).",
+      "model": "Speech model ID (e.g. tts-1). OpenAI is shutting down tts-1, tts-1-hd, and gpt-4o-mini-tts on 2027-01-06; use OpenAI Realtime TTS(API) with gpt-realtime-2.1-mini for OpenAI's official API."
+    },
+    "deepseekTtsHints": {
+      "apiBase": "DeepSeek TTS API base URL, https://api.deepseek.com/v1 by default. /tools/tts is appended automatically; do not add another /v1."
+    },
+    "deepseekSttHints": {
+      "apiBase": "DeepSeek STT API base URL, https://api.deepseek.com/v1 by default. /tools/asr is appended automatically; do not add another /v1."
+    },
+    "stepfunTtsHints": {
+      "model": "StepFun TTS model ID. Defaults to stepaudio-3-tts.",
+      "apiBase": "Use https://api.stepfun.com/v1 for the China API (default) or https://api.stepfun.ai/v1 for the international API. For Step Plan, use https://api.stepfun.com/step_plan/v1 in China or https://api.stepfun.ai/step_plan/v1 internationally. AstrBot appends /audio/speech."
     }
   },
   "availability": {
@@ -102,7 +115,6 @@
     "website": "Website",
     "setupGuide": "Setup guide",
     "selector": {
-      "ssycloud": "SSYCloud",
       "title": "New model provider",
       "sponsors": "Sponsors",
       "sponsorInfoTitle": "AstrBot sponsors",
@@ -146,6 +158,17 @@
     }
   },
   "models": {
+    "reasoningEffort": {
+      "none": "Off",
+      "auto": "Auto",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Max",
+      "ultra": "Ultra"
+    },
     "title": "Models",
     "available": "Available Models",
     "configured": "Configured Models",

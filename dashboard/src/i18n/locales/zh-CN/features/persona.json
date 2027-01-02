@@ -30,7 +30,7 @@
     "userMessage": "用户消息",
     "assistantMessage": "AI 回答",
     "capabilities": "人格能力",
-    "capabilitiesHelp": "按来源选择这个人格可使用的工具与技能；点击齿轮可进一步选择其中的具体能力。",
+    "capabilitiesHelp": "选择部分工具或技能后，可以按来源配置。点击齿轮可选择该来源的具体项目。",
     "tools": "工具 / MCP 工具选择",
     "toolsHelp": "为这个人格选择可用的外部工具。外部工具给了 AI 接触外部环境的能力，如搜索、计算、获取信息等。",
     "toolsSelection": "工具选择操作",
@@ -68,6 +68,21 @@
     "edit": {
       "title": "编辑人格"
     }
+  },
+  "importDialog": {
+    "title": "导入人格格式说明",
+    "description": "导入人格 JSON 文件（支持 AstrBot 导出的文件或按下列字段手动编写的合法 JSON）：",
+    "fieldColumn": "字段",
+    "requiredColumn": "必填",
+    "notesColumn": "说明",
+    "required": "是",
+    "optional": "否",
+    "systemPromptNote": "系统提示词，缺失时将导入失败。",
+    "personaIdNote": "人格 ID。缺省为 imported_persona；若已存在，会自动追加 _imported 后缀，仍冲突时再追加 _imported_1、_imported_2 等。",
+    "beginDialogsNote": "预设对话列表，缺省为空数组。条数必须为偶数，按 user / assistant 交替生效（从 user 开始）。",
+    "exampleTitle": "示例：",
+    "toolsSkillsWarning": "工具（tools）、技能（skills）与自定义报错回复（custom_error_message）不会被导入：导入后该人格默认使用全部已启用的工具与技能，如需限制或自定义报错回复请在导入后手动配置。",
+    "chooseFile": "选择文件"
   },
   "empty": {
     "title": "暂无人格配置",

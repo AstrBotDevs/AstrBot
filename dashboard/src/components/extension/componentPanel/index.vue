@@ -14,6 +14,7 @@
  */
 import { onMounted, ref, watch } from 'vue';
 import { useModuleI18n } from '@/i18n/composables';
+import { askForConfirmation, useConfirmDialog } from '@/utils/confirmDialog';
 
 // Composables
 import { useComponentData } from './composables/useComponentData';
@@ -38,6 +39,7 @@ const props = withDefaults(defineProps<{ active?: boolean }>(), {
 
 const { tm } = useModuleI18n('features/command');
 const { tm: tmTool } = useModuleI18n('features/tooluse');
+const confirmDialog = useConfirmDialog();
 
 const viewMode = ref<'commands' | 'tools'>('commands');
 
@@ -84,11 +86,12 @@ const {
 // 工具操作方法
 const {
   toolSearch,
-  showBuiltinTools,
   filteredTools,
   toolSummary,
   toggleTool,
   updateToolPermission,
+  deletingSavedTools,
+  deleteSavedToolSettings,
 } = useToolActions(tools, toast);
 
 // 处理切换指令状态
@@ -101,11 +104,17 @@ const handleUpdatePermission = async (cmd: CommandItem, permission: CommandPermi
 };
 
 const handleToggleTool = async (tool: ToolItem) => {
-  await toggleTool(tool, tmTool('messages.toggleToolReadonly'), tmTool('messages.toggleToolSuccess'), tmTool('messages.toggleToolError', { error: '' }));
+  await toggleTool(tool, tmTool('messages.toggleToolSuccess'), tmTool('messages.toggleToolError', { error: '' }));
 };
 
 const handleUpdateToolPermission = async (tool: ToolItem, permission: 'admin' | 'member') => {
-  await updateToolPermission(tool, permission, tmTool('messages.updateToolPermissionSuccess', { name: tool.name }), tmTool('messages.updateToolPermissionBuiltin'), tmTool('messages.updateToolPermissionFailed'));
+  await updateToolPermission(tool, permission, tmTool('messages.updateToolPermissionSuccess', { name: tool.name }), tmTool('messages.updateToolPermissionFailed'));
+};
+
+const handleDeleteSavedToolSettings = async (tool: ToolItem) => {
+  if (await askForConfirmation(tmTool('functionTools.confirmDeleteSavedSettings', { name: tool.name }), confirmDialog)) {
+    await deleteSavedToolSettings(tool, tmTool('messages.deleteSavedToolSettingsSuccess'), tmTool('messages.deleteSavedToolSettingsError'));
+  }
 };
 
 // 处理确认重命名
@@ -269,23 +278,16 @@ watch(viewMode, async (mode) => {
                   <span class="text-body-2 text-medium-emphasis mr-1">{{ tmTool('functionTools.summary.inactive') }}:</span>
                   <span class="text-body-1 font-weight-bold text-error">{{ toolSummary.inactive }}</span>
                 </div>
-
-                <v-divider vertical class="mx-1" style="height: 20px;" />
-                <v-checkbox
-                  v-model="showBuiltinTools"
-                  :label="tmTool('functionTools.filter.showBuiltin')"
-                  density="compact"
-                  hide-details
-                  class="builtin-tools-checkbox"
-                />
               </div>
             </div>
 
             <ToolTable
               :items="filteredTools"
               :loading="toolsLoading"
+              :deleting-saved-tools="deletingSavedTools"
               @toggle-tool="handleToggleTool"
               @update-permission="handleUpdateToolPermission"
+              @delete-saved-settings="handleDeleteSavedToolSettings"
             />
           </div>
         </v-card-text>
@@ -318,13 +320,3 @@ watch(viewMode, async (mode) => {
     {{ snackbar.message }}
   </v-snackbar>
 </template>
-
-<style scoped>
-.builtin-tools-checkbox {
-  flex: none;
-}
-
-.builtin-tools-checkbox :deep(.v-selection-control) {
-  min-height: auto;
-}
-</style>

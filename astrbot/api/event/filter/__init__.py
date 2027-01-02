@@ -9,6 +9,7 @@ from astrbot.core.star.filter.platform_adapter_type import (
     PlatformAdapterType,
     PlatformAdapterTypeFilter,
 )
+from astrbot.core.star.filter.ui_action import UIActionFilter
 from astrbot.core.star.register import register_after_message_sent as after_message_sent
 from astrbot.core.star.register import (
     register_button_action as button_action,
@@ -24,6 +25,7 @@ from astrbot.core.star.register import register_on_astrbot_loaded as on_astrbot_
 from astrbot.core.star.register import (
     register_on_decorating_result as on_decorating_result,
 )
+from astrbot.core.star.register import register_on_llm_chunk as on_llm_chunk
 from astrbot.core.star.register import register_on_llm_request as on_llm_request
 from astrbot.core.star.register import register_on_llm_response as on_llm_response
 from astrbot.core.star.register import (
@@ -42,10 +44,12 @@ from astrbot.core.star.register import (
     register_platform_adapter_type as platform_adapter_type,
 )
 from astrbot.core.star.register import register_regex as regex
+from astrbot.core.star.register import register_ui_action as ui_action
 
 __all__ = [
     "CustomFilter",
     "ButtonActionFilter",
+    "UIActionFilter",
     "EventMessageType",
     "EventMessageTypeFilter",
     "PermissionType",
@@ -54,6 +58,7 @@ __all__ = [
     "PlatformAdapterTypeFilter",
     "after_message_sent",
     "button_action",
+    "ui_action",
     "command",
     "command_group",
     "custom_filter",
@@ -63,6 +68,7 @@ __all__ = [
     "on_agent_done",
     "on_astrbot_loaded",
     "on_decorating_result",
+    "on_llm_chunk",
     "on_llm_request",
     "on_llm_response",
     "on_plugin_error",

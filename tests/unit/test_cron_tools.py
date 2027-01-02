@@ -6,8 +6,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.agent.runtime import (
+    AgentPermissions,
+    AgentRole,
+    Principal,
+    PrincipalType,
+)
+from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
 from astrbot.core.platform.message_type import MessageType
-from astrbot.core.tools.cron_tools import FutureTaskTool
 
 
 def _context(
@@ -30,6 +36,7 @@ def _context(
                 get_sender_id=lambda: sender_id,
                 get_message_type=lambda: message_type,
                 is_admin=lambda: is_admin,
+                role="admin" if is_admin else "member",
             ),
         )
     )
@@ -84,6 +91,41 @@ def test_future_task_schema_has_no_job_type_and_delete_job_id():
 
     assert "'edit' requires 'job_id'" in action_description
     assert "Required for 'delete' and 'edit'" in job_id_description
+
+
+@pytest.mark.asyncio
+async def test_plugin_tasks_use_the_installation_instead_of_the_triggering_user():
+    original = _job("user-job")
+    original.payload["allow_admin_role"] = True
+    created = _job("plugin-job")
+    manager = SimpleNamespace(
+        add_active_job=AsyncMock(return_value=created),
+        get_next_run_time=lambda _: None,
+        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=original)),
+        update_job=AsyncMock(return_value=created),
+        delete_job=AsyncMock(),
+        list_jobs=AsyncMock(return_value=[original, created]),
+    )
+    ctx = _context(manager, is_admin=True)
+    plugin = Principal(PrincipalType.PLUGIN, "test/weather")
+    ctx.context.permissions = AgentPermissions(AgentRole.ADMIN, plugin)
+    tool = FutureTaskTool()
+    await tool.call(ctx, action="create", cron_expression="0 8 * * *", note="forecast")
+    created.payload = manager.add_active_job.await_args.kwargs["payload"]
+    assert created.payload["allow_admin_role"] is False
+    assert created.payload["principal"] == {"type": "plugin", "id": plugin.id}
+    assert "user-job" not in await tool.call(ctx, action="list")
+    await tool.call(ctx, action="edit", job_id="user-job", note="changed")
+    manager.update_job.assert_not_awaited()
+    manager.db.get_cron_job.return_value = created
+    await tool.call(ctx, action="edit", job_id="plugin-job", note="changed")
+    manager.update_job.assert_awaited_once()
+    ctx.context.permissions = AgentPermissions(
+        principal=Principal(PrincipalType.PLUGIN, "test/other")
+    )
+    await tool.call(ctx, action="delete", job_id="plugin-job")
+    manager.delete_job.assert_not_awaited()
+    assert "plugin-job" not in await tool.call(ctx, action="list")
 
 
 @pytest.mark.asyncio
@@ -159,12 +201,9 @@ async def test_future_task_edit_updates_existing_job():
         name="new name",
         description="new note",
         run_once=True,
-        cron_expression=None,
-        payload={
-            "session": "test:private:session",
-            "sender_id": "user-1",
+        interval_seconds=None,
+        payload_patch={
             "note": "new note",
-            "origin": "tool",
             "run_at": "2026-02-02T08:00:00+08:00",
         },
     )
@@ -190,8 +229,8 @@ async def test_future_task_edit_rejects_same_umo_different_sender():
 
     assert result == (
         "error: cron job job-1 was created by another member of this group chat, "
-        "so you cannot edit it. Only the member who created it can edit it; tell "
-        "the user to ask that member."
+        "so you cannot edit it. Only the member who created it or an AstrBot "
+        "admin can edit it; tell the user to ask that member."
     )
     cron_mgr.update_job.assert_not_awaited()
 
@@ -264,13 +303,20 @@ async def test_future_task_admin_cannot_delete_job_from_another_session():
 
 
 @pytest.mark.asyncio
-async def test_future_task_admin_cannot_edit_other_members_group_job():
-    """Admin overrides only cover listing and deleting, not editing."""
+@pytest.mark.parametrize("creator", [{"sender_id": "user-2"}, {}])
+async def test_future_task_admin_can_edit_group_job_without_changing_creator(creator):
+    """Admin edits preserve the recorded creator, including its absence.
+
+    Args:
+        creator: Creator fields stored in the original job payload.
+    """
     tool = FutureTaskTool()
-    existing_job = _job("job-1", sender_id="user-2")
+    existing_job = _raw_job(
+        "job-1", payload={"session": "test:group:shared", **creator}
+    )
     cron_mgr = SimpleNamespace(
         db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
-        update_job=AsyncMock(),
+        update_job=AsyncMock(return_value=existing_job),
     )
 
     result = await tool.call(
@@ -280,12 +326,12 @@ async def test_future_task_admin_cannot_edit_other_members_group_job():
         note="admin note",
     )
 
-    assert result == (
-        "error: cron job job-1 was created by another member of this group chat, "
-        "so you cannot edit it. Only the member who created it can edit it; tell "
-        "the user to ask that member."
+    assert result == "Updated future task job-1 (name-job-1)."
+    cron_mgr.update_job.assert_awaited_once_with(
+        "job-1",
+        description="admin note",
+        payload_patch={"note": "admin note"},
     )
-    cron_mgr.update_job.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -475,6 +521,28 @@ async def test_future_task_create_passes_config_timezone_to_scheduler():
     assert call_kwargs["timezone"] == "Asia/Shanghai"
     cron_mgr.get_next_run_time.assert_called_once_with("job-1")
     assert "2026-01-01 08:00:00+08:00" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorization", ["restricted_key", "runtime_member", "admin"])
+async def test_future_task_create_persists_permission_ceiling(authorization):
+    """Scheduled tasks retain effective permissions across later execution."""
+    cron_mgr = SimpleNamespace(
+        add_active_job=AsyncMock(return_value=_job("job-1")),
+        get_next_run_time=lambda _: None,
+    )
+    context = _context(cron_mgr, sender_id="admin")
+    context.context.event.role = "admin"
+    context.context.event.get_extra = lambda _: (
+        False if authorization == "restricted_key" else None
+    )
+    if authorization == "runtime_member":
+        context.context.permissions = AgentPermissions(AgentRole.MEMBER)
+    await FutureTaskTool().call(
+        context, action="create", cron_expression="0 8 * * *", note="daily reminder"
+    )
+    payload = cron_mgr.add_active_job.await_args.kwargs["payload"]
+    assert payload["allow_admin_role"] is (authorization == "admin")
 
 
 @pytest.mark.asyncio

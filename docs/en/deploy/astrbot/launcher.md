@@ -63,13 +63,13 @@ The script checks whether an `AstrBot` folder exists. If not, it downloads the l
 
 If everything works, you will see AstrBot logs.
 
-Without errors, you should see a log like `🌈 Management panel started, accessible at` with several URLs. Open one URL to access AstrBot WebUI.
+Without errors, you should see a log like `AstrBot v<version> WebUI is ready` with several URLs. Open one URL to access AstrBot WebUI.
 
 > [!TIP]
 > First-time logins use the random password generated on startup and printed to logs. Use that password (and the username shown in the logs, usually `astrbot`) to log in, then change it immediately.
 >
 > If WebUI returns 404:
-> Download `dist.zip` from [release](https://github.com/AstrBotDevs/AstrBot/releases), extract it into `AstrBot/data`, then restart the computer if needed.
+> Download `AstrBot-vx.x.x-dashboard.zip` from [release](https://github.com/AstrBotDevs/AstrBot/releases) and extract it into `AstrBot/data` (the archive already contains a top-level `dist` directory, so make sure `AstrBot/data/dist/index.html` exists), then restart the computer if needed.
 
 Then deploy at least one messaging platform adapter to start using AstrBot in IM apps.
 
