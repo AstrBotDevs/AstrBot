@@ -1251,7 +1251,7 @@ class SQLiteDatabase(BaseDatabase):
         platform_id: str,
         user_id: str,
     ) -> int:
-        """Count platform message history records for a scope.
+        """Count active platform message history records for a scope.
 
         Args:
             platform_id: Platform identifier used to partition history.
@@ -1266,6 +1266,7 @@ class SQLiteDatabase(BaseDatabase):
                 select(func.count(col(PlatformMessageHistory.id))).where(
                     PlatformMessageHistory.platform_id == platform_id,
                     PlatformMessageHistory.user_id == user_id,
+                    col(PlatformMessageHistory.is_active).is_(True),
                 )
             )
             return int(result.scalar_one() or 0)

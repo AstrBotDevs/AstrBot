@@ -8,6 +8,7 @@ import pytest_asyncio
 
 from astrbot.core.db.po import ConversationEvent, ConversationV3
 from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryManager
 from astrbot.dashboard.services.chat_service import ChatService
 
 
@@ -119,3 +120,28 @@ async def test_unlinked_history_never_guesses_empty_context():
     assert not any(
         row["can_edit"] or row["can_fork"] or row["can_retry"] for row in rows
     )
+
+
+@pytest.mark.asyncio
+async def test_history_pagination_excludes_superseded_turns(service):
+    service.running_convs = {}
+    service.chat_runs = {}
+    service.platform_history_mgr = PlatformMessageHistoryManager(service.db)
+    await service.db.create_platform_session("owner", session_id="chat")
+    await service.platform_history_mgr.insert(
+        "webchat",
+        "chat",
+        {"type": "user", "message": [{"type": "plain", "text": "Hello"}]},
+        turn_id="turn-empty",
+    )
+    reply = await service.platform_history_mgr.insert(
+        "webchat", "chat", {"type": "bot", "message": []}, turn_id="turn-empty"
+    )
+
+    await service.prepare_regenerate_message_payload(
+        "owner", {"session_id": "chat", "message_id": reply.id}
+    )
+    page = await service.get_session("owner", "chat", page_size=1)
+
+    assert page["total"] == len(page["history"]) == 1
+    assert page["has_more"] is False
