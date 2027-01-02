@@ -16,6 +16,7 @@ from astrbot.core.resource_settings import (
     write_legacy_setting,
 )
 from astrbot.core.star import star_map
+from astrbot.core.star.star_handler import plugin_for_handler_module
 from astrbot.core.storage import sp
 
 
@@ -669,15 +670,20 @@ class ToolsService:
             origin = "mcp"
             origin_name = tool.mcp_server_name
             origin_display_name = origin_name
-        elif tool.handler_module_path and star_map.get(tool.handler_module_path):
-            star = star_map[tool.handler_module_path]
-            origin = "plugin"
-            origin_name = star.name
-            origin_display_name = star.display_name or star.name
         else:
-            origin = "unknown"
-            origin_name = "unknown"
-            origin_display_name = origin_name
+            star = (
+                plugin_for_handler_module(tool.handler_module_path, star_map)
+                if tool.handler_module_path
+                else None
+            )
+            if star is not None:
+                origin = "plugin"
+                origin_name = star.name
+                origin_display_name = star.display_name or star.name
+            else:
+                origin = "unknown"
+                origin_name = "unknown"
+                origin_display_name = origin_name
 
         return {
             "name": tool.name,

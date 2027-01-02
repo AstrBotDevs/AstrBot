@@ -16,7 +16,12 @@ from astrbot.core.skills.skill_manager import discover_local_skills
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ..star import StarMetadata, star_map, star_registry
-from ..star_handler import EventType, StarHandlerMetadata, star_handlers_registry
+from ..star_handler import (
+    EventType,
+    StarHandlerMetadata,
+    plugin_package_root,
+    star_handlers_registry,
+)
 from .base import available_views, is_plugin_llm_tool, iter_concrete_llm_tools
 
 if TYPE_CHECKING:
@@ -261,7 +266,8 @@ class InProcessPluginRuntime:
             Notifications for currently loaded adapters, followed by Core startup.
         """
         handlers = star_handlers_registry.get_handlers_by_module_name(
-            self.metadata.module_path
+            self.metadata.module_path,
+            plugin_package=plugin_package_root(self.metadata),
         )
         platform_hooks = [
             handler
@@ -293,7 +299,10 @@ class InProcessPluginRuntime:
         module_path = metadata.module_path
         assert module_path is not None
         instance = metadata.star_cls
-        handlers = star_handlers_registry.get_handlers_by_module_name(module_path)
+        handlers = star_handlers_registry.get_handlers_by_module_name(
+            module_path,
+            plugin_package=plugin_package_root(metadata),
+        )
         metadata.star_handler_full_names = [
             entry.handler_full_name for entry in handlers
         ]

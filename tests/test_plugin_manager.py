@@ -4063,6 +4063,134 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
         _clear_star_runtime_state()
 
 
+@pytest.mark.asyncio
+async def test_submodule_hook_binds_on_activation_and_unloads_with_plugin(
+    plugin_manager_pm: PluginManager, monkeypatch, resource_preferences
+):
+    """A hook in a plugin submodule must bind, dispatch and unload with its plugin."""
+    _clear_star_runtime_state()
+    plugin_name = "demo_plugin"
+    module_path = f"data.plugins.{plugin_name}.main"
+    submodule_path = f"data.plugins.{plugin_name}.hooks"
+
+    class DemoPlugin:
+        def __init__(self, context):
+            self.context = context
+            self.initialize_count = 0
+            self.unloaded = []
+
+        async def initialize(self):
+            self.initialize_count += 1
+
+    metadata = star_manager_module.StarMetadata(
+        name=plugin_name,
+        author="AstrBot Team",
+        desc="Demo plugin",
+        version="1.0.0",
+        root_dir_name=plugin_name,
+        module_path=module_path,
+        star_cls_type=cast(Any, DemoPlugin),
+        star_cls=None,
+        activated=False,
+    )
+    cast(Any, plugin_manager_pm.context).stars.append(metadata)
+    star_manager_module.star_map[module_path] = metadata
+    star_manager_module.star_registry.append(metadata)
+
+    async def raw_hook_handler(plugin, event):
+        return plugin, event
+
+    raw_hook_handler.__module__ = submodule_path
+    hook_handler = StarHandlerMetadata(
+        event_type=EventType.OnDecoratingResultEvent,
+        handler_full_name=f"{submodule_path}_raw_hook_handler",
+        handler_name="raw_hook_handler",
+        handler_module_path=submodule_path,
+        handler=raw_hook_handler,
+        event_filters=[],
+    )
+    star_manager_module.star_handlers_registry.append(hook_handler)
+
+    async def raw_unload_handler(plugin, unloaded):
+        plugin.unloaded.append(unloaded)
+
+    raw_unload_handler.__module__ = submodule_path
+    unload_handler = StarHandlerMetadata(
+        event_type=EventType.OnPluginUnloadedEvent,
+        handler_full_name=f"{submodule_path}_raw_unload_handler",
+        handler_name="raw_unload_handler",
+        handler_module_path=submodule_path,
+        handler=raw_unload_handler,
+        event_filters=[],
+    )
+    star_manager_module.star_handlers_registry.append(unload_handler)
+
+    await resource_preferences.global_put("inactivated_plugins", [module_path])
+
+    async def mock_import_plugin_with_dependency_recovery(
+        path,
+        module_str,
+        root_dir_name,
+        requirements_path,
+        *,
+        reserved=False,
+    ):
+        del module_str, root_dir_name, requirements_path, reserved
+        assert path == module_path
+        return ModuleType(module_path)
+
+    async def mock_sync_command_configs():
+        return None
+
+    directory = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.py").touch()
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_import_plugin_with_dependency_recovery",
+        mock_import_plugin_with_dependency_recovery,
+    )
+    monkeypatch.setattr(plugin_manager_pm, "_load_plugin_metadata", lambda **_: None)
+    monkeypatch.setattr(
+        star_manager_module,
+        "sync_command_configs",
+        mock_sync_command_configs,
+    )
+
+    try:
+        success, error = await plugin_manager_pm.load(
+            specified_module_path=module_path,
+        )
+        assert success is True
+        assert error is None
+        assert hook_handler.handler is raw_hook_handler
+        assert unload_handler.handler is raw_unload_handler
+        assert metadata.star_cls is None
+
+        await plugin_manager_pm.turn_on_plugin(plugin_name)
+        assert metadata.star_cls.initialize_count == 1
+        assert isinstance(hook_handler.handler, functools.partial)
+        assert hook_handler.handler.func is raw_hook_handler
+        assert hook_handler.handler.args == (metadata.star_cls,)
+        assert await hook_handler.handler("event") == (metadata.star_cls, "event")
+        assert hook_handler in star_manager_module.star_handlers_registry.get_handlers_by_event_type(
+            EventType.OnDecoratingResultEvent
+        )
+        assert isinstance(unload_handler.handler, functools.partial)
+        assert unload_handler.handler.func is raw_unload_handler
+
+        await plugin_manager_pm._terminate_plugin(metadata)
+        assert metadata.star_cls.unloaded == [metadata]
+        await plugin_manager_pm._unbind_plugin(plugin_name, module_path)
+        assert hook_handler not in star_manager_module.star_handlers_registry
+        assert unload_handler not in star_manager_module.star_handlers_registry
+        assert module_path not in star_manager_module.star_map
+    finally:
+        if metadata in cast(Any, plugin_manager_pm.context).stars:
+            cast(Any, plugin_manager_pm.context).stars.remove(metadata)
+        _clear_star_runtime_state()
+
+
 @pytest.mark.parametrize(
     "target", ["chat_message", "chat_workbench", "chat_workbench_with_launcher"]
 )

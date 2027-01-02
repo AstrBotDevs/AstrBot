@@ -12,13 +12,53 @@ from .filter.event_message_type import EventMessageType, EventMessageTypeFilter
 from .filter.permission import PermissionType, PermissionTypeFilter, SenderRoleFilter
 from .filter.platform_adapter_type import PlatformAdapterType, PlatformAdapterTypeFilter
 from .filter.regex import RegexFilter
-from .star import star_map
+from .star import StarMetadata, star_map
 
 if TYPE_CHECKING:
     from .filter.command import CommandFilter
     from .filter.command_group import CommandGroupFilter
 
 T = TypeVar("T", bound="StarHandlerMetadata")
+
+
+def plugin_package_root(plugin: StarMetadata) -> str | None:
+    """The module subtree a plugin owns, derived from its root directory.
+
+    ``module_path`` points at the entry module (``...my_plugin.main``), but a
+    plugin may define hooks in sibling modules (``...my_plugin.hooks``), so
+    matching needs the package root (``...my_plugin``).
+    """
+    root_dir_name = getattr(plugin, "root_dir_name", None)
+    if not root_dir_name:
+        return None
+    base = (
+        "astrbot.builtin_stars."
+        if getattr(plugin, "reserved", False)
+        else "data.plugins."
+    )
+    return base + root_dir_name
+
+
+def plugin_for_handler_module(
+    module_path: str | None,
+    plugin_map: dict[str, StarMetadata] | None = None,
+) -> StarMetadata | None:
+    """Resolve the plugin a handler module belongs to.
+
+    ``star_map`` is keyed by entry module, so a helper-module handler misses
+    the exact lookup; fall back to matching the plugin's package root.
+    """
+    if not module_path:
+        return None
+    mapping = star_map if plugin_map is None else plugin_map
+    plugin = mapping.get(module_path)
+    if plugin is not None:
+        return plugin
+    for plugin in mapping.values():
+        root = plugin_package_root(plugin)
+        if root and (module_path == root or module_path.startswith(root + ".")):
+            return plugin
+    return None
 
 
 class StarHandlerRegistry(Generic[T]):
@@ -187,12 +227,12 @@ class StarHandlerRegistry(Generic[T]):
                 continue
             # 过滤启用状态
             if only_activated:
-                plugin = star_map.get(handler.handler_module_path)
+                plugin = plugin_for_handler_module(handler.handler_module_path)
                 if not (plugin and plugin.activated) or plugin.startup_state:
                     continue
             # 过滤插件白名单
             if allowed is not None:
-                plugin = star_map.get(handler.handler_module_path)
+                plugin = plugin_for_handler_module(handler.handler_module_path)
                 if not plugin:
                     continue
                 if (
@@ -216,11 +256,21 @@ class StarHandlerRegistry(Generic[T]):
     def get_handlers_by_module_name(
         self,
         module_name: str,
+        plugin_package: str | None = None,
     ) -> list[StarHandlerMetadata]:
+        # A plugin's hooks can live in helper modules beside or below its
+        # entry module; an exact match misses those, leaving them unbound at
+        # load and leaked at unload. The caller that knows the plugin's root
+        # directory passes the package root so sibling modules match too.
+        prefixes = [module_name + "."]
+        if plugin_package and plugin_package != module_name:
+            prefixes.append(plugin_package + ".")
         return [
             handler
             for handler in self._handlers
             if handler.handler_module_path == module_name
+            or handler.handler_module_path == plugin_package
+            or any(handler.handler_module_path.startswith(p) for p in prefixes)
         ]
 
     def clear(self) -> None:

@@ -8,7 +8,12 @@ from functools import partial
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.log import log_context
-from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
+from astrbot.core.star.star_handler import (
+    EventType,
+    plugin_for_handler_module,
+    star_handlers_registry,
+    star_map,
+)
 from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.webhook_utils import (
     WebhookConfig,
@@ -281,11 +286,14 @@ class PlatformManager:
         )
         for handler in handlers:
             try:
-                plugin = star_map[handler.handler_module_path]
-                logger.info(
-                    f"hook(on_platform_loaded) -> {plugin.name} - {handler.handler_name}",
+                plugin = plugin_for_handler_module(
+                    handler.handler_module_path, star_map
                 )
-                with plugin_scope(plugin.plugin_id):
+                plugin_name = plugin.name if plugin else handler.handler_module_path
+                logger.info(
+                    f"hook(on_platform_loaded) -> {plugin_name} - {handler.handler_name}",
+                )
+                with plugin_scope(plugin.plugin_id if plugin else None):
                     await handler.handler()
             except Exception:
                 logger.error(traceback.format_exc())

@@ -547,15 +547,20 @@ async def test_native_tool_selection_preserves_guards_and_scope_restrictions(
     env = environment
     tools = [
         FunctionTool(name=name, description=name, parameters={})
-        for name in ("allowed", "blocked", "inactive")
+        for name in ("allowed", "blocked", "blocked_submodule", "inactive")
     ]
     tools[1].handler_module_path = "plugins.blocked"
-    tools[2].active = False
+    tools[2].handler_module_path = "data.plugins.blocked.tools"
+    tools[3].active = False
     env.manager.func_list.extend(tools)
     env.event.plugins_name = []
     monkeypatch.setattr(
         "astrbot.core.astr_agent_runtime.subagents.native.star_map",
-        {"plugins.blocked": SimpleNamespace(name="blocked", reserved=False)},
+        {
+            "plugins.blocked": SimpleNamespace(
+                name="blocked", reserved=False, root_dir_name="blocked"
+            )
+        },
     )
     selected = await env.save_agent("expert", tools=None)
     env.root.delegable_tools = ToolSet(tools)

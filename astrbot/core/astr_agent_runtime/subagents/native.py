@@ -43,6 +43,7 @@ from astrbot.core.provider import Provider
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.resource_settings import resolve_tools, tool_ref
 from astrbot.core.star.star import star_map
+from astrbot.core.star.star_handler import plugin_for_handler_module
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.image_ref_utils import normalize_external_image_url
 
@@ -358,7 +359,9 @@ async def run_native_child(
         if live_tool is not None and not getattr(live_tool, "active", True):
             continue
         metadata = (
-            star_map.get(tool.handler_module_path) if tool.handler_module_path else None
+            plugin_for_handler_module(tool.handler_module_path, star_map)
+            if tool.handler_module_path
+            else None
         )
         allowed = caller.event.plugins_name
         if (

@@ -93,7 +93,12 @@ from .star import (
     star_map,
     star_registry,
 )
-from .star_handler import EventType, star_handlers_registry
+from .star_handler import (
+    EventType,
+    plugin_for_handler_module,
+    plugin_package_root,
+    star_handlers_registry,
+)
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
 if TYPE_CHECKING:
@@ -2190,7 +2195,7 @@ class PluginManager:
             for tool in iter_concrete_llm_tools(func_tool):
                 if path and not is_plugin_llm_tool(tool, path):
                     continue
-                owner = star_map.get(tool.handler_module_path)
+                owner = plugin_for_handler_module(tool.handler_module_path, star_map)
                 scoped = settings.get(tool_ref(tool).key, {})
                 if owner is not None and (
                     not owner.activated or (not path and owner.startup_state)
@@ -2352,7 +2357,8 @@ class PluginManager:
         """
         names = []
         for handler in star_handlers_registry.get_handlers_by_module_name(
-            metadata.module_path
+            metadata.module_path,
+            plugin_package=plugin_package_root(metadata),
         ):
             names.append(handler.handler_full_name)
             override = alter_cmd.get(metadata.name, {}).get(handler.handler_name, {})
@@ -2484,7 +2490,7 @@ class PluginManager:
             metadata: Installation whose lifecycle changed.
         """
         for handler in star_handlers_registry.get_handlers_by_event_type(event_type):
-            owner = star_map.get(handler.handler_module_path)
+            owner = plugin_for_handler_module(handler.handler_module_path, star_map)
             try:
                 call = PluginInvocation(
                     owner.plugin_id if owner else None, handler.handler_name, owner

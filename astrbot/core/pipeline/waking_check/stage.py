@@ -19,7 +19,11 @@ from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.permission import PermissionTypeFilter
 from astrbot.core.star.filter.ui_action import UIActionFilter
 from astrbot.core.star.star import star_map
-from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.core.star.star_handler import (
+    EventType,
+    plugin_for_handler_module,
+    star_handlers_registry,
+)
 from astrbot.core.utils.session_waiter import FILTERS, USER_SESSIONS
 
 from ..context import PipelineContext
@@ -214,7 +218,7 @@ class WakingCheckStage(Stage):
             EventType.AdapterMessageEvent,
             plugins_name=event.plugins_name,
         ):
-            plugin = star_map.get(handler.handler_module_path)
+            plugin = plugin_for_handler_module(handler.handler_module_path, star_map)
             ui_interaction = event.get_ui_interaction()
             if isinstance(ui_interaction, UIInteraction) and (
                 handler.handler_module_path != event.get_extra("ui_plugin_module")
@@ -260,7 +264,9 @@ class WakingCheckStage(Stage):
                             translate(
                                 "plugin_filter_error",
                                 get_config_locale(effective_config),
-                                plugin=star_map[handler.handler_module_path].name,
+                                plugin=plugin.name
+                                if plugin
+                                else handler.handler_module_path,
                                 detail=str(e),
                             ),
                         )
@@ -286,7 +292,7 @@ class WakingCheckStage(Stage):
                         )
                     logger.info(
                         f"User ID {event.get_sender_id()} lacks permission to trigger "
-                        f"{star_map[handler.handler_module_path].name}.",
+                        f"{plugin.name if plugin else handler.handler_module_path}.",
                     )
                     event.stop_event()
                     if event.is_wake:

@@ -12,6 +12,7 @@ from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import (
     EventType,
     StarHandlerMetadata,
+    plugin_for_handler_module,
     star_handlers_registry,
 )
 from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_id_for_callback
@@ -124,7 +125,7 @@ async def call_event_hook(
         context_observer("unknown")
     try:
         for handler in handlers:
-            plugin = star_map.get(handler.handler_module_path)
+            plugin = plugin_for_handler_module(handler.handler_module_path, star_map)
             plugin_name = plugin.name if plugin else handler.handler_module_path
             plugin_display_name = plugin.display_name if plugin else None
             handler_category = (

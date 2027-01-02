@@ -14,7 +14,11 @@ from astrbot.core.pipeline.content_safety_check.stage import ContentSafetyCheckS
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.star.star import star_map
-from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.core.star.star_handler import (
+    EventType,
+    plugin_for_handler_module,
+    star_handlers_registry,
+)
 from astrbot.core.utils.media_utils import resolve_image_ref_to_base64_data
 from astrbot.core.utils.plugin_scope import PluginInvocation
 
@@ -208,24 +212,29 @@ class ResultDecorateStage(Stage):
             plugins_name=event.plugins_name,
         )
         for handler in handlers:
+            owner = plugin_for_handler_module(handler.handler_module_path, star_map)
+            plugin_name = owner.name if owner else handler.handler_module_path
             try:
                 logger.debug(
-                    f"hook(on_decorating_result) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
+                    f"hook(on_decorating_result) -> {plugin_name} - {handler.handler_name}",
                 )
                 if is_stream:
                     logger.warning(
                         "Plugins that depend on the pre-send event hook may not work "
                         "correctly when streaming output is enabled.",
                     )
-                owner = star_map[handler.handler_module_path]
-                call = PluginInvocation(owner.plugin_id, handler.handler_name, owner)
+                call = PluginInvocation(
+                    owner.plugin_id if owner else None,
+                    handler.handler_name,
+                    owner,
+                )
                 with call, call.scope():
                     await handler.handler(event)
 
                 if (result := event.get_result()) is None or not result.chain:
                     logger.debug(
                         "hook(on_decorating_result) -> "
-                        f"{star_map[handler.handler_module_path].name} - "
+                        f"{plugin_name} - "
                         f"{handler.handler_name} cleared the message result.",
                     )
             except BaseException:
@@ -233,7 +242,7 @@ class ResultDecorateStage(Stage):
 
             if event.is_stopped():
                 logger.info(
-                    f"{star_map[handler.handler_module_path].name} - "
+                    f"{plugin_name} - "
                     f"{handler.handler_name} stopped event propagation.",
                 )
                 return
