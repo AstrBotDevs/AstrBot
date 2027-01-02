@@ -24,15 +24,24 @@ async def test_builtin_media_is_prepared_without_sending(kind, monkeypatch, tmp_
         send=AsyncMock(),
         get_platform_name=lambda: "webchat",
     )
-    output_turn = SimpleNamespace(
-        done=False, emit=MagicMock()
-    )
+    output_turn = SimpleNamespace(done=False, emit=MagicMock())
+    settings = {
+        "computer_use_runtime": "sandbox",
+        "computer_use_local_permissions": {
+            "admin": {
+                "workspace_access": "read_write",
+                "allow_sandbox_execution": True,
+            }
+        },
+    }
     context = ContextWrapper(
         context=SimpleNamespace(
             event=event,
             send_to_user=False,
             _output_chat=ActiveChat(output_turn, event, False),
-            context=SimpleNamespace(get_config=lambda **kwargs: {}),
+            context=SimpleNamespace(
+                get_config=lambda **kwargs: {"provider_settings": settings}
+            ),
         )
     )
 

@@ -1,11 +1,26 @@
-"""Core-owned task authorization, persistent workspaces and execution sessions."""
+"""Core-owned task authorization, persistent workspaces and execution sessions.
+
+A registered runtime reads its admitted turn's ``turn.context``. For scheduled
+work, Core dispatches an opaque source and keeps the dispatch open until the
+job completes. The runtime can then open a new context without a message::
+
+    async with runtime.services.open_context(source) as ctx:
+        report = await ctx.workspace.read("report.csv")
+        output = await ctx.computer.fs.read("result.csv")
+
+The first path always belongs to the persistent UMO workspace. The second
+belongs to the selected environment, which may have its own filesystem.
+A Core job uses ``execution_services.dispatch(None, umo, permissions, ...)``
+and ``execution_services.open_context(source)``. Only the trusted dispatcher
+chooses a principal, origin and authorization ceiling.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -170,11 +185,17 @@ class ComputerService:
                     retiring.append((previous, origin))
             if closing is not None:
                 retiring.extend(key for key in self._owners if key[0] == closing)
+            # Revoke every changed origin before the first potentially slow cleanup.
+            releases = []
             for key in set(retiring):
                 if self._owners.pop(key, None) is not None:
                     session_id = computer_client.session_key(*key)
                     self._instances[session_id] = uuid4().hex
-                    await computer_client.release_session(session_id, discard=True)
+                    releases.append(
+                        computer_client.release_session(session_id, discard=True)
+                    )
+            if releases:
+                await asyncio.gather(*releases)
 
     async def owner(self, runtime: str, umo: str) -> Callable[[], bool]:
         """Track the effective primary separately from a temporary delegate."""
@@ -258,22 +279,23 @@ class ComputerService:
                 )
                 validate()
                 bound = await bind_workspace(provider)
-                if bound.binding is None:
+                binding = bound.binding
+                if binding is None:
                     raise PermissionError("Missing sandbox binding.")
-                bound.binding.validate = validate
+                binding.validate = validate
 
                 def search() -> None:
                     validate()
                     latest, user = grant.current()
-                    if not bound.binding.supports("native_search") and not (
-                        bound.binding.supports("shell")
+                    if not binding.supports("native_search") and not (
+                        binding.supports("shell")
                         and sandbox_execution(latest, user.role)
                     ):
                         raise PermissionError(
                             "Search requires native search or permitted Shell access."
                         )
 
-                bound.binding.validate_search = search
+                binding.validate_search = search
                 return bound
 
             policy = (execution_policy if executing else configured_local_policy)(
@@ -423,7 +445,9 @@ class ExecutionServices:
         self._sources: dict[TaskSource, _Grant] = {}
         self._closed = False
 
-    def open_context(self, source: TaskSource):
+    def open_context(
+        self, source: TaskSource
+    ) -> AbstractAsyncContextManager[ExecutionContext]:
         """Open a Core-issued task directly, including jobs without an agent runtime."""
         grant = self._sources.get(source)
         if grant is None:

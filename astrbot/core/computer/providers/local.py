@@ -480,9 +480,6 @@ class LocalShellComponent(HostComponent, ShellComponent):
                 session
                 for session in self._sessions.values()
                 if session.owner_id == owner_id
-                and session.retirement is None
-                and session.permission_check is not None
-                and session.permission_check()
                 and (
                     requester_is_admin
                     or (
@@ -490,6 +487,9 @@ class LocalShellComponent(HostComponent, ShellComponent):
                         and session.creator_id == requester_id
                     )
                 )
+                and session.retirement is None
+                and session.permission_check is not None
+                and session.permission_check()
             ]
 
         items = []
@@ -825,7 +825,7 @@ class LocalShellComponent(HostComponent, ShellComponent):
                 if (owner_id is None or session.owner_id == owner_id)
                 and (
                     not invalid_only
-                    or getattr(session, "permission_check", None) is None
+                    or session.permission_check is None
                     or not session.permission_check()
                 )
             ]
@@ -886,7 +886,7 @@ class LocalShellComponent(HostComponent, ShellComponent):
             )
         if (
             session.retirement is not None
-            or getattr(session, "permission_check", None) is None
+            or session.permission_check is None
             or not session.permission_check()
         ):
             await self.retire_invalid_sessions()
@@ -999,7 +999,6 @@ class LocalPythonComponent(HostComponent, PythonComponent):
         self,
         code: str,
         kernel_id: str | None = None,
-        launch_check: Callable[[], bool] | None = None,
         timeout: int = 30,
         silent: bool = False,
         cwd: str | None = None,
@@ -1008,6 +1007,8 @@ class LocalPythonComponent(HostComponent, PythonComponent):
         filesystem_scope: str = "workspace",
         readable_roots: tuple[Path, ...] = (),
         writable_roots: tuple[Path, ...] = (),
+        *,
+        launch_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Execute Python locally, optionally inside the platform sandbox.
 
@@ -1128,6 +1129,8 @@ class LocalExecution:
             "allow_network": policy.allow_network,
             "filesystem_scope": policy.filesystem_scope,
         }
+        if access.launch_check is not None:
+            options["launch_check"] = access.launch_check
         if policy.filesystem_scope == "workspace":
             options["readable_roots"] = read_allowed_roots(root, access.plugin_skills)
             options["writable_roots"] = write_allowed_roots(
@@ -1154,7 +1157,6 @@ class LocalExecution:
             creator_id=access.creator_id,
             creator_is_admin=access.creator_is_admin,
             permission_check=access.permission_check,
-            launch_check=access.launch_check,
             command_mode=access.policy.shell_command_mode,
             commands=access.policy.shell_commands,
             env=dict(env or {}),
@@ -1173,11 +1175,6 @@ class LocalExecution:
             if self.access.policy.requires_sandbox
             else timeout,
             silent=silent,
-            **(
-                {"launch_check": self.access.launch_check}
-                if self.access.launch_check
-                else {}
-            ),
             **self._options(),
         )
 

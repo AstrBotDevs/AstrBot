@@ -126,8 +126,8 @@ def check_local_file_permission(
         return (
             "error: Permission denied. Local computer tools are disabled for this "
             "user role. Enable Local computer access for this role in AstrBot "
-            "WebUI -> Config -> AI -> Capabilities -> Agent Computer Use -> "
-            "Local Permission Policies."
+            "WebUI -> Config -> AI -> Common Settings -> Agent Computer Use -> "
+            "Workspace and execution permissions."
         )
     return None
 
@@ -180,8 +180,8 @@ def check_local_execution_permission(
             return policy, check_local_file_permission(context)
         role = "admin" if get_agent_permissions(context).role == "admin" else "member"
         policy_location = (
-            "AstrBot WebUI -> Config -> AI -> Capabilities -> "
-            "Agent Computer Use -> Local Permission Policies"
+            "AstrBot WebUI -> Config -> AI -> Common Settings -> "
+            "Agent Computer Use -> Workspace and execution permissions"
         )
         instructions = (
             "Ask an AstrBot administrator to enable "

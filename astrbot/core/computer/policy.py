@@ -162,8 +162,8 @@ def execution_policy(
                     f"1. Keep the configured restrictions: {recovery}\n"
                     "2. Allow execution without Local isolation: "
                     f"{' and '.join(permission_changes)} for this role in AstrBot "
-                    "WebUI -> Config -> AI -> Capabilities -> Agent Computer Use -> "
-                    "Local Permission Policies. (Warning: this permits code execution "
+                    "WebUI -> Config -> AI -> Common Settings -> Agent Computer Use -> "
+                    "Workspace and execution permissions. (Warning: this permits code execution "
                     "with access to the entire environment and network, without isolation)."
                 ),
             )

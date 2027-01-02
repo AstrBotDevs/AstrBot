@@ -38,7 +38,7 @@ def normalize_umo_for_workspace(umo: str) -> str:
             umo,
         )
         and not re.search(
-            r"_(?:FriendMessage|GroupMessage|OtherMessage|friend|group)_",
+            r"_(?:FriendMessage|GroupMessage|OtherMessage|friend|group)(?:_|$)",
             umo.split(":", 1)[0],
         )
         and not umo.startswith("webchat:FriendMessage:webchat_")

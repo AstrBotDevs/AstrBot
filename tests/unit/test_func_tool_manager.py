@@ -398,7 +398,7 @@ async def test_local_member_shell_is_denied_without_supported_sandbox(monkeypatc
     assert "Shell execution was blocked" in result
     assert "1. Keep the configured restrictions:" in result
     assert "2. Allow execution without Local isolation:" in result
-    assert "Local Permission Policies" in result
+    assert "Workspace and execution permissions" in result
     assert "Do not bypass" not in result
 
 
@@ -599,6 +599,27 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
         operation.assert_not_awaited()
 
 
+@pytest.fixture
+def sandbox_shell_context():
+    settings = {
+        "computer_use_runtime": "sandbox",
+        "computer_use_local_permissions": {
+            "admin": {
+                "workspace_access": "read_write",
+                "allow_sandbox_execution": True,
+            }
+        },
+    }
+    return SimpleNamespace(
+        context=SimpleNamespace(
+            context=SimpleNamespace(
+                get_config=lambda umo: {"provider_settings": settings}
+            ),
+            event=SimpleNamespace(unified_msg_origin="umo", role="admin"),
+        )
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("command", "background"),
@@ -617,7 +638,7 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
     ],
 )
 async def test_execute_shell_handles_detached_background_commands(
-    monkeypatch, command, background
+    monkeypatch, command, background, sandbox_shell_context
 ):
 
     calls = []
@@ -633,21 +654,6 @@ async def test_execute_shell_handles_detached_background_commands(
         capabilities = ("shell",)
         shell = FakeShell()
 
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
@@ -656,15 +662,16 @@ async def test_execute_shell_handles_detached_background_commands(
     call_kwargs = {"command": command}
     if background is not None:
         call_kwargs["background"] = background
-    result = await ExecuteShellTool().call(FakeWrapper(), **call_kwargs)
+    result = await ExecuteShellTool().call(sandbox_shell_context, **call_kwargs)
 
     assert json.loads(result)["success"] is True
     assert calls == [{"command": command, "background": False}]
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
-
+async def test_execute_shell_uses_fresh_default_env_per_call(
+    monkeypatch, sandbox_shell_context
+):
     calls = []
 
     class FakeShell:
@@ -678,21 +685,6 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
     class FakeBooter:
         capabilities = ("shell",)
         shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
 
     async def fake_get_booter(context, session_id):
         return FakeBooter()
@@ -700,8 +692,8 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
     monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     tool = ExecuteShellTool()
 
-    await tool.call(FakeWrapper(), command="first")
-    await tool.call(FakeWrapper(), command="second")
+    await tool.call(sandbox_shell_context, command="first")
+    await tool.call(sandbox_shell_context, command="second")
 
     assert calls[0] is not calls[1]
     assert calls[0]["MUTATED_BY_FAKE_SHELL"] == "first"
@@ -709,8 +701,9 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
-
+async def test_execute_shell_copies_user_env_before_execution(
+    monkeypatch, sandbox_shell_context
+):
     calls = []
 
     class FakeShell:
@@ -725,28 +718,15 @@ async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
         capabilities = ("shell",)
         shell = FakeShell()
 
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
     monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     original_env = {"FOO": "bar"}
 
-    await ExecuteShellTool().call(FakeWrapper(), command="first", env=original_env)
+    await ExecuteShellTool().call(
+        sandbox_shell_context, command="first", env=original_env
+    )
 
     assert original_env == {"FOO": "bar"}
     assert calls == [{"FOO": "bar", "MUTATED_BY_FAKE_SHELL": "first"}]
@@ -773,8 +753,9 @@ def test_is_self_detached_command_handles_quotes_and_comments(command, expected)
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_reports_blank_exception_type(monkeypatch):
-
+async def test_execute_shell_reports_blank_exception_type(
+    monkeypatch, sandbox_shell_context
+):
     class BlankError(Exception):
         def __str__(self):
             return ""
@@ -789,27 +770,12 @@ async def test_execute_shell_reports_blank_exception_type(monkeypatch):
         capabilities = ("shell",)
         shell = FakeShell()
 
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
-
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
     monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
 
-    result = await ExecuteShellTool().call(FakeWrapper(), command="firefox")
+    result = await ExecuteShellTool().call(sandbox_shell_context, command="firefox")
 
     assert result == "Error executing command: BlankError"
 

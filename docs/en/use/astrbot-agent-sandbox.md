@@ -2,14 +2,14 @@
 
 ## What is this?
 
-AstrBot's built-in AI lets the Agent access a computer environment by executing code, reading and writing files, and performing other operations. In AstrBot, this feature is called **Agent Computer Use**.
+AstrBot provides persistent workspace files and an optional execution environment to Core tasks and registered agent runtimes. The built-in agent uses both services. Other runtimes choose which services to use. Switching runtimes keeps the workspace files and gives each runtime its own execution session.
 
 Agent Computer Use currently supports two runtime environments:
 
 - **Local environment**: AstrBot Agent executes code and file operations **directly in the environment running AstrBot**, accessing its files and commands. Using `Seatbelt` on macOS or `bubblewrap (bwrap)` on Linux, AstrBot can provide **restricted file access and code execution**, limiting file access scope and network permissions for different bot users to improve the security of the local environment.
 - **Third-party sandbox environment**: AstrBot Agent executes code and file operations in a **separate environment**, avoiding direct access to files and commands on the host or inside the AstrBot container. This separation can provide stronger isolation, with file access, networking, and isolation between users depending on the sandbox's capabilities and configuration. Third-party sandboxes usually require additional deployment and configuration, as well as more computing resources.
 
-Open **Config → AI → Capabilities → Agent Computer Use** and set **Computer Use Runtime** to **Local machine** or **Third-party sandbox**.
+Open **Config → AI → Common Settings → Agent Computer Use** and set **Computer Use Runtime** to **Local machine** or **Third-party sandbox**.
 
 For Local machine, AstrBot attempts to enable isolation in its runtime environment. Availability depends on the operating system, kernel, account permissions, and system security policies. See [Local environment](#local-environment) below.
 
@@ -17,7 +17,7 @@ For Third-party sandbox, also select a **Sandbox Driver** and configure its endp
 
 ## Workspace and execution permissions
 
-Open **Config → AI → Capabilities → Agent Computer Use → Workspace and execution permissions**. Set the persistent workspace separately for members and administrators. A workspace belongs to a message origin (UMO), which can represent a private chat or a group. WebChat projects keep their configured shared or custom folders.
+Open **Config → AI → Common Settings → Agent Computer Use → Workspace and execution permissions**. Set the persistent workspace separately for members and administrators. A workspace belongs to a message origin (UMO), which can represent a private chat or a group. WebChat projects keep their configured shared or custom folders.
 
 | Persistent workspace | Tools on the persistent directory | Can run code |
 | --- | --- | --- |
@@ -31,20 +31,20 @@ Upgrading preserves previous Local file limits. Profiles with no environment or 
 
 Lowering access blocks new operations, including further input to running commands. Existing jobs may continue writing until they finish or time out. A new conversation keeps the same execution session for the same runtime and UMO. Switching the primary agent runtime retires its old session and may interrupt jobs. Files remain in the workspace. Legacy Shipyard cannot confirm that remote processes stopped.
 
+For origins that cannot be mapped unambiguously to an old directory, AstrBot uses a new directory with a digest of the full UMO. Existing files stay in their old location. Verify ownership before moving them.
+
 ## Local environment {#local-environment}
 
-Open **Config → AI → Capabilities → Agent Computer Use** and set **Computer Use Runtime** to **Local machine** (`local`).
+Open **Config → AI → Common Settings → Agent Computer Use** and set **Computer Use Runtime** to **Local machine** (`local`).
 
 AstrBot gives the Agent a set of tools, including Shell, Python, and filesystem tools, to access the local environment.
 
 > [!NOTE]
 > If AstrBot runs in Docker, the local environment is the Linux environment inside the AstrBot container, rather than the Docker host. File and network access remain subject to the container's configuration.
 
-Permissions are configured separately for members and administrators in the matrix shown below.
+In **Workspace and execution permissions**, select the role, set **Persistent workspace** to **Read and write**, then choose **Workspace** under **File access scope** to limit local access. Leave code execution off if the role only needs files.
 
-![Local permission policy matrix](./images/config-local-permissions-en.jpg)
-
-Enabling **Execute code** gives the Agent the `astrbot_execute_shell` and `astrbot_execute_python` tools to execute Shell commands and Python code in the local environment.
+Enabling **Allow code execution** gives the Agent the `astrbot_execute_shell` and `astrbot_execute_python` tools to execute Shell commands and Python code in the local environment.
 
 Under **Shell commands**, select **Blocklist** or **Allowlist** for each role, click **Edit**, then confirm and save the profile. The lists are stored separately. The default blocklist matches text patterns without regard to case. An empty blocklist blocks nothing. The allowlist requires an exact, case-sensitive match of the entire command line. An empty allowlist blocks everything. Select **Unrestricted** to turn off filtering.
 
@@ -59,8 +59,8 @@ Enabling **Allow network during execution** permits network access during Shell/
 
 **File access scope** has three options: **Disabled**, **Workspace**, and **Entire environment**:
 
-- **Disabled**: The Agent cannot access files through local Computer Use tools; filesystem tools are unavailable.
-- **Workspace**: Filesystem tools are limited to the current user session's workspace (identified by UMO) and the following directories:
+- **Disabled**: The Agent can only use the persistent workspace as authorized above. Local code execution is disabled.
+- **Workspace**: Filesystem tools are limited to the following directories. Read-only workspace access blocks writes in all of them.
   - Workspace directory, under `data/workspaces/<normalized_umo>/`: **read/write**. ChatUI projects can also use a shared project workspace or a custom workspace.
   - AstrBot temporary directory, `data/temp/`: **read/write**.
   - Tool temporary directory, `<system temporary directory>/.astrbot/`: **read/write**.
@@ -93,7 +93,7 @@ Both roles start with persistent workspace access off. The file access scope tak
 
 The permission matrix applies these dependencies:
 
-- When **Execute code** is unchecked, **Allow network during execution** cannot be checked, because **network permissions only apply during code execution**.
+- When **Allow code execution** is unchecked, **Allow network during execution** cannot be checked, because **network permissions only apply during code execution**.
 - When **File access scope** is **Disabled**, neither execution nor networking can be enabled, because **code execution and network access require file access**.
 
 Saving configuration succeeds even when Local isolation is unavailable, including selecting **Yes** for computer access on the Overview page. Tools check isolation availability when resolving access. If bubblewrap is missing, the startup probe fails (including timeout or container restrictions), or isolation is unsupported, **execution policies that require isolation fail closed for both members and administrators**:
@@ -112,8 +112,6 @@ error: Local isolation unavailable. Shell execution was blocked. The saved execu
 ```
 
 The same rule applies to administrators and members. Role defaults apply only when a role has no saved policy; they never replace an incompatible saved policy.
-
-![Restricted administrator execution disabled after an isolation probe failure](./images/config-local-permissions-isolation-unavailable-en.jpg)
 
 ### macOS users {#local-macos}
 
@@ -192,16 +190,12 @@ Installing bwrap is only one part of the setup. Enabling local isolation inside 
 
 Windows 10/11, including Home editions, supports local isolation for file access and code execution.
 
-1. Open **Config → AI → Capabilities → Agent Computer Use** and set **Computer Use Runtime** to **Local machine**.
-2. Under **Workspace and execution permissions**, select **Workspace** for the role that needs computer access.
+1. Open **Config → AI → Common Settings → Agent Computer Use** and set **Computer Use Runtime** to **Local machine**.
+2. Under **Workspace and execution permissions**, choose **Read and write** under **Persistent workspace** and **Workspace** under **File access scope** for the role that needs to run code.
 3. Check **Allow code execution** to let that role run code. Check **Allow execution network access** if the code needs network access. Leave execution unchecked if only file access is needed.
 4. Save the configuration and restart AstrBot. If Windows asks for permission during startup, select **Yes** to complete setup. Later startups usually need no further confirmation.
 
-![Windows workspace with networking disabled](/windows-sandbox/workspace-en.jpg)
-
 Select **Entire environment** to access files outside the workspace with the AstrBot account’s permissions. Execution networking is always enabled in this scope. Select **Workspace** to control execution network access.
-
-![Windows entire-environment networking explanation](/windows-sandbox/network-en.png)
 
 If you see a sandbox setup message or an **Inactive** badge, select the badge or expand **View diagnostic details** to see the cause. If you previously declined the Windows permission prompt, restart AstrBot and approve it to complete setup.
 
@@ -224,10 +218,11 @@ Third-party sandboxes are an optional AstrBot capability. They let the Agent exe
 
 ### Enabling the Sandbox Environment {#enabling-the-sandbox-environment}
 
-1. Open **Config → AI → Capabilities → Agent Computer Use** and set **Computer Use Runtime** to **Third-party sandbox** (`sandbox`).
+1. Open **Config → AI → Common Settings → Agent Computer Use** and set **Computer Use Runtime** to **Third-party sandbox** (`sandbox`).
 2. Choose **Shipyard Neo**, **Shipyard**, or **CUA** as the sandbox driver.
 3. **Deploy the service using the corresponding instructions below**, then configure its endpoint, token, or image settings.
-4. Click **Save** in the bottom-right corner of the page, then test whether the environment works.
+4. To enable execution, choose **Read and write** for the role under **Persistent workspace**, then check **Allow code execution**. Check **Require Admin Permission for Sandbox** before granting access to members.
+5. Click **Save** in the bottom-right corner of the page, then test whether the environment works.
 
 ### Performance Requirements {#performance-requirements}
 
@@ -578,7 +573,7 @@ See the [CUA documentation](https://cua.ai/docs) for host requirements, supporte
 
 #### Configure CUA in AstrBot
 
-Open **Config → AI → Capabilities → Agent Computer Use**, then set:
+Open **Config → AI → Common Settings → Agent Computer Use**, then set:
 
 - **Computer Use Runtime**: `sandbox` (Third-party sandbox).
 - **Sandbox Driver**: `CUA`.

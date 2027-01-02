@@ -255,7 +255,7 @@ async def test_none_scope_denies_all_local_tools_before_accessing_resources(
     result = await tool().call(context, **kwargs)
 
     assert "Permission denied" in result
-    assert "Local Permission Policies" in result
+    assert "Workspace and execution permissions" in result
     booter.assert_not_called()
     local_booter.assert_not_called()
     workspace.assert_not_called()
@@ -296,8 +296,8 @@ def test_local_permission_policy_denies_disabled_execution():
     assert error is not None
     assert "disabled by the Local permission policy" in error
     assert "user role (member)" in error
-    assert "WebUI -> Config -> AI -> Capabilities" in error
-    assert "Local Permission Policies" in error
+    assert "WebUI -> Config -> AI -> Common Settings" in error
+    assert "Workspace and execution permissions" in error
 
 
 @pytest.mark.asyncio
@@ -341,7 +341,7 @@ async def test_member_denial_offers_only_available_administrator_access(
     assert "disabled by the Local permission policy" in result
     assert "Ask an AstrBot administrator" in result
     assert "Execute code" in result
-    assert "Local Permission Policies" in result
+    assert "Workspace and execution permissions" in result
     assert ("Administrator IDs" in result) == admin_can_execute
     assert ("user-1" in result) == admin_can_execute
     assert context.context.event.role == "member"
@@ -489,7 +489,7 @@ async def test_isolation_failure_is_explained_to_llm_before_starting_tools(
         "and network, without isolation)."
     ) in result
     assert "Only an administrator should explicitly authorize this broader access" not in result
-    assert "Local Permission Policies" in result
+    assert "Workspace and execution permissions" in result
     assert ("Install bubblewrap" in result) == (
         status["status"] == "missing" and status["backend"] == "bubblewrap"
     )

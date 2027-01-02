@@ -116,13 +116,12 @@ After restart, AstrBot will reload or download WebUI files that match the curren
 
 ### How to Let AstrBot Control My Mac / Windows / Linux Computer?
 
-1. In the AstrBot WebUI, open `Config`, select the profile used by your bot, and go to `AI → Capabilities → Agent Computer Use`. Set `Computer Use Runtime` to `local`. This section requires the built-in AstrBot AI runner.
+1. In the AstrBot WebUI, open `Config`, select the profile used by your bot, and go to `AI → Common Settings → Agent Computer Use`. Set `Computer Use Runtime` to `local`. Grant the role read and write access to the workspace and enable code execution.
 2. In the same profile, go to `Access Control → Administrators → Administrator IDs` and add your user ID (available through the `/sid` command).
 3. Click `Save Configuration` in the bottom-right corner.
 
 > [!TIP]
-> For security reasons, when runtime environment is set to `local`, AstrBot only allows AstrBot administrators to use computer capabilities by default.
-> You can select `sandbox` for the runtime environment, which allows all users to use computer capabilities (in an isolated sandbox). For more details, see [AstrBot Sandbox Environment](./use/astrbot-agent-sandbox.md)
+> New profiles start with execution disabled for both roles. Only add yourself as an administrator if you intend to use that role. [Sandbox execution](./use/astrbot-agent-sandbox.md) also requires a separate grant and may be restricted to administrators.
 
 ### Where Is the `data` Directory for AstrBot Installed via the Desktop Client?
 
