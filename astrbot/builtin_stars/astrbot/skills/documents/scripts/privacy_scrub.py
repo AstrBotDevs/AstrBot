@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 from xml.etree import ElementTree
 
 from docx import Document
+from lxml import etree
 
 _CP = "{http://schemas.openxmlformats.org/package/2006/metadata/core-properties}"
 _DC = "{http://purl.org/dc/elements/1.1/}"
@@ -29,18 +30,34 @@ def _scrub_xml(name: str, content: bytes) -> bytes:
     Returns:
         Scrubbed XML bytes.
     """
-    root = ElementTree.fromstring(content)
+    if name.startswith("customXml/"):
+        # Embedded data may use namespaces that are not URIs, which lxml rejects.
+        return ElementTree.tostring(
+            ElementTree.fromstring(content), encoding="utf-8", xml_declaration=True
+        )
+    # ElementTree would rename the prefixes. Word rejects a part whose
+    # mc:Ignorable attribute names a prefix that is no longer declared.
+    # Comments and processing instructions can hold names, so drop them.
+    parser = etree.XMLParser(
+        remove_comments=True,
+        remove_pis=True,
+        resolve_entities=False,
+    )
+    root = etree.fromstring(content, parser)
     if name == "docProps/core.xml":
+        for tag in (f"{_DC}creator", f"{_CP}lastModifiedBy"):
+            element = root.find(tag)
+            if element is not None:
+                element.text = ""
+        # Word reports a document with an empty date as unreadable.
         for tag in (
-            f"{_DC}creator",
-            f"{_CP}lastModifiedBy",
             f"{_DCTERMS}created",
             f"{_DCTERMS}modified",
             f"{_CP}lastPrinted",
         ):
             element = root.find(tag)
             if element is not None:
-                element.text = ""
+                root.remove(element)
         revision = root.find(f"{_CP}revision")
         if revision is not None:
             revision.text = "1"
@@ -70,7 +87,7 @@ def _scrub_xml(name: str, content: bytes) -> bytes:
                     f"{_W}moveTo",
                 }:
                     del element.attrib[attribute]
-    return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
+    return etree.tostring(root, encoding="UTF-8", standalone=True)
 
 
 def scrub_docx(input_path: Path, output_path: Path) -> None:
