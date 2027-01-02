@@ -185,6 +185,17 @@
                   :hint="t('upload.chunkOverlapHint')" persistent-hint type="number" variant="outlined"
                   density="compact" :placeholder="props.kb?.chunk_overlap?.toString() || '50'" />
               </v-col>
+              <v-col cols="12">
+                <v-text-field
+                  v-model="uploadSettings.chunk_separator"
+                  :label="t('chunkSeparator')"
+                  :hint="t('chunkSeparatorHint')"
+                  persistent-hint
+                  clearable
+                  variant="outlined"
+                  density="compact"
+                />
+              </v-col>
             </v-row>
           </div>
 
@@ -335,6 +346,7 @@ const showSnackbar = (text: string, color: string = 'success') => {
 const uploadSettings = ref({
   chunk_size: null as number | null,
   chunk_overlap: null as number | null,
+  chunk_separator: '',
   batch_size: 32,
   tasks_limit: 3,
   max_retries: 3,
@@ -347,6 +359,7 @@ const initUploadSettings = () => {
   uploadSettings.value = {
     chunk_size: props.kb?.chunk_size || null,
     chunk_overlap: props.kb?.chunk_overlap || null,
+    chunk_separator: props.kb?.chunk_separator ?? '',
     batch_size: 32,
     tasks_limit: 3,
     max_retries: 3,
@@ -480,6 +493,7 @@ const uploadFiles = async () => {
     })
 
     formData.append('kb_id', props.kbId)
+    formData.append('chunk_separator', uploadSettings.value.chunk_separator ?? '')
     if (uploadSettings.value.chunk_size) {
       formData.append('chunk_size', uploadSettings.value.chunk_size.toString())
     }
@@ -527,6 +541,7 @@ const uploadFromUrl = async () => {
   try {
     const payload: any = {
       kb_id: props.kbId,
+      chunk_separator: uploadSettings.value.chunk_separator ?? '',
       url: uploadUrl.value,
       batch_size: uploadSettings.value.batch_size,
       tasks_limit: uploadSettings.value.tasks_limit,

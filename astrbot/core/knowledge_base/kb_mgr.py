@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from sqlalchemy.exc import IntegrityError  # type: ignore
@@ -21,6 +22,13 @@ DB_PATH = Path(FILES_PATH) / "kb.db"
 CHUNKER = RecursiveCharacterChunker()
 
 
+class _Unset:
+    """Marker for update fields that were omitted by the caller."""
+
+
+_UNSET = _Unset()
+
+
 class KnowledgeBaseManager:
     kb_db: KBSQLiteDatabase
     retrieval_manager: RetrievalManager
@@ -34,6 +42,7 @@ class KnowledgeBaseManager:
         self._session_deleted_callback_registered = False
 
         self.kb_insts: dict[str, KBHelper] = {}
+        self._kb_update_locks: dict[str, asyncio.Lock] = {}
 
     async def initialize(self) -> None:
         """初始化知识库模块"""
@@ -96,8 +105,30 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        chunk_separator: str | None = None,
     ) -> KBHelper:
-        """创建新的知识库实例"""
+        """Create a knowledge base and initialize its vector store.
+
+        Args:
+            kb_name: Display name of the knowledge base.
+            description: Description shown in the dashboard.
+            emoji: Icon shown next to the name.
+            embedding_provider_id: Provider used to index documents.
+            rerank_provider_id: Optional provider for reranking search results.
+            chunk_size: Character budget per chunk.
+            chunk_overlap: Characters shared within a segment.
+            top_k_dense: Dense retrieval candidate count.
+            top_k_sparse: Sparse retrieval candidate count.
+            top_m_final: Number of results retained after ranking.
+            chunk_separator: Literal boundary for new imports. Empty or None
+                selects automatic chunking.
+
+        Returns:
+            The initialized knowledge base helper.
+
+        Raises:
+            ValueError: The embedding provider is missing or the name is taken.
+        """
         if embedding_provider_id is None:
             raise ValueError("创建知识库时必须提供embedding_provider_id")
         # 预先检查名称是否已存在，避免依赖异常字符串匹配
@@ -112,6 +143,7 @@ class KnowledgeBaseManager:
             embedding_provider_id=embedding_provider_id,
             rerank_provider_id=rerank_provider_id,
             chunk_size=chunk_size if chunk_size is not None else 512,
+            chunk_separator=chunk_separator or None,
             chunk_overlap=chunk_overlap if chunk_overlap is not None else 50,
             top_k_dense=top_k_dense if top_k_dense is not None else 50,
             top_k_sparse=top_k_sparse if top_k_sparse is not None else 50,
@@ -166,118 +198,150 @@ class KnowledgeBaseManager:
         return None
 
     async def delete_kb(self, kb_id: str) -> bool:
-        """删除知识库实例"""
+        """Delete a knowledge base after any in-flight settings update finishes."""
         kb_helper = await self.get_kb(kb_id)
         if not kb_helper:
             return False
 
-        await kb_helper.delete_vec_db()
-        async with self.kb_db.get_db() as session:
-            await session.delete(kb_helper.kb)
-            await session.commit()
+        if await self.get_kb(kb_id) is None:
+            return None
+        async with self._get_update_lock(kb_id):
+            kb_helper = await self.get_kb(kb_id)
+            if not kb_helper:
+                return False
+            await kb_helper.delete_vec_db()
+            async with self.kb_db.get_db() as session:
+                await session.delete(kb_helper.kb)
+                await session.commit()
 
-        self.kb_insts.pop(kb_id, None)
-        return True
+            self.kb_insts.pop(kb_id, None)
+            return True
 
     async def list_kbs(self) -> list[KnowledgeBase]:
         """列出所有知识库实例"""
         kbs = [kb_helper.kb for kb_helper in self.kb_insts.values()]
         return kbs
 
+    def _get_update_lock(self, kb_id: str) -> asyncio.Lock:
+        locks = getattr(self, "_kb_update_locks", None)
+        if locks is None:
+            locks = self._kb_update_locks = {}
+        lock = locks.get(kb_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks[kb_id] = lock
+        return lock
+
     async def update_kb(
         self,
         kb_id: str,
-        kb_name: str,
+        kb_name: str | None = None,
         description: str | None = None,
         emoji: str | None = None,
         embedding_provider_id: str | None = None,
-        rerank_provider_id: str | None = None,
+        rerank_provider_id: str | None | _Unset = _UNSET,
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        chunk_separator: str | None = None,
     ) -> KBHelper | None:
-        """更新知识库实例"""
-        kb_helper = await self.get_kb(kb_id)
-        if not kb_helper:
-            return None
+        """Publish settings only after they have been persisted.
 
-        kb = kb_helper.kb
-        previous_state = {
-            "kb_name": kb.kb_name,
-            "description": kb.description,
-            "emoji": kb.emoji,
-            "embedding_provider_id": kb.embedding_provider_id,
-            "rerank_provider_id": kb.rerank_provider_id,
-            "chunk_size": kb.chunk_size,
-            "chunk_overlap": kb.chunk_overlap,
-            "top_k_dense": kb.top_k_dense,
-            "top_k_sparse": kb.top_k_sparse,
-            "top_m_final": kb.top_m_final,
-        }
-        previous_init_error = kb_helper.init_error
+        Updates to the same knowledge base are serialized so concurrent
+        requests cannot publish an older snapshot over a newer one. Fields
+        that are omitted keep their current persisted values.
 
-        if kb_name is not None:
-            kb.kb_name = kb_name
-        if description is not None:
-            kb.description = description
-        if emoji is not None:
-            kb.emoji = emoji
-        if embedding_provider_id is not None:
-            kb.embedding_provider_id = embedding_provider_id
-        kb.rerank_provider_id = rerank_provider_id  # 允许设置为 None
-        if chunk_size is not None:
-            kb.chunk_size = chunk_size
-        if chunk_overlap is not None:
-            kb.chunk_overlap = chunk_overlap
-        if top_k_dense is not None:
-            kb.top_k_dense = top_k_dense
-        if top_k_sparse is not None:
-            kb.top_k_sparse = top_k_sparse
-        if top_m_final is not None:
-            kb.top_m_final = top_m_final
+        Args:
+            kb_id: Identifier of the knowledge base to update.
+            kb_name: New display name. None preserves the current name.
+            description: Description shown in the dashboard.
+            emoji: Icon shown next to the name.
+            embedding_provider_id: Provider used to index documents.
+            rerank_provider_id: New reranking provider. Omit to preserve the
+                current provider; pass None to clear it.
+            chunk_size: Character budget per chunk.
+            chunk_overlap: Characters shared within a segment.
+            top_k_dense: Dense retrieval candidate count.
+            top_k_sparse: Sparse retrieval candidate count.
+            top_m_final: Number of results retained after ranking.
+            chunk_separator: Literal boundary for new imports. None preserves
+                the current setting; an empty string restores automatic chunking.
 
-        # Build a new helper first. Keep current vec_db alive until new init succeeds.
-        new_helper = KBHelper(
-            kb_db=self.kb_db,
-            kb=kb,
-            provider_manager=self.provider_manager,
-            kb_root_dir=FILES_PATH,
-            chunker=CHUNKER,
-        )
+        Returns:
+            The active helper, or None if the knowledge base no longer exists.
+        """
+        async with self._get_update_lock(kb_id):
+            kb_helper = await self.get_kb(kb_id)
+            if not kb_helper:
+                return None
 
-        try:
-            await new_helper.initialize()
-        except Exception as e:
-            # Roll back in-memory settings and keep current helper available.
-            kb.kb_name = previous_state["kb_name"]
-            kb.description = previous_state["description"]
-            kb.emoji = previous_state["emoji"]
-            kb.embedding_provider_id = previous_state["embedding_provider_id"]
-            kb.rerank_provider_id = previous_state["rerank_provider_id"]
-            kb.chunk_size = previous_state["chunk_size"]
-            kb.chunk_overlap = previous_state["chunk_overlap"]
-            kb.top_k_dense = previous_state["top_k_dense"]
-            kb.top_k_sparse = previous_state["top_k_sparse"]
-            kb.top_m_final = previous_state["top_m_final"]
-            kb_helper.init_error = previous_init_error
-            logger.error(
-                f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
-                exc_info=True,
+            # Load a separate ORM instance so uploads cannot see pending edits.
+            kb = await self.kb_db.get_kb_by_id(kb_id)
+            if kb is None:
+                return None
+
+            if kb_name is not None:
+                kb.kb_name = kb_name
+            if description is not None:
+                kb.description = description
+            if emoji is not None:
+                kb.emoji = emoji
+            if embedding_provider_id is not None:
+                kb.embedding_provider_id = embedding_provider_id
+            if not isinstance(rerank_provider_id, _Unset):
+                kb.rerank_provider_id = rerank_provider_id
+            if chunk_size is not None:
+                kb.chunk_size = chunk_size
+            if chunk_overlap is not None:
+                kb.chunk_overlap = chunk_overlap
+            if chunk_separator is not None:
+                kb.chunk_separator = chunk_separator or None
+            if top_k_dense is not None:
+                kb.top_k_dense = top_k_dense
+            if top_k_sparse is not None:
+                kb.top_k_sparse = top_k_sparse
+            if top_m_final is not None:
+                kb.top_m_final = top_m_final
+
+            # Chunking and retrieval settings do not change vector store resources.
+            replace_helper = (
+                kb_helper.init_error is not None
+                or kb.embedding_provider_id != kb_helper.kb.embedding_provider_id
+                or (kb.rerank_provider_id or None)
+                != (kb_helper.kb.rerank_provider_id or None)
             )
-            return kb_helper
+            if replace_helper:
+                new_helper = KBHelper(
+                    kb_db=self.kb_db,
+                    kb=kb,
+                    provider_manager=self.provider_manager,
+                    kb_root_dir=FILES_PATH,
+                    chunker=CHUNKER,
+                )
+                try:
+                    await new_helper.initialize()
+                except Exception:
+                    logger.exception(f"Failed to reinitialize knowledge base {kb_id}")
+                    return kb_helper
 
-        async with self.kb_db.get_db() as session:
-            session.add(kb)
-            await session.commit()
-            await session.refresh(kb)
+            try:
+                async with self.kb_db.get_db() as session:
+                    session.add(kb)
+                    await session.commit()
+            except BaseException:
+                if replace_helper:
+                    await new_helper.terminate()
+                raise
 
-        old_helper = kb_helper
-        self.kb_insts[kb_id] = new_helper
-        await old_helper.terminate()
-        new_helper.init_error = None
-        return new_helper
+            if not replace_helper:
+                kb_helper.kb = kb
+                return kb_helper
+
+            self.kb_insts[kb_id] = new_helper
+            await kb_helper.terminate()
+            return new_helper
 
     async def retrieve(
         self,
@@ -387,6 +451,7 @@ class KnowledgeBaseManager:
         tasks_limit: int = 3,
         max_retries: int = 3,
         progress_callback=None,
+        chunk_separator: str | None = None,
     ) -> KBDocument:
         """从 URL 上传文档到指定的知识库
 
@@ -395,6 +460,7 @@ class KnowledgeBaseManager:
             url: 要提取内容的网页 URL
             chunk_size: 文本块大小
             chunk_overlap: 文本块重叠大小
+            chunk_separator: Override the KB separator; an empty string disables it.
             batch_size: 批处理大小
             tasks_limit: 并发任务限制
             max_retries: 最大重试次数
@@ -415,6 +481,7 @@ class KnowledgeBaseManager:
             url=url,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
+            chunk_separator=chunk_separator,
             batch_size=batch_size,
             tasks_limit=tasks_limit,
             max_retries=max_retries,

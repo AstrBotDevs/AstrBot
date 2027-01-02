@@ -184,6 +184,7 @@ class KnowledgeBaseService:
         batch_size: int,
         tasks_limit: int,
         max_retries: int,
+        chunk_separator: str | None = None,
     ) -> None:
         """Process staged knowledge base files one at a time.
 
@@ -194,6 +195,7 @@ class KnowledgeBaseService:
             staging_dir: Task-specific system temporary directory.
             chunk_size: Maximum size of each generated document chunk.
             chunk_overlap: Number of overlapping characters between chunks.
+            chunk_separator: Optional boundary that chunks cannot cross.
             batch_size: Number of chunks sent in each embedding batch.
             tasks_limit: Maximum number of concurrent embedding tasks.
             max_retries: Maximum retries for embedding operations.
@@ -239,6 +241,7 @@ class KnowledgeBaseService:
                         file_type=file_info["file_type"],
                         chunk_size=chunk_size,
                         chunk_overlap=chunk_overlap,
+                        chunk_separator=chunk_separator,
                         batch_size=batch_size,
                         tasks_limit=tasks_limit,
                         max_retries=max_retries,
@@ -448,6 +451,7 @@ class KnowledgeBaseService:
             rerank_provider_id=rerank_provider_id,
             chunk_size=payload.get("chunk_size"),
             chunk_overlap=payload.get("chunk_overlap"),
+            chunk_separator=payload.get("chunk_separator"),
             top_k_dense=payload.get("top_k_dense"),
             top_k_sparse=payload.get("top_k_sparse"),
             top_m_final=payload.get("top_m_final"),
@@ -479,6 +483,7 @@ class KnowledgeBaseService:
             "rerank_provider_id",
             "chunk_size",
             "chunk_overlap",
+            "chunk_separator",
             "top_k_dense",
             "top_k_sparse",
             "top_m_final",
@@ -487,16 +492,9 @@ class KnowledgeBaseService:
         if not provided_updates:
             raise KnowledgeBaseServiceError("至少需要提供一个更新字段")
 
-        current_kb = await self.get_kb_manager().get_kb(kb_id)
-        if not current_kb:
-            raise KnowledgeBaseServiceError("知识库不存在")
-        current = current_kb.kb
-        update_data = {key: getattr(current, key, None) for key in update_keys}
-        update_data.update(provided_updates)
-
         kb_helper = await self.get_kb_manager().update_kb(
             kb_id=kb_id,
-            **update_data,
+            **provided_updates,
         )
         if not kb_helper:
             raise KnowledgeBaseServiceError("知识库不存在")
@@ -662,6 +660,7 @@ class KnowledgeBaseService:
                     staging_dir=staging_dir,
                     chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap,
+                    chunk_separator=form_data.get("chunk_separator"),
                     batch_size=batch_size,
                     tasks_limit=tasks_limit,
                     max_retries=max_retries,
@@ -973,6 +972,7 @@ class KnowledgeBaseService:
                 url=url,
                 chunk_size=payload.get("chunk_size", 512),
                 chunk_overlap=payload.get("chunk_overlap", 50),
+                chunk_separator=payload.get("chunk_separator"),
                 batch_size=payload.get("batch_size", 32),
                 tasks_limit=payload.get("tasks_limit", 3),
                 max_retries=payload.get("max_retries", 3),
@@ -998,6 +998,7 @@ class KnowledgeBaseService:
         max_retries: int,
         enable_cleaning: bool,
         cleaning_provider_id: str | None,
+        chunk_separator: str | None = None,
     ) -> None:
         try:
             self.init_task(task_id, status="processing")
@@ -1015,6 +1016,7 @@ class KnowledgeBaseService:
                 url=url,
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
+                chunk_separator=chunk_separator,
                 batch_size=batch_size,
                 tasks_limit=tasks_limit,
                 max_retries=max_retries,

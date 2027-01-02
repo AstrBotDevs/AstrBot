@@ -176,6 +176,31 @@ Text chunk to process:
     ) from last_error
 
 
+async def _chunk_segments(
+    chunker: BaseChunker,
+    text: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    separator: str | None,
+) -> list[str]:
+    if not separator:
+        return await chunker.chunk(
+            text, chunk_size=chunk_size, chunk_overlap=chunk_overlap
+        )
+
+    separator = separator.replace(r"\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    chunks = []
+    for segment in text.split(separator):
+        if segment.strip():
+            chunks.extend(
+                await chunker.chunk(
+                    segment, chunk_size=chunk_size, chunk_overlap=chunk_overlap
+                )
+            )
+    return chunks
+
+
 def _compact_chunks(chunks: list[str]) -> list[str]:
     return [chunk.strip() for chunk in chunks if chunk and chunk.strip()]
 
@@ -304,6 +329,7 @@ class KBHelper:
         max_retries: int = 3,
         progress_callback=None,
         pre_chunked_text: list[str] | None = None,
+        chunk_separator: str | None = None,
     ) -> KBDocument:
         """Upload and process a document with compensating cleanup on failure.
 
@@ -321,11 +347,14 @@ class KBHelper:
         document.
 
         Args:
+            chunk_separator: Inherit the KB separator if omitted; empty disables it.
             progress_callback: Progress callback ``(stage, current, total)``.
                 - stage: Current stage (``parsing``, ``chunking``, ``embedding``)
                 - current: Current progress
                 - total: Total units
         """
+        if chunk_separator is None and pre_chunked_text is None:
+            chunk_separator = self.kb.chunk_separator
         await self._ensure_vec_db()
         doc_id = str(uuid.uuid4())
         media_paths: list[Path] = []
@@ -431,10 +460,12 @@ class KBHelper:
                             f"'{file_name}'."
                         )
 
-                    chunks_text = await effective_chunker.chunk(
+                    chunks_text = await _chunk_segments(
+                        effective_chunker,
                         text_content,
-                        chunk_size=chunk_size,
-                        chunk_overlap=chunk_overlap,
+                        chunk_size,
+                        chunk_overlap,
+                        chunk_separator,
                     )
                     chunks_text = _compact_chunks(chunks_text)
                 except KnowledgeBaseUploadError:
@@ -719,10 +750,12 @@ class KBHelper:
         await self.refresh_document(doc_id)
 
     async def refresh_kb(self) -> None:
+        """Refresh document counts without replacing live settings."""
         if self.kb:
             kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
             if kb:
-                self.kb = kb
+                self.kb.doc_count = kb.doc_count
+                self.kb.chunk_count = kb.chunk_count
 
     async def refresh_document(self, doc_id: str) -> None:
         """更新文档的元数据"""
@@ -813,12 +846,14 @@ class KBHelper:
         progress_callback=None,
         enable_cleaning: bool = False,
         cleaning_provider_id: str | None = None,
+        chunk_separator: str | None = None,
     ) -> KBDocument:
         """从 URL 上传并处理文档（带原子性保证和失败清理）
         Args:
             url: 要提取内容的网页 URL
             chunk_size: 文本块大小
             chunk_overlap: 文本块重叠大小
+            chunk_separator: Override the KB separator; an empty string disables it.
             batch_size: 批处理大小
             tasks_limit: 并发任务限制
             max_retries: 最大重试次数
@@ -832,6 +867,8 @@ class KBHelper:
             ValueError: 如果 URL 为空或无法提取内容
             IOError: 如果网络请求失败
         """
+        if chunk_separator is None:
+            chunk_separator = self.kb.chunk_separator
         # 获取 Tavily API 密钥
         config = self.prov_mgr.acm.default_conf
         tavily_keys = config.get("provider_settings", {}).get(
@@ -865,6 +902,7 @@ class KBHelper:
             progress_callback=progress_callback,
             enable_cleaning=enable_cleaning,
             cleaning_provider_id=cleaning_provider_id,
+            chunk_separator=chunk_separator,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
         )
@@ -903,6 +941,7 @@ class KBHelper:
         repair_max_rpm: int = 60,
         chunk_size: int = 512,
         chunk_overlap: int = 50,
+        chunk_separator: str | None = None,
     ) -> list[str]:
         """
         对从 URL 获取的内容进行清洗、修复、翻译和重新分块。
@@ -912,8 +951,8 @@ class KBHelper:
             logger.info(
                 f"内容清洗未启用，使用指定参数进行分块: chunk_size={chunk_size}, chunk_overlap={chunk_overlap}"
             )
-            return await self.chunker.chunk(
-                content, chunk_size=chunk_size, chunk_overlap=chunk_overlap
+            return await _chunk_segments(
+                self.chunker, content, chunk_size, chunk_overlap, chunk_separator
             )
 
         if not cleaning_provider_id:
@@ -936,11 +975,11 @@ class KBHelper:
             # 初步分块
             # 优化分隔符，优先按段落分割，以获得更高质量的文本块
             text_splitter = RecursiveCharacterChunker(
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-                separators=["\n\n", "\n", " "],  # 优先使用段落分隔符
+                separators=None if chunk_separator else ["\n\n", "\n", " "],
             )
-            initial_chunks = await text_splitter.chunk(content)
+            initial_chunks = await _chunk_segments(
+                text_splitter, content, chunk_size, chunk_overlap, chunk_separator
+            )
             logger.info(f"初步分块完成，生成 {len(initial_chunks)} 个块用于修复。")
 
             # 并发处理所有块

@@ -1,4 +1,6 @@
 {
+  "chunkSeparator": "分块分隔符",
+  "chunkSeparatorHint": "输入 \\n 按行分块，\\n\\n 按空行分块，或输入自定义文本。分隔符两侧不会合并或重叠，留空自动分块。",
   "title": "知识库详情",
   "backToList": "返回列表",
   "breadcrumb": {

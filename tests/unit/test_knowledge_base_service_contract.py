@@ -52,6 +52,7 @@ def make_kb(kb_id: str, kb_name: str):
         rerank_provider_id="rerank-1",
         chunk_size=512,
         chunk_overlap=50,
+        chunk_separator=r"\n\n",
         top_k_dense=50,
         top_k_sparse=50,
         top_m_final=5,
@@ -140,6 +141,7 @@ async def test_create_kb_accepts_legacy_name_field():
         {
             "name": "From Name",
             "embedding_provider_id": "embedding-1",
+            "chunk_separator": "---",
             "top_k_dense": 12,
             "top_k_sparse": 8,
             "top_m_final": 3,
@@ -156,6 +158,7 @@ async def test_create_kb_accepts_legacy_name_field():
         rerank_provider_id=None,
         chunk_size=None,
         chunk_overlap=None,
+        chunk_separator="---",
         top_k_dense=12,
         top_k_sparse=8,
         top_m_final=3,
@@ -166,39 +169,28 @@ async def test_create_kb_accepts_legacy_name_field():
 async def test_update_kb_preserves_omitted_fields():
     kb = make_kb("kb-1", "Docs")
     kb_manager = MagicMock()
-    kb_manager.get_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
     kb_manager.update_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
     service = make_service(kb_manager)
 
     await service.update_kb({"kb_id": "kb-1", "chunk_size": 1024})
 
-    kb_manager.update_kb.assert_awaited_once_with(
-        kb_id="kb-1",
-        kb_name="Docs",
-        description="description",
-        emoji="book",
-        embedding_provider_id="embedding-1",
-        rerank_provider_id="rerank-1",
-        chunk_size=1024,
-        chunk_overlap=50,
-        top_k_dense=50,
-        top_k_sparse=50,
-        top_m_final=5,
-    )
+    kb_manager.update_kb.assert_awaited_once_with(kb_id="kb-1", chunk_size=1024)
 
 
 @pytest.mark.asyncio
 async def test_update_kb_allows_explicit_rerank_provider_clear():
     kb = make_kb("kb-1", "Docs")
     kb_manager = MagicMock()
-    kb_manager.get_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
     kb_manager.update_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
     service = make_service(kb_manager)
 
-    await service.update_kb({"kb_id": "kb-1", "rerank_provider_id": None})
+    await service.update_kb(
+        {"kb_id": "kb-1", "rerank_provider_id": None, "chunk_separator": ""}
+    )
 
-    kb_manager.update_kb.assert_awaited_once()
-    assert kb_manager.update_kb.await_args.kwargs["rerank_provider_id"] is None
+    kb_manager.update_kb.assert_awaited_once_with(
+        kb_id="kb-1", rerank_provider_id=None, chunk_separator=""
+    )
 
 
 def test_knowledge_base_schemas_match_service_contract():

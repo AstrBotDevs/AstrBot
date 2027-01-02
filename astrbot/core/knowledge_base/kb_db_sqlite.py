@@ -78,13 +78,21 @@ class KBSQLiteDatabase:
     async def initialize(self) -> None:
         """初始化数据库,创建表并配置 SQLite 参数"""
         async with self.engine.begin() as conn:
+            # Serialize schema inspection and DDL across independent processes.
+            await conn.exec_driver_sql("BEGIN IMMEDIATE")
             # 创建所有知识库相关表
             await conn.run_sync(BaseKBModel.metadata.create_all)
 
-            # 配置 SQLite 性能优化参数
+            columns = await conn.execute(text("PRAGMA table_info(knowledge_bases)"))
+            if not any(column.name == "chunk_separator" for column in columns):
+                await conn.execute(
+                    text("ALTER TABLE knowledge_bases ADD COLUMN chunk_separator TEXT")
+                )
+
+        # Journal mode cannot be changed inside the migration transaction.
+        async with self.engine.begin() as conn:
             await conn.execute(text("PRAGMA journal_mode=WAL"))
             await conn.execute(text("PRAGMA optimize"))
-            await conn.commit()
 
         self.inited = True
 
