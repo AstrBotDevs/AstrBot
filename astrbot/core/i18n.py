@@ -1,7 +1,11 @@
 """Localized Core replies, selected by the session's configuration profile."""
 
-from collections.abc import Mapping
+import os
+import re
+from collections.abc import Collection, Mapping
 from typing import Any
+
+_LOCALE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")
 
 CORE_MESSAGES = {
     "zh-CN": {
@@ -41,6 +45,44 @@ CORE_MESSAGES = {
 }
 
 
+def normalize_locale(
+    locale: object,
+    supported: Collection[str] = CORE_MESSAGES,
+    default: str = "zh-CN",
+) -> str:
+    """Resolve a locale tag against a translation table.
+
+    Normalizes POSIX/BCP-47 separators and encoding suffixes, matches exact
+    tags case-insensitively, then matches the primary language subtag. Valid
+    non-Chinese language tags without a dedicated translation fall back to
+    ``en-US`` when available; missing, ``C``/``POSIX``, or malformed values
+    return ``default``.
+
+    Args:
+        locale: Raw locale value from configuration, event, or environment.
+        supported: Supported locale keys in the target translation mapping.
+        default: Default locale used for missing or invalid values.
+
+    Returns:
+        A locale key present in ``supported`` (or ``default``).
+    """
+    if not isinstance(locale, str):
+        return default
+    tag = locale.strip().split("@", 1)[0].split(".", 1)[0].replace("_", "-").strip()
+    if not tag or tag.lower() in {"c", "posix"} or not _LOCALE_TAG_RE.fullmatch(tag):
+        return default
+    by_lower = {candidate.lower(): candidate for candidate in supported}
+    if exact := by_lower.get(tag.lower()):
+        return exact
+    primary = tag.split("-", 1)[0].lower()
+    for candidate in supported:
+        if candidate.split("-", 1)[0].lower() == primary:
+            return candidate
+    if primary != "zh" and (english := by_lower.get("en-us")):
+        return english
+    return default
+
+
 def get_config_locale(config: Mapping[str, Any]) -> str:
     """Read the bot reply language from an effective configuration.
 
@@ -48,10 +90,19 @@ def get_config_locale(config: Mapping[str, Any]) -> str:
         config: Default or UMO-resolved configuration profile.
 
     Returns:
-        A supported locale, defaulting to Chinese for missing or invalid values.
+        A supported locale, defaulting to ``zh-CN`` for missing or invalid values.
     """
-    locale = config.get("platform_settings", {}).get("locale", "zh-CN")
-    return locale if isinstance(locale, str) and locale in CORE_MESSAGES else "zh-CN"
+    platform_settings = (
+        config.get("platform_settings") if isinstance(config, Mapping) else None
+    )
+    raw_locale = (
+        platform_settings.get("locale")
+        if isinstance(platform_settings, Mapping)
+        else None
+    )
+    if not isinstance(raw_locale, str) or not raw_locale.strip():
+        raw_locale = os.environ.get("ASTRBOT_LOCALE")
+    return normalize_locale(raw_locale, CORE_MESSAGES, default="zh-CN")
 
 
 def translate(key: str, locale: str = "zh-CN", **params: Any) -> str:
@@ -59,7 +110,7 @@ def translate(key: str, locale: str = "zh-CN", **params: Any) -> str:
 
     Args:
         key: Core message key.
-        locale: Bot reply locale; unsupported locales fall back to Chinese.
+        locale: Bot reply locale; normalized against ``CORE_MESSAGES``.
         **params: Values interpolated into the translated message.
 
     Returns:
@@ -68,4 +119,5 @@ def translate(key: str, locale: str = "zh-CN", **params: Any) -> str:
     Raises:
         KeyError: The message key or a required interpolation parameter is missing.
     """
-    return CORE_MESSAGES.get(locale, CORE_MESSAGES["zh-CN"])[key].format(**params)
+    resolved = normalize_locale(locale, CORE_MESSAGES, default="zh-CN")
+    return CORE_MESSAGES[resolved][key].format(**params)

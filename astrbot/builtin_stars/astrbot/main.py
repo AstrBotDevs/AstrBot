@@ -10,6 +10,7 @@ from astrbot.api.message_components import Image, Json, Plain
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
 from astrbot.core.agent_input import matches_provider_wake_prefix
+from astrbot.core.i18n import normalize_locale
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
@@ -136,10 +137,11 @@ class Main(star.Star):
                 completion = waiter.start_wait(empty_mention_waiter, timeout=60)
                 if should_reply:
                     try:
-                        messages_i18n = MESSAGES.get(
+                        resolved_locale = normalize_locale(
                             await self.context.get_locale(event.unified_msg_origin),
-                            messages_i18n,
+                            MESSAGES,
                         )
+                        messages_i18n = MESSAGES[resolved_locale]
                         # Record the mention before letting newer messages through.
                         if prepare_group_context and self.group_chat_context:
                             try:

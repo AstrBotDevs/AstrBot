@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
+
+from astrbot.core.i18n import normalize_locale
 
 if TYPE_CHECKING:
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
 
 """Translations for built-in LLM request failures."""
 
@@ -47,17 +52,44 @@ LLM_ERROR_MESSAGE_EXTRA_KEY = "_llm_error_message"
 LLM_ERROR_CODE_EXTRA_KEY = "_llm_error_code"
 
 
-def set_llm_error_message(event: AstrMessageEvent, key: str, **params: str) -> None:
-    """Format an internal LLM error in the requesting client's language.
+def set_llm_error_message(
+    event: AstrMessageEvent,
+    key: str,
+    *,
+    locale: str | None = None,
+    context: Context | None = None,
+    **params: str,
+) -> None:
+    """Format an internal LLM error in the requesting session's language.
 
     Args:
-        event: Message event carrying the optional UI locale.
+        event: Message event carrying an optional UI locale override.
         key: Built-in error translation key.
+        locale: Optional explicit locale tag.
+        context: Optional plugin context used to lazily resolve session locale
+            when the event carries no UI locale override.
         **params: Values interpolated into the message.
     """
-    locale = event.get_extra("locale")
-    if not isinstance(locale, str):
-        locale = "zh-CN"
-    messages = LLM_ERROR_MESSAGES.get(locale, LLM_ERROR_MESSAGES["zh-CN"])
+    raw_locale: object = locale
+    if not isinstance(raw_locale, str) or not raw_locale.strip():
+        extra_locale = event.get_extra("locale")
+        if isinstance(extra_locale, str) and extra_locale.strip():
+            raw_locale = extra_locale
+        elif context is not None:
+            cfg = context.get_config(umo=getattr(event, "unified_msg_origin", None))
+            platform_settings = (
+                cfg.get("platform_settings") if isinstance(cfg, Mapping) else None
+            )
+            raw_locale = (
+                platform_settings.get("locale")
+                if isinstance(platform_settings, Mapping)
+                else None
+            )
+    if not isinstance(raw_locale, str) or not raw_locale.strip():
+        raw_locale = os.environ.get("ASTRBOT_LOCALE")
+    resolved = normalize_locale(raw_locale, LLM_ERROR_MESSAGES, default="zh-CN")
     event.set_extra(LLM_ERROR_CODE_EXTRA_KEY, key)
-    event.set_extra(LLM_ERROR_MESSAGE_EXTRA_KEY, messages[key].format(**params))
+    event.set_extra(
+        LLM_ERROR_MESSAGE_EXTRA_KEY,
+        LLM_ERROR_MESSAGES[resolved][key].format(**params),
+    )

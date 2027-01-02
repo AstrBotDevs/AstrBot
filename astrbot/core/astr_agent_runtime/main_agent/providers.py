@@ -39,6 +39,7 @@ async def select_chat_provider(
             set_llm_error_message(
                 event,
                 "providerNotFound",
+                context=plugin_context,
                 provider=sel_provider,
             )
             return None
@@ -50,19 +51,27 @@ async def select_chat_provider(
             set_llm_error_message(
                 event,
                 "invalidProviderType",
+                context=plugin_context,
                 provider_type=type(provider).__name__,
             )
             return None
         return provider
     try:
         locale = event.get_extra("locale")
-        locale_kwargs = {"locale": locale} if isinstance(locale, str) else {}
+        locale_kwargs = (
+            {"locale": locale} if isinstance(locale, str) and locale.strip() else {}
+        )
         return await plugin_context.get_using_provider_async(
             umo=event.unified_msg_origin, **locale_kwargs
         )
     except ValueError as exc:
         logger.error("Error occurred while selecting provider: %s", exc)
-        set_llm_error_message(event, "requestFailed", detail=str(exc))
+        set_llm_error_message(
+            event,
+            "requestFailed",
+            context=plugin_context,
+            detail=str(exc),
+        )
         return None
 
 
