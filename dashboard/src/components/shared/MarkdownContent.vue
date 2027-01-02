@@ -19,11 +19,8 @@
   </div>
 </template>
 
-<script setup lang="ts">
-import { computed, provide, ref, useAttrs, type StyleValue } from "vue";
-import { useTheme } from "vuetify";
+<script lang="ts">
 import {
-  MarkdownRender,
   enableKatex,
   enableMermaid,
   setCustomComponents,
@@ -32,13 +29,6 @@ import "markstream-vue/index.css";
 import "katex/dist/katex.min.css";
 import "./markdownContent.css";
 import GfmCodeBlock from "@/components/shared/GfmCodeBlock.vue";
-import {
-  MARKDOWN_HEADING_STYLE,
-  MARKDOWN_HTML_POLICY,
-  MARKDOWN_MAX_LIVE_NODES,
-  createMarkdownTokenTransformer,
-  prepareMarkdownSource,
-} from "@/utils/markdown";
 
 /** Custom id used by document surfaces; chat surfaces register their own. */
 const DOCUMENT_CUSTOM_ID = "astrbot-markdown";
@@ -46,6 +36,21 @@ const DOCUMENT_CUSTOM_ID = "astrbot-markdown";
 setCustomComponents(DOCUMENT_CUSTOM_ID, {
   code_block: GfmCodeBlock,
 });
+enableKatex();
+enableMermaid();
+</script>
+
+<script setup lang="ts">
+import { computed, provide, ref, useAttrs, type StyleValue } from "vue";
+import { useTheme } from "vuetify";
+import { MarkdownRender } from "markstream-vue";
+import {
+  MARKDOWN_HEADING_STYLE,
+  MARKDOWN_HTML_POLICY,
+  MARKDOWN_MAX_LIVE_NODES,
+  createMarkdownTokenTransformer,
+  prepareMarkdownSource,
+} from "@/utils/markdown";
 
 const props = withDefaults(
   defineProps<{
@@ -74,9 +79,6 @@ const props = withDefaults(
     httpsOnly: false,
   },
 );
-
-enableKatex();
-enableMermaid();
 
 const attrs = useAttrs();
 const root = ref<HTMLElement | null>(null);
