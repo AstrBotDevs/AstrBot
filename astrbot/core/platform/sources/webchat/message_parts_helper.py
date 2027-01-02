@@ -186,7 +186,6 @@ async def parse_webchat_message_parts(
     has_content = False
 
     for part in message_parts:
-        # IM mentions arrive prevalidated.
         if isinstance(part, At):
             components.append(part)
             has_content = True
@@ -443,22 +442,8 @@ async def build_message_chain_from_payload(
     strict: bool = True,
     media_stack: AsyncExitStack | None = None,
 ) -> MessageChain:
-    """Build an outbound chain from text or message parts.
-
-    Args:
-        message_payload: Text or parts with prevalidated mentions.
-        get_attachment_by_id: Lookup for uploaded attachments.
-        strict: Reject malformed or empty messages.
-        media_stack: Owns temporary audio files when provided.
-
-    Returns:
-        Components in input order.
-
-    Raises:
-        ValueError: Strict validation failed.
-    """
+    """Build an ordered message chain."""
     message_parts: list[dict | At] = []
-    # Bare strings are valid only at the top level.
     if isinstance(message_payload, list):
         for part in message_payload:
             if isinstance(part, At):
