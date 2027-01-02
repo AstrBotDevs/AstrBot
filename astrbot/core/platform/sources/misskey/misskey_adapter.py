@@ -688,6 +688,25 @@ class MisskeyPlatformAdapter(Platform):
         )
         return message
 
+    @staticmethod
+    def _chat_files(raw_data: dict[str, Any]) -> list[dict[str, Any]]:
+        if files := raw_data.get("files"):
+            return files
+
+        # Only add single images. Audio resolution would block the stream handler.
+        file = raw_data.get("file")
+        if isinstance(file, dict):
+            mime = file.get("type")
+            url = file.get("url")
+            if (
+                isinstance(mime, str)
+                and mime.startswith("image/")
+                and isinstance(url, str)
+                and url.startswith(("https://", "http://"))
+            ):
+                return [file]
+        return []
+
     async def convert_chat_message(self, raw_data: dict[str, Any]) -> AstrBotMessage:
         """将 Misskey 聊天消息数据转换为 AstrBotMessage 对象"""
         sender_info = extract_sender_info(raw_data, is_chat=True)
@@ -709,7 +728,7 @@ class MisskeyPlatformAdapter(Platform):
         if raw_text:
             message.message.append(Comp.Plain(raw_text))
 
-        files = raw_data.get("files", [])
+        files = self._chat_files(raw_data)
         await process_files(message, files, include_text_parts=False)
 
         message.message_str = raw_text if raw_text else ""
@@ -756,8 +775,10 @@ class MisskeyPlatformAdapter(Platform):
             )
             message_parts.extend(text_parts)
 
-        files = raw_data.get("files", [])
-        file_parts = await process_files(message, files)
+        files = self._chat_files(raw_data)
+        file_parts = await process_files(
+            message, files, include_text_parts=bool(raw_data.get("files"))
+        )
         message_parts.extend(file_parts)
 
         message.message_str = (
