@@ -340,7 +340,15 @@ export type HTTPValidationError = {
 
 export type ImMessageRequest = {
     umo: string;
-    message: (string | Array<MessagePart>);
+    message: (string | Array<(MessagePart | {
+    type: 'at';
+    /**
+     * Platform user ID. Broadcast names (all, everyone, here, channel, online) are reserved regardless of case.
+     */
+    qq: (string | number);
+} | {
+    type: 'at_all';
+})>);
 };
 
 export type InstalledPlugin = {

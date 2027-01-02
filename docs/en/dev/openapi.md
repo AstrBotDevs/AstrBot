@@ -158,6 +158,22 @@ Notes:
 }
 ```
 
+Use `at` to notify a user in a group that supports mentions. For example, to alert an on-call engineer, replace `qq_bot` with a running bot ID and supply the group and user IDs.
+
+```json
+{
+  "umo": "qq_bot:GroupMessage:123456",
+  "message": [
+    { "type": "at", "qq": "10001" },
+    { "type": "plain", "text": " Service error. Please check the logs." }
+  ]
+}
+```
+
+Use the target platform’s user ID in `qq`. Pass a non-negative integer or a string starting with an ASCII letter, digit, or underscore. Subsequent characters can also include periods, colons, and hyphens. Use strings for long numeric IDs to preserve precision.
+
+To mention everyone, use `{ "type": "at_all" }` with no other fields. The `at` part rejects `all`, `everyone`, `here`, `channel`, and `online` regardless of case. Both parts are specific to outbound IM messages. Notifications depend on platform support and bot permissions.
+
 ## Example
 
 ```bash

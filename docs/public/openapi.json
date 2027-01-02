@@ -8629,7 +8629,55 @@
               {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/MessagePart"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/MessagePart"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "type",
+                        "qq"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "at"
+                          ]
+                        },
+                        "qq": {
+                          "description": "Platform user ID. Broadcast names (all, everyone, here, channel, online) are reserved regardless of case.",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:-]*$"
+                            },
+                            {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "at_all"
+                          ]
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             ]
