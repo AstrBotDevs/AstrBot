@@ -93,7 +93,9 @@
   "chips": {
     "provider": "Provider: {id}",
     "persona": "Persona: {id}",
-    "toolCalls": "{count} tool calls"
+    "toolCalls": "{count} tool calls",
+    "toolCallsWithDetails": "{count} tool calls, {recorded} with details",
+    "recordedToolCalls": "{count} tool calls recorded"
   },
   "groups": {
     "handlerStart": "Multiple plugin handlers triggered",

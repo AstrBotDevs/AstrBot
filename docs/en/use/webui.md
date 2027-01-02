@@ -235,6 +235,8 @@ The toolbar contains search, fullscreen, font-size controls, and `Install Pip pa
 
 The Agent execution heading shows chips for recorded model and persona IDs, plus the number of actual tool calls when nonzero. Hover over a model chip to see its provider ID. These remain visible when the execution chain is collapsed; nested and parallel Agents are counted separately, and unavailable metadata is omitted.
 
+Each Agent keeps counting tool calls after the trace reaches its span or byte limit. When the Agent finishes, the chip shows both counts if any tool spans were omitted, for example “81 tool calls, 20 with details”. For truncated traces without a total, the chip reads “20 tool calls recorded”.
+
 Below the detail title, UMO and sender appear on separate icon-and-value rows. UMO aliases retain their hover tooltip showing the full identifier.
 
 When routing information is available, the configuration profile actually matched for the message is shown below the sender.
