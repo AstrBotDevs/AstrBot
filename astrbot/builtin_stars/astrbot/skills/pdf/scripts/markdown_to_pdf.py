@@ -35,6 +35,8 @@ _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _ORDERED_LIST_RE = re.compile(r"^\s*(\d+)[.)]\s+(.+)$")
 _UNORDERED_LIST_RE = re.compile(r"^\s*[-+*]\s+(.+)$")
 _HORIZONTAL_RULE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+# Underscores inside a word, as in ``my_file_name``, are not emphasis markers.
+_UNDERSCORE_EMPHASIS_RE = re.compile(r"(?<!\w)(__?)(?![\s_])(.+?)(?<![\s_])\1(?!\w)")
 _PAGEBREAK = "<!-- pagebreak -->"
 _SUPPORTED_CJK_RANGES = (
     (0x3000, 0x303F),
@@ -219,16 +221,19 @@ def render_inline_markdown(text: str, code_font: str) -> str:
     output: list[str] = []
     cursor = 0
     while cursor < len(text):
-        if text.startswith("**", cursor) or text.startswith("__", cursor):
-            marker = text[cursor : cursor + 2]
-            end = text.find(marker, cursor + 2)
+        if match := _UNDERSCORE_EMPHASIS_RE.match(text, cursor):
+            tag = "b" if match.group(1) == "__" else "i"
+            output.append(f"<{tag}>{html.escape(match.group(2))}</{tag}>")
+            cursor = match.end()
+            continue
+        if text.startswith("**", cursor):
+            end = text.find("**", cursor + 2)
             if end != -1:
                 output.append(f"<b>{html.escape(text[cursor + 2 : end])}</b>")
                 cursor = end + 2
                 continue
-        if text[cursor] in {"*", "_"}:
-            marker = text[cursor]
-            end = text.find(marker, cursor + 1)
+        if text[cursor] == "*":
+            end = text.find("*", cursor + 1)
             if end != -1:
                 output.append(f"<i>{html.escape(text[cursor + 1 : end])}</i>")
                 cursor = end + 1
@@ -271,9 +276,9 @@ def _plain_inline_text(text: str) -> str:
         Human-readable text without supported markers.
     """
     text = re.sub(r"\[([^]]+)]\(([^)]+)\)", r"\1 (\2)", text)
-    text = re.sub(r"(\*\*|__)(.+?)\1", r"\2", text)
+    text = _UNDERSCORE_EMPHASIS_RE.sub(r"\2", text)
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
     text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"\1", text)
-    text = re.sub(r"(?<!_)_([^_]+)_(?!_)", r"\1", text)
     return re.sub(r"`([^`]+)`", r"\1", text)
 
 
