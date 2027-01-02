@@ -517,12 +517,16 @@ class ResultDecorateStage(Stage):
                     if isinstance(comp, Plain):
                         word_cnt += len(comp.text)
                 if word_cnt > self.forward_threshold:
-                    node = Node(
-                        uin=event.get_self_id(),
-                        name="AstrBot",
-                        content=[*result.chain],
-                    )
-                    result.chain = [node]
+                    # RespondStage sends voice messages separately on OneBot.
+                    records = [c for c in result.chain if isinstance(c, Record)]
+                    content = [c for c in result.chain if not isinstance(c, Record)]
+                    if content:
+                        node = Node(
+                            uin=event.get_self_id(),
+                            name="AstrBot",
+                            content=content,
+                        )
+                        result.chain = [*records, node]
 
             # at 回复 / 引用回复仅适用于纯文本或图文消息
             can_decorate = all(
