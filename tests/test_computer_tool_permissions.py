@@ -24,7 +24,9 @@ from astrbot.core.config import default as config_defaults
 @pytest.fixture(autouse=True)
 def available_local_sandbox(monkeypatch):
     """Test configured policies independently of the test host's isolation."""
-    monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {"status": "detected"})
+    monkeypatch.setattr(
+        util, "get_process_sandbox_status", lambda: {"status": "detected"}
+    )
     monkeypatch.setattr(util, "sys", SimpleNamespace(platform="linux"))
 
 
@@ -118,7 +120,9 @@ async def test_local_shell_filters_each_roles_new_commands(monkeypatch, tmp_path
     policies["admin"]["shell_command_blocklist"] = ["EXAMPLE"]
     booter = SimpleNamespace(shell=local.LocalShellComponent())
     monkeypatch.setattr(shell, "get_booter", AsyncMock(return_value=booter))
-    monkeypatch.setattr(shell, "workspace_root_for_context", AsyncMock(return_value=tmp_path))
+    monkeypatch.setattr(
+        shell, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
+    )
     tool = shell.LocalExecuteShellTool()
     member = _make_local_run_context("member", policies)
     admin = _make_local_run_context("admin", policies)
@@ -129,14 +133,18 @@ async def test_local_shell_filters_each_roles_new_commands(monkeypatch, tmp_path
         assert "example" in await tool.call(member, command="echo example")
         assert "Blocked" in await tool.call(member, command="echo example extra")
         assert "Blocked" in await tool.call(member, command="echo EXAMPLE")
-        assert "Blocked" in await tool.call(admin, command="echo example")
+        # Custom entries match the command position, not arbitrary arguments.
+        assert "example" in await tool.call(admin, command="echo example")
+        assert "Blocked" in await tool.call(admin, command="EXAMPLE")
         policies["member"]["shell_command_allowlist"] = []
         assert "Blocked" in await tool.call(member, command="echo example")
         policies["admin"]["shell_command_mode"] = "invalid"
         policies["member"]["shell_command_allowlist"] = [" "]
         for caller in (admin, member):
             assert "example" in await tool.call(caller, command="echo example")
-            assert "Blocked" in await tool.call(caller, command="echo reboot")
+            # Built-in entries are matched on the parsed command as well.
+            assert "Blocked" in await tool.call(caller, command="reboot")
+            assert "reboot" in await tool.call(caller, command="echo reboot")
         policies["admin"]["shell_command_mode"] = "none"
         assert "example" in await tool.call(admin, command="echo example")
     finally:
@@ -270,9 +278,16 @@ async def test_none_scope_denies_all_local_tools_before_accessing_resources(
 def test_windows_host_execution_requires_network(monkeypatch, role, allow_network):
     """Windows host execution cannot promise network isolation."""
     monkeypatch.setattr(util, "sys", SimpleNamespace(platform="win32"))
-    context = _make_local_run_context(role, {
-        role: {"filesystem_scope": "host", "allow_execution": True, "allow_network": allow_network},
-    })
+    context = _make_local_run_context(
+        role,
+        {
+            role: {
+                "filesystem_scope": "host",
+                "allow_execution": True,
+                "allow_network": allow_network,
+            },
+        },
+    )
     _, error = check_local_execution_permission(context, "Shell execution")
     if allow_network:
         assert error is None
@@ -304,7 +319,9 @@ def test_local_permission_policy_denies_disabled_execution():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["detected", "missing", "unavailable", "unsupported"])
+@pytest.mark.parametrize(
+    "status", ["detected", "missing", "unavailable", "unsupported"]
+)
 @pytest.mark.parametrize(
     "admin_scope,admin_execution,admin_network",
     [
@@ -330,13 +347,23 @@ async def test_member_denial_offers_only_available_administrator_access(
     """Offer promotion only when the effective admin policy allows execution."""
     monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {"status": status})
     policies = {
-        "member": {"filesystem_scope": "workspace", "allow_execution": False, "allow_network": False},
-        "admin": {"filesystem_scope": admin_scope, "allow_execution": admin_execution, "allow_network": admin_network},
+        "member": {
+            "filesystem_scope": "workspace",
+            "allow_execution": False,
+            "allow_network": False,
+        },
+        "admin": {
+            "filesystem_scope": admin_scope,
+            "allow_execution": admin_execution,
+            "allow_network": admin_network,
+        },
     }
     original = json.dumps(policies, sort_keys=True)
     context = _make_local_run_context("member", policies)
-    admin_can_execute = admin_execution and admin_scope != "none" and (
-        (admin_scope == "host" and admin_network) or status == "detected"
+    admin_can_execute = (
+        admin_execution
+        and admin_scope != "none"
+        and ((admin_scope == "host" and admin_network) or status == "detected")
     )
 
     result = await tool().call(context, **kwargs)
@@ -354,12 +381,23 @@ async def test_member_denial_offers_only_available_administrator_access(
 
 @pytest.mark.parametrize("role", ["member", "admin"])
 @pytest.mark.parametrize("scope,execution", [("none", False), ("workspace", True)])
-def test_other_denials_do_not_suggest_administrator_access(monkeypatch, role, scope, execution):
+def test_other_denials_do_not_suggest_administrator_access(
+    monkeypatch, role, scope, execution
+):
     """Keep isolation and disabled-file errors separate from execution grants."""
-    monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {"status": "unsupported"})
-    context = _make_local_run_context(role, {
-        role: {"filesystem_scope": scope, "allow_execution": execution, "allow_network": False},
-    })
+    monkeypatch.setattr(
+        util, "get_process_sandbox_status", lambda: {"status": "unsupported"}
+    )
+    context = _make_local_run_context(
+        role,
+        {
+            role: {
+                "filesystem_scope": scope,
+                "allow_execution": execution,
+                "allow_network": False,
+            },
+        },
+    )
 
     _, error = check_local_execution_permission(context, "Shell execution")
 
@@ -370,9 +408,12 @@ def test_other_denials_do_not_suggest_administrator_access(monkeypatch, role, sc
 
 def test_admin_execution_denial_does_not_suggest_adding_administrator_id():
     """Already-admin callers only need their role policy changed."""
-    context = _make_local_run_context("admin", {
-        "admin": {"filesystem_scope": "host", "allow_execution": False},
-    })
+    context = _make_local_run_context(
+        "admin",
+        {
+            "admin": {"filesystem_scope": "host", "allow_execution": False},
+        },
+    )
 
     _, error = check_local_execution_permission(context, "Python execution")
 
@@ -382,7 +423,9 @@ def test_admin_execution_denial_does_not_suggest_adding_administrator_id():
 
 
 @pytest.mark.parametrize("role", ["member", "admin", "unexpected"])
-@pytest.mark.parametrize("status", ["detected", "missing", "unavailable", "unsupported"])
+@pytest.mark.parametrize(
+    "status", ["detected", "missing", "unavailable", "unsupported"]
+)
 @pytest.mark.parametrize("scope", ["none", "workspace", "host"])
 @pytest.mark.parametrize("execution", [False, True])
 @pytest.mark.parametrize("network", [False, True])
@@ -390,13 +433,25 @@ def test_local_policy_never_widens_saved_permissions(
     monkeypatch, role, status, scope, execution, network
 ):
     """Check every policy combination without granting permissions on failure."""
-    monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {
-        "status": status, "backend": "bubblewrap", "error": "probe diagnostic",
-    })
+    monkeypatch.setattr(
+        util,
+        "get_process_sandbox_status",
+        lambda: {
+            "status": status,
+            "backend": "bubblewrap",
+            "error": "probe diagnostic",
+        },
+    )
     policy_role = "admin" if role == "admin" else "member"
-    saved = {"allow_execution": execution, "allow_network": network, "filesystem_scope": scope}
+    saved = {
+        "allow_execution": execution,
+        "allow_network": network,
+        "filesystem_scope": scope,
+    }
     context = _make_local_run_context(role, {policy_role: saved.copy()})
-    requires_isolation = scope != "none" and execution and (scope != "host" or not network)
+    requires_isolation = (
+        scope != "none" and execution and (scope != "host" or not network)
+    )
     blocked = requires_isolation and status != "detected"
 
     resolved, error = check_local_execution_permission(context, "Shell execution")
@@ -412,20 +467,37 @@ def test_local_policy_never_widens_saved_permissions(
         assert "Saved permissions have not been changed" not in error
         assert f"file access scope `{scope}`" in error
         assert f"current user role is `{policy_role}`" in error
-    assert context.context.context.get_config("test")["provider_settings"]["computer_use_local_permissions"][policy_role] == saved
+    assert (
+        context.context.context.get_config("test")["provider_settings"][
+            "computer_use_local_permissions"
+        ][policy_role]
+        == saved
+    )
 
 
 @pytest.mark.parametrize("status", ["missing", "unavailable", "unsupported"])
 @pytest.mark.parametrize("role", ["member", "admin"])
-@pytest.mark.parametrize("scope,execution,network", [("workspace", False, False), ("host", False, False), ("host", True, True)])
+@pytest.mark.parametrize(
+    "scope,execution,network",
+    [("workspace", False, False), ("host", False, False), ("host", True, True)],
+)
 def test_permissions_that_do_not_need_isolation_are_preserved(
     monkeypatch, status, role, scope, execution, network
 ):
     """Unavailable isolation must not replace an already usable explicit policy."""
     monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {"status": status})
-    resolved = get_local_permission_policy(_make_local_run_context(role, {
-        role: {"filesystem_scope": scope, "allow_execution": execution, "allow_network": network},
-    }))
+    resolved = get_local_permission_policy(
+        _make_local_run_context(
+            role,
+            {
+                role: {
+                    "filesystem_scope": scope,
+                    "allow_execution": execution,
+                    "allow_network": network,
+                },
+            },
+        )
+    )
     assert resolved.filesystem_scope == scope
     assert resolved.allow_execution is execution
     assert resolved.allow_network is network
@@ -435,7 +507,9 @@ def test_permissions_that_do_not_need_isolation_are_preserved(
 @pytest.mark.parametrize("role", ["member", "admin"])
 def test_unavailable_isolation_preserves_disabled_local_access(monkeypatch, role):
     """Explicitly disabled roles must not acquire Local access from fallback."""
-    monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {"status": "missing"})
+    monkeypatch.setattr(
+        util, "get_process_sandbox_status", lambda: {"status": "missing"}
+    )
     context = _make_local_run_context(role, {role: {"filesystem_scope": "none"}})
 
     assert get_local_permission_policy(context).filesystem_scope == "none"
@@ -447,15 +521,53 @@ def test_unavailable_isolation_preserves_disabled_local_access(monkeypatch, role
 @pytest.mark.parametrize(
     ("status", "detail", "recovery"),
     [
-        ({"status": "missing", "backend": "bubblewrap"}, "bubblewrap is not installed", "Install bubblewrap"),
-        ({"status": "unsupported", "backend": None}, "not supported on this platform", "Run AstrBot in an environment that supports Local process isolation"),
-        ({"status": "unavailable", "backend": "seatbelt", "error": "SandboxTimeoutError"}, "seatbelt failed its startup probe: SandboxTimeoutError", "Restore macOS Seatbelt (`sandbox-exec`) availability"),
-        ({"status": "missing", "backend": "seatbelt"}, "seatbelt is not installed", "Restore macOS Seatbelt (`sandbox-exec`) availability"),
-        ({"status": "unavailable", "backend": "appcontainer", "error": "initialization has not run"}, "appcontainer failed its startup probe: initialization has not run", "Fix the appcontainer startup failure"),
-        ({"status": "unavailable", "backend": "bubblewrap", "error": "Operation not permitted"}, "bubblewrap failed its startup probe: Operation not permitted", "Fix the bubblewrap startup failure"),
+        (
+            {"status": "missing", "backend": "bubblewrap"},
+            "bubblewrap is not installed",
+            "Install bubblewrap",
+        ),
+        (
+            {"status": "unsupported", "backend": None},
+            "not supported on this platform",
+            "Run AstrBot in an environment that supports Local process isolation",
+        ),
+        (
+            {
+                "status": "unavailable",
+                "backend": "seatbelt",
+                "error": "SandboxTimeoutError",
+            },
+            "seatbelt failed its startup probe: SandboxTimeoutError",
+            "Restore macOS Seatbelt (`sandbox-exec`) availability",
+        ),
+        (
+            {"status": "missing", "backend": "seatbelt"},
+            "seatbelt is not installed",
+            "Restore macOS Seatbelt (`sandbox-exec`) availability",
+        ),
+        (
+            {
+                "status": "unavailable",
+                "backend": "appcontainer",
+                "error": "initialization has not run",
+            },
+            "appcontainer failed its startup probe: initialization has not run",
+            "Fix the appcontainer startup failure",
+        ),
+        (
+            {
+                "status": "unavailable",
+                "backend": "bubblewrap",
+                "error": "Operation not permitted",
+            },
+            "bubblewrap failed its startup probe: Operation not permitted",
+            "Fix the bubblewrap startup failure",
+        ),
     ],
 )
-@pytest.mark.parametrize("scope,network", [("workspace", False), ("workspace", True), ("host", False)])
+@pytest.mark.parametrize(
+    "scope,network", [("workspace", False), ("workspace", True), ("host", False)]
+)
 @pytest.mark.parametrize(
     "tool,kwargs",
     [
@@ -473,9 +585,16 @@ async def test_isolation_failure_is_explained_to_llm_before_starting_tools(
     monkeypatch.setattr(shell, "get_booter", booter)
     monkeypatch.setattr(shell, "get_local_booter", booter)
     monkeypatch.setattr(python, "get_local_booter", booter)
-    context = _make_local_run_context(role, {
-        role: {"allow_execution": True, "allow_network": network, "filesystem_scope": scope},
-    })
+    context = _make_local_run_context(
+        role,
+        {
+            role: {
+                "allow_execution": True,
+                "allow_network": network,
+                "filesystem_scope": scope,
+            },
+        },
+    )
 
     result = await tool().call(context, **kwargs)
 
@@ -485,14 +604,21 @@ async def test_isolation_failure_is_explained_to_llm_before_starting_tools(
     assert f"current user role is `{role}`" in result
     assert f"1. Keep the configured restrictions: {recovery}" in result
     assert "2. Allow execution without Local isolation:" in result
-    assert ("set file access scope to `Entire environment`" in result) == (scope != "host")
+    assert ("set file access scope to `Entire environment`" in result) == (
+        scope != "host"
+    )
     assert ("this also enables execution network access" in result) == (not network)
-    assert "execution network access " + ("enabled" if network else "disabled") in result
+    assert (
+        "execution network access " + ("enabled" if network else "disabled") in result
+    )
     assert (
         "(Warning: this permits code execution with access to the entire environment "
         "and network, without isolation)."
     ) in result
-    assert "Only an administrator should explicitly authorize this broader access" not in result
+    assert (
+        "Only an administrator should explicitly authorize this broader access"
+        not in result
+    )
     assert "Local Permission Policies" in result
     assert ("Install bubblewrap" in result) == (
         status["status"] == "missing" and status["backend"] == "bubblewrap"
@@ -518,22 +644,37 @@ async def test_sandbox_launch_failure_never_retries_without_isolation(
     monkeypatch.setattr(local.asyncio, "create_subprocess_shell", direct_process)
     monkeypatch.setattr(local.asyncio, "create_subprocess_exec", direct_process)
     monkeypatch.setattr(local.subprocess, "run", direct_run)
-    context = _make_local_run_context(role, {
-        role: {"allow_execution": True, "allow_network": False, "filesystem_scope": "workspace"},
-    })
+    context = _make_local_run_context(
+        role,
+        {
+            role: {
+                "allow_execution": True,
+                "allow_network": False,
+                "filesystem_scope": "workspace",
+            },
+        },
+    )
     context.context.event.get_sender_id = lambda: "user-1"
     context.tool_call_timeout = 30
     settings = context.context.context.get_config("test")
     settings["admins_id"] = ["user-1"]
     context.context.context.get_config = lambda umo: settings
-    booter = SimpleNamespace(shell=local.LocalShellComponent(), python=local.LocalPythonComponent())
+    booter = SimpleNamespace(
+        shell=local.LocalShellComponent(), python=local.LocalPythonComponent()
+    )
     monkeypatch.setattr(shell, "get_booter", AsyncMock(return_value=booter))
     monkeypatch.setattr(python, "get_local_booter", lambda: booter)
-    monkeypatch.setattr(shell, "workspace_root_for_context", AsyncMock(return_value=tmp_path))
-    monkeypatch.setattr(python, "workspace_root_for_context", AsyncMock(return_value=tmp_path))
+    monkeypatch.setattr(
+        shell, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
+    )
+    monkeypatch.setattr(
+        python, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
+    )
 
     if tool_name == "shell":
-        result = await shell.LocalExecuteShellTool().call(context, command="echo forbidden")
+        result = await shell.LocalExecuteShellTool().call(
+            context, command="echo forbidden"
+        )
     else:
         result = await python.LocalPythonTool().call(context, code="print('forbidden')")
 
@@ -553,16 +694,22 @@ async def test_default_execution_does_not_require_isolation(
 ):
     """Keep role defaults usable without changing permissions on either role."""
     monkeypatch.setattr(util, "get_process_sandbox_status", lambda: {"status": status})
-    sandbox_factory = Mock(side_effect=AssertionError("Fallback must not launch isolation"))
+    sandbox_factory = Mock(
+        side_effect=AssertionError("Fallback must not launch isolation")
+    )
     monkeypatch.setattr(local, "create_process_sandbox", sandbox_factory)
-    context = _make_local_run_context(role, config_defaults.get_local_permission_defaults("Linux"))
+    context = _make_local_run_context(
+        role, config_defaults.get_local_permission_defaults("Linux")
+    )
     settings = context.context.context.get_config("test")
     settings["admins_id"] = ["user-1"]
     context.context.context.get_config = lambda umo: settings
     context.context.event.get_sender_id = lambda: "user-1"
     context.context.event.get_platform_name = lambda: "test"
     context.tool_call_timeout = 30
-    booter = SimpleNamespace(shell=local.LocalShellComponent(), python=local.LocalPythonComponent())
+    booter = SimpleNamespace(
+        shell=local.LocalShellComponent(), python=local.LocalPythonComponent()
+    )
     get_booter = AsyncMock(return_value=booter)
     monkeypatch.setattr(shell, "get_booter", get_booter)
     monkeypatch.setattr(python, "get_local_booter", lambda: booter)
@@ -571,15 +718,23 @@ async def test_default_execution_does_not_require_isolation(
     monkeypatch.setattr(python, "workspace_root_for_context", workspace)
     try:
         if tool_name == "shell":
-            result = await shell.LocalExecuteShellTool().call(context, command="echo legacy-fallback")
+            result = await shell.LocalExecuteShellTool().call(
+                context, command="echo legacy-fallback"
+            )
         else:
-            result = await python.LocalPythonTool().call(context, code="print('legacy-fallback')")
+            result = await python.LocalPythonTool().call(
+                context, code="print('legacy-fallback')"
+            )
         if role == "member":
             assert "Permission denied" in result
             workspace.assert_not_called()
             get_booter.assert_not_called()
         else:
-            text = result if isinstance(result, str) else "".join(item.text for item in result.content)
+            text = (
+                result
+                if isinstance(result, str)
+                else "".join(item.text for item in result.content)
+            )
             assert "legacy-fallback" in text
         sandbox_factory.assert_not_called()
     finally:

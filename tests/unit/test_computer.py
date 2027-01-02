@@ -115,6 +115,499 @@ class TestSecurityRestrictions:
         for cmd in blocked_commands:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
 
+    def test_is_safe_command_blocked_despite_obfuscation(self):
+        """Test blocked commands stay blocked when written differently."""
+        blocked_commands = [
+            # Extra or alternative whitespace must not defeat the match.
+            "rm  -rf /",
+            "sudo\trm -rf /",
+            "kill  -9 -1",
+            # Chaining onto a harmless command must not hide the payload.
+            "echo hi;rm -rf /",
+            "echo hi&&rm -rf /",
+            "echo hi || rm -rf /",
+            "true\nrm -rf /",
+            # Reaching the same binary by another path.
+            "/bin/rm -rf /",
+            "/usr/bin/rm -rf /home",
+            # Flag spelling variants.
+            "rm -r -f /home",
+            "rm --recursive --force /home",
+            # A shell started with -c runs the payload inside.
+            'sh -c "rm -rf /"',
+            "bash -c 'rm -rf /'",
+            'sh -c "echo hi; rm -rf /"',
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_allowed_alongside_blocked_text(self):
+        """Test harmless commands that merely mention dangerous words run."""
+        allowed_commands = [
+            "echo 'rm -rf happens in the sandbox'",
+            "grep -r 'rm -rf' docs/",
+            "git log --grep='rm -rf'",
+        ]
+        for cmd in allowed_commands:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
+    def test_is_safe_command_blocked_by_wrappers(self):
+        """Test a wrapped or renamed payload is still recognised."""
+        blocked_commands = [
+            # Wrappers hide the program behind their own options.
+            "env rm -rf /home",
+            "env -i rm -rf /home",
+            "nice -n 5 rm -rf /home",
+            "timeout 5 rm -rf /home",
+            "xargs rm -rf",
+            "busybox rm -rf /home",
+            "toybox rm -rf /home",
+            "nohup rm -rf /home",
+            # A leading assignment is not the program that runs.
+            "FOO=1 rm -rf /home",
+            "FOO=1 BAR=2 rm -rf /home",
+            # Suffix-less aliases of the same utilities.
+            "/usr/bin/killall python",
+            "/sbin/shutdown -h now",
+            "killall\tpython",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_single_ampersand(self):
+        """Test a payload chained with a single '&' is not treated as an argument."""
+        blocked_commands = [
+            "echo hi & rm -rf /home",
+            "true & rm -rf /home &",
+            "echo hi & shutdown -h now",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_shell_option_bundle(self):
+        """Test combined shell flags still expose the inline payload."""
+        blocked_commands = [
+            "bash -lc 'rm -rf /home'",
+            "bash -cl 'rm -rf /home'",
+            "sh -ec 'rm -rf /home'",
+            "zsh -ic 'rm -rf /home'",
+            "powershell -NoProfile -Command 'rm -rf /home'",
+            "cmd /c rd /s /q C:/Windows",
+            "cmd.exe /c del /f /s /q C:/logs",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_recursive_removal(self):
+        """Test a recursive removal is blocked even without --force."""
+        blocked_commands = [
+            "rm -r /home",
+            "rm -R /home",
+            "rm -fR /home",
+            "rm --recursive /home",
+            # GNU long options may be abbreviated to any unique prefix.
+            "rm --rec /home",
+            "rm --recurs /home",
+            # PowerShell parameters are case-insensitive and unrelated to POSIX flags.
+            "rm -Recurse -Force C:/some-dir",
+            "rm -recurse C:/some-dir",
+            # A line continuation must not hide the flags from the check.
+            "rm -r\\\n-f /home",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_opaque_payload(self):
+        """Test payloads that cannot be inspected from their text are refused."""
+        blocked_commands = [
+            "echo $(rm -rf /home)",
+            "echo `rm -rf /home`",
+            "bash -c 'echo $(rm -rf /home)'",
+            "powershell -EncodedCommand ZQBjAGgAbwA=",
+            "powershell -enc ZQBjAGgAbwA=",
+            # An unbalanced quote means the analysis cannot be trusted.
+            "echo 'unterminated",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_allowed_for_quoted_text_and_arguments(self):
+        """Test commands whose dangerous-looking text is only data are allowed."""
+        allowed_commands = [
+            "echo 'rm -rf happens inside the sandbox'",
+            "echo 'shutdown is documented here'",
+            "grep -r 'rm -rf' docs/",
+            "grep -rn 'killall python' astrbot/",
+            "git log --grep='rm -rf'",
+            "ls | grep rm",
+            "which rm",
+            "rm file.txt",
+            "rm -f file.txt",
+            # Everything after "--" is a file name, even if it looks like a flag.
+            "rm -- -r",
+            "rm -f -- -rf",
+            "kill -15 123",
+            "dd --help",
+            "python -c 'print(1)'",
+            "busybox ls",
+        ]
+        for cmd in allowed_commands:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
+    def test_is_safe_command_custom_entries_match_quoted_tokens(self):
+        """Test custom blocklist entries cannot be hidden with quoting."""
+        blocked = [
+            ("'curl' http://example.com", ("curl",)),
+            ("curl http://example.com", ("curl",)),
+            ("/usr/bin/curl http://example.com", ("curl",)),
+            ("sh -c \"'curl' http://example.com\"", ("curl",)),
+        ]
+        for cmd, commands in blocked:
+            assert _is_safe_command(cmd, "blocklist", commands) is False, (
+                f"Command '{cmd}' with {commands} should be blocked"
+            )
+        # Custom entries only match the command position, so quoted data and
+        # arguments that merely mention the entry stay allowed.
+        allowed = [
+            ("grep -r 'curl' docs/", ("curl",)),
+            ("echo 'curl'", ("curl",)),
+            ("cat 'curl'", ("curl",)),
+            ("echo 'EXAMPLE'", ("EXAMPLE",)),
+            ("echo 'my prog'", ("my prog",)),
+            ("grep -r 'rm -rf' docs/", ("rm -rf",)),
+        ]
+        for cmd, commands in allowed:
+            assert _is_safe_command(cmd, "blocklist", commands) is True, (
+                f"Command '{cmd}' with {commands} should be allowed"
+            )
+
+    def test_is_safe_command_uses_configured_entry_granularity(self):
+        """Test each configured entry blocks only the commands it names."""
+        assert _is_safe_command("rm -rf /home", "blocklist", ("rm -r",)) is True
+        assert _is_safe_command("rm -r /home", "blocklist", ("rm -r",)) is False
+        assert _is_safe_command("rm -r /home", "blocklist", ("rm -rf",)) is True
+        assert _is_safe_command("rm -rf /home", "blocklist", ("rm -rf",)) is False
+        assert _is_safe_command("rd /s /q C:/tmp", "blocklist", ("rm -r",)) is True
+        assert _is_safe_command("del /s /q C:/tmp", "blocklist", ("rm -r",)) is True
+        assert _is_safe_command("kill -SIGKILL 1", "blocklist", ("kill -9",)) is False
+        assert _is_safe_command("pkill -SIGKILL x", "blocklist", ("kill -9",)) is False
+        assert _is_safe_command("kill -9 1", "blocklist", ("kill -9",)) is False
+
+    def test_is_safe_command_empty_blocklist_fails_closed(self):
+        """Test lines that cannot be analysed statically stay rejected."""
+        assert _is_safe_command("echo $(date)", "blocklist", ()) is False
+        assert _is_safe_command("echo hi", "blocklist", ()) is True
+
+    def test_is_safe_command_checks_env_split_string_payload(self):
+        """Test env -S / --split-string payloads are inspected recursively."""
+        blocked = [
+            "env -S 'rm -rf /'",
+            "env --split-string='rm -rf /'",
+            "env -S'rm -rf /'",
+            "env --split-string 'shutdown now'",
+            "env -iS 'rm -rf /'",
+            "env -vS 'rm -rf /'",
+            "env -iS'rm -rf /'",
+            "env --split='rm -rf /'",
+            "env --split-str='rm -rf /'",
+            "env -S \"-i 'rm' -rf /\"",
+            "env -S \"-- 'rm' -rf /\"",
+            "env -S \"-u FOO 'rm' -rf /\"",
+            # A lone '-' is equivalent to -i and continues option parsing.
+            "env - 'rm' -rf /",
+            # GNU long options accept any unambiguous prefix.
+            "env --s 'rm -rf /'",
+            "env --sp 'rm -rf /'",
+            "env --u FOO 'rm' -rf /",
+            "env --un FOO 'rm' -rf /",
+            "env --ch /tmp 'rm' -rf /",
+            # GNU env -S backslash escapes split arguments.
+            "env -S 'rm\\_-rf\\_/'",
+            # A single-quoted payload still treats \_ as an argument separator.
+            "env -S \"'rm\\_-rf\\_/'\"",
+        ]
+        for cmd in blocked:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+        allowed = [
+            "env -S 'echo hi'",
+            "env --split-string='echo hi'",
+            "env -iS 'echo hi'",
+            "env --split='echo hi'",
+            "env - 'echo' hi",
+            # The split payload is an argument list, not a shell line.
+            "env -S 'echo hi' rm -rf /",
+        ]
+        for cmd in allowed:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
+    def test_is_safe_command_checks_eval_and_find_exec(self):
+        """Test commands that run a payload are inspected, not matched as text."""
+        blocked = [
+            "eval rm -rf /",
+            "eval 'rm -rf /'",
+            "coproc rm -rf /",
+            "find . -exec rm -rf {} +",
+            "find . -exec 'rm' '-rf' / +",
+            # Shell builtins that run a payload.
+            "builtin eval rm -rf /",
+            "builtin eval 'rm -rf /'",
+            # A named coprocess still runs its command.
+            "coproc foo rm -rf /",
+            # ANSI-C quoting hides the program name from shlex.
+            "eval $'rm' -rf /",
+        ]
+        for cmd in blocked:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+        allowed = [
+            "eval echo hi",
+            "find . -name '*.py'",
+            "find . -exec echo {} +",
+            # Option values may look like find actions.
+            "find . -name -exec",
+            "find . -name '-exec'",
+        ]
+        for cmd in allowed:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
+    def test_is_safe_command_skips_wrapper_option_values(self):
+        """Test options taking a value do not hide the wrapped command."""
+        blocked = [
+            "xargs -I {} 'rm' -rf {}",
+            "xargs -I {} '/bin/rm' '-rf' '/'",
+            "timeout -k 1 5 'rm' -rf /",
+            "timeout -k 1 5 '/bin/rm' '-rf' '/'",
+            # Boolean wrapper flags must not swallow the next token.
+            "timeout -f 5 rm -rf /",
+            "setsid -f rm -rf /",
+            "time -a rm -rf /",
+            # ionice options taking a value.
+            "ionice -c 3 rm -rf /",
+            "ionice -n 7 rm -rf /",
+            # exec -a sets argv[0] and still runs the following command.
+            "exec -a foo rm -rf /",
+            "exec -c -a foo rm -rf /",
+            "exec -l -a foo rm -rf /",
+            "exec -a foo sh -c 'rm -rf /'",
+            "env -S 'exec -a foo rm -rf /'",
+            # xargs options taking a value.
+            "xargs --max-chars 500 rm -rf /",
+            "xargs --process-slot-var X rm -rf /",
+            "xargs -f /tmp/list rm -rf /",
+            # Subshells, function bodies and grouped commands still run.
+            "coproc foo ( rm -rf / )",
+            "coproc ( rm -rf / )",
+            "( rm -rf / )",
+            "f() { rm -rf /; }",
+            # Parentheses without spaces must not hide the command.
+            "(rm -rf /)",
+            "(rm -rf / )",
+            "true && (rm -rf /)",
+            "echo hi; (rm -rf /)",
+            "sh -c '(rm -rf /)'",
+            "eval '(rm -rf /)'",
+            "env -S '(rm -rf /)'",
+            "coproc (rm -rf /)",
+            "coproc foo (rm -rf /)",
+            # Function definitions with or without spaces still run their body.
+            "f(){ rm -rf /; }",
+            "f(){ rm -rf /; }; f",
+            "foo () { rm -rf /; }",
+            "f () { rm -rf /; }",
+            "function f(){ rm -rf /; }",
+            "function f () { rm -rf /; }",
+            # GNU long option prefixes for wrapper value options.
+            "xargs --max-c 500 rm -rf /",
+            "xargs --max-a 1 rm -rf /",
+            "timeout --signa KILL 5 rm -rf /",
+            "timeout --kill-a 1 5 rm -rf /",
+            "time --out x rm -rf /",
+            "time --forma x rm -rf /",
+            "ionice --classd 3 rm -rf /",
+            "ionice --pi 123 rm -rf /",
+            # Per-wrapper long option tables: boolean abbreviations must not
+            # swallow the command, and ambiguous value options must.
+            "setsid --c rm -rf /",
+            "setsid --c sh -c 'rm -rf /'",
+            "setsid --c /bin/rm -rf /",
+            "time --a rm -rf /",
+            "time --a sh -c 'rm -rf /'",
+            "/usr/bin/time --a rm -rf /",
+            "command time --a rm -rf /",
+            "env time --a rm -rf /",
+            "timeout --s KILL 5 rm -rf /",
+            "xargs --a /tmp/list rm -rf /",
+            "stdbuf --e 0 rm -rf /",
+            "ionice --c 3 rm -rf /",
+            "ionice --u 0 rm -rf /",
+            # Numeric kill signal spellings.
+            "kill -n 9 1",
+            "kill -n9 1",
+            "kill -s 09 1",
+            "kill -s +9 1",
+            "kill -09 1",
+            "kill --signal=09 1",
+            # Short-option clusters and long-option prefixes.
+            "time -af %e rm -rf /",
+            "time -pf %e rm -rf /",
+            "xargs -rn 1 rm -rf /",
+            "xargs -0rn 1 rm -rf /",
+            "timeout -vk 5 10 rm -rf /",
+            "ionice -tc 3 rm -rf /",
+            "exec -la foo rm -rf /",
+            "kill --sig=9 1",
+            "kill --s=9 1",
+            "kill --sign=9 1",
+            "kill --sig 9 1",
+            "pkill -9 rm",
+            # kill options that take values before the signal.
+            "kill -q 5 -9 1",
+            "kill -q 5 --signal=9 1",
+            "kill --queue 5 -9 1",
+            "kill --timeout 1000 -9 1",
+            "kill --timeout 1000 --signal=9 1",
+            "kill -a -9 1",
+            "kill -a --signal=9 1",
+            "kill --all -9 1",
+            "kill -r -9 1",
+            "kill -r --signal=9 1",
+            "kill --require-handler --signal=9 1",
+            # pkill options before the signal, and signal aliases.
+            "pkill -s 1 -9 rm",
+            "pkill -s 1 --signal=9 rm",
+            "pkill -s 1 --signal=KILL rm",
+            "pkill -s 1 -KILL rm",
+            "pkill -q 1 -9 rm",
+            "pkill -O 10 -9 rm",
+            "pkill -r R -9 rm",
+            "pkill -d X -9 rm",
+            "pkill --uid 0 --signal=9 rm",
+            "pkill --euid 0 --signal=9 rm",
+            "pkill --pgroup 1 -9 rm",
+            "pkill -signal KILL rm",
+            "pkill -signal 9 rm",
+            "pkill -sig KILL rm",
+            "pkill -sig=9 rm",
+            "pkill -sign=9 rm",
+            "pkill -signal=9 rm",
+            "pkill -+9 rm",
+            # Signal aliases are recognised, so a later -9 is still found.
+            "pkill -RTMIN+1 -9 rm",
+            "pkill -CLD -9 rm",
+            "pkill -IOT -9 rm",
+            # Abbreviated long options and signal names.
+            "rm --r -f /",
+            "kill -s KILL 1",
+            "kill -s SIGKILL 1",
+            "kill -KILL 1",
+            # "-sig..." and "-sIG..." are signal spellings, not -s values.
+            "kill -sigkill 1",
+            "/usr/bin/kill -sigkill 1",
+            "command kill -sigkill 1",
+            "busybox kill -sigkill 1",
+            "kill -sIgKILL 1",
+            "kill -sIGKILL 1",
+            "kill -sigKILL 1",
+            "kill -a -sigkill 1",
+            "kill -q 5 -sigkill 1",
+            "kill --timeout 1000 -sigkill 1",
+            "kill -sigkill -1",
+        ]
+        for cmd in blocked:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+        allowed = [
+            "xargs -I {} echo {}",
+            "timeout -k 1 5 echo hi",
+            "timeout -f 5 echo hi",
+            "setsid -f echo hi",
+            "time -a echo hi",
+            "ionice -c 3 echo hi",
+            "exec -a foo echo hi",
+            "( echo hi )",
+            "f() { echo hi; }",
+            "f(){ echo hi; }",
+            "function f { echo hi; }",
+            "kill -15 1",
+            # "--" and operands are not signals.
+            "kill -- -9",
+            "kill -15 -9",
+            "kill -s TERM -- -9",
+            # Boolean long options and valid signals.
+            "setsid --ctty echo hi",
+            "time --append echo hi",
+            "timeout --signal KILL 5 echo hi",
+            "xargs --arg-file /tmp/list echo hi",
+            "stdbuf --error 0 echo hi",
+            "ionice --class 3 echo hi",
+            "ionice --uid 0 echo hi",
+            "kill -n 15 1",
+            "kill -s 15 1",
+            "time -a echo hi",
+            "xargs -n 1 echo hi",
+            "timeout -k 5 10 echo hi",
+            "time -af %e echo hi",
+            "kill --signal=15 1",
+            "kill --signal TERM 1",
+            "kill --signal=TERM 1",
+            # pkill's -n is --newest and -s is --session, not a signal.
+            "pkill -n 9 rm",
+            "pkill -s 1 rm",
+            "pkill -f pattern",
+            "pkill -u user",
+            # Non-KILL signals and aliases are allowed, like pkill -15.
+            "pkill -RTMIN+1 rm",
+            "pkill -CLD rm",
+            "pkill -IOT rm",
+            "pkill -RTMAX rm",
+            # kill signal spellings that are not the KILL signal.
+            "kill -s TERM 1",
+            "kill -l 9",
+            "kill -sIGTERM 1",
+            "kill -sigterm 1",
+        ]
+        for cmd in allowed:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
+    def test_is_safe_command_custom_entries_after_wrappers(self):
+        """Test custom entries match the command a wrapper would run."""
+        blocked = [
+            ("sudo 'curl' x", ("curl",)),
+            ("sudo -u root 'curl' x", ("curl",)),
+            ("doas 'curl' x", ("curl",)),
+            # sudo -s/-i/--shell run the remaining arguments as a shell line.
+            ("sudo -s 'curl x'", ("curl",)),
+            ("sudo -i 'rm -rf /'", ("rm -rf",)),
+            ("sudo -u root -s 'curl x'", ("curl",)),
+            ("sudo --shell 'curl x'", ("curl",)),
+            # -h consumes a host argument before the command.
+            ("sudo -h host 'curl' x", ("curl",)),
+            ("sudo -h host 'rm' -rf /", ("rm -rf",)),
+            # Boolean wrapper flags do not consume the command.
+            ("timeout -f 5 curl x", ("curl",)),
+            ("setsid -f curl x", ("curl",)),
+            ("time -a curl x", ("curl",)),
+            # ionice options taking a value.
+            ("ionice -c 3 curl x", ("curl",)),
+            ("exec -a foo curl x", ("curl",)),
+            ("(curl x)", ("curl",)),
+            ("(rm -rf /)", ("rm -rf",)),
+            ("time -af %e curl", ("curl",)),
+        ]
+        for cmd, commands in blocked:
+            assert _is_safe_command(cmd, "blocklist", commands) is False, (
+                f"Command '{cmd}' with {commands} should be blocked"
+            )
+        # Custom entries only match the command position, never arguments.
+        allowed = [
+            ("echo curl", ("curl",)),
+            ("cat /tmp/curl", ("curl",)),
+            ("grep -r curl docs/", ("curl",)),
+            ("env -S 'grep -r curl docs/'", ("curl",)),
+        ]
+        for cmd, commands in allowed:
+            assert _is_safe_command(cmd, "blocklist", commands) is True, (
+                f"Command '{cmd}' with {commands} should be allowed"
+            )
+
 
 class TestLocalShellComponent:
     """Tests for LocalShellComponent."""
@@ -138,8 +631,11 @@ class TestLocalShellComponent:
     @pytest.mark.asyncio
     async def test_exec_respects_explicit_command_lists(self):
         shell = LocalShellComponent()
+        # Custom entries match the command position, not arbitrary arguments.
         with pytest.raises(PermissionError):
-            await shell.exec("echo example", commands=("EXAMPLE",))
+            await shell.exec("EXAMPLE", commands=("EXAMPLE",))
+        result = await shell.exec("echo example", commands=("EXAMPLE",))
+        assert result["stdout"].strip() == "example"
         result = await shell.exec("echo example", commands=())
         assert result["stdout"].strip() == "example"
         with pytest.raises(PermissionError):
@@ -658,7 +1154,9 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_booter_init(self):
         """Test ShipyardBooter initialization."""
-        with patch("astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient"):
+        with patch(
+            "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient"
+        ):
             from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
                 ShipyardBooter,
             )
