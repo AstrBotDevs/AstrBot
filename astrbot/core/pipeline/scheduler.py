@@ -105,6 +105,14 @@ class PipelineScheduler:
                             )
                             # The downstream stages already handled this result.
                             return
+                # A stage may stop the event and exhaust without yielding
+                # (e.g. inbound content-safety block). Honor that instead
+                # of advancing to later stages.
+                if event.is_stopped():
+                    logger.debug(
+                        f"Stage {stage.__class__.__name__} stopped event propagation.",
+                    )
+                    break
             else:
                 # 如果返回的是普通协程(不含yield的async函数), 则不进入下一层(基线条件)
                 # 简单地等待它执行完成, 然后继续执行下一个阶段
