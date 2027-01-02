@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from datetime import timedelta
 from pathlib import Path, PureWindowsPath
@@ -464,6 +465,8 @@ class MCPClient:
         self.name: str | None = None
         self.active: bool = True
         self.tools: list[mcp.Tool] = []
+        self.on_tools_changed: Callable[[list[mcp.Tool]], Awaitable[None]] | None = None
+        self._tools_lock = asyncio.Lock()
         self.server_errlogs: list[str] = []
         self.running_event = asyncio.Event()
 
@@ -498,16 +501,39 @@ class MCPClient:
         stack = self.exit_stack = AsyncExitStack()
         try:
             try:
-                await self._do_connect(mcp_server_config, name)
+                tools_changed = await self._do_connect(mcp_server_config, name)
             except Exception as exc:
                 if not ready.done():
                     ready.set_exception(exc)
                 raise
             else:
+                # The caller immediately fetches the initial catalog. Do not race
+                # it with notifications already received during initialization.
+                tools_changed.clear()
                 if not ready.done():
                     ready.set_result(None)
-            # Hold the connection open until cancelled.
-            await asyncio.Event().wait()
+            # The SDK reader must stay free to receive the list_tools response.
+            # Bound each background refresh even on stdio, which has no default
+            # session timeout.
+            refresh_timeout = _prepare_config(mcp_server_config).get(
+                "session_read_timeout", 60
+            )
+            while True:
+                await tools_changed.wait()
+                # Batch notifications for a fixed window, then retry transient
+                # failures twice. Changes during a fetch stay pending.
+                for delay in (0.25, 1, 2):
+                    await asyncio.sleep(delay)
+                    tools_changed.clear()
+                    try:
+                        async with asyncio.timeout(refresh_timeout):
+                            await self.list_tools_and_save()
+                    except Exception as exc:
+                        logger.warning(
+                            f"Failed to refresh tools for MCP server {name}: {exc!r}"
+                        )
+                    else:
+                        break
         finally:
             try:
                 await stack.aclose()
@@ -615,11 +641,19 @@ class MCPClient:
                     continue
                 raise
 
-    async def _do_connect(self, mcp_server_config: dict, name: str) -> None:
+    async def _do_connect(self, mcp_server_config: dict, name: str) -> asyncio.Event:
         """Internal: perform the actual connection inside _run_connection's task."""
         # exit_stack is always set by _run_connection before _do_connect is called.
         assert self.exit_stack is not None
         cfg = _prepare_config(mcp_server_config.copy())
+
+        tools_changed = asyncio.Event()
+
+        async def message_handler(message) -> None:
+            if isinstance(message, mcp.types.ServerNotification) and isinstance(
+                message.root, mcp.types.ToolListChangedNotification
+            ):
+                tools_changed.set()
 
         def logging_callback(
             msg: str | mcp.types.LoggingMessageNotificationParams,
@@ -680,6 +714,7 @@ class MCPClient:
                     mcp.ClientSession(
                         *streams,
                         read_timeout_seconds=read_timeout,
+                        message_handler=message_handler,
                         logging_callback=logging_callback,  # type: ignore
                     ),
                 )
@@ -727,6 +762,7 @@ class MCPClient:
                         read_stream=read_s,
                         write_stream=write_s,
                         read_timeout_seconds=read_timeout,
+                        message_handler=message_handler,
                         logging_callback=logging_callback,  # type: ignore
                     ),
                 )
@@ -767,17 +803,24 @@ class MCPClient:
 
             # Create a new client session
             self.session = await self.exit_stack.enter_async_context(
-                mcp.ClientSession(*stdio_transport),
+                mcp.ClientSession(*stdio_transport, message_handler=message_handler),
             )
         await self.session.initialize()
+        return tools_changed
 
     async def list_tools_and_save(self) -> mcp.ListToolsResult:
         """List all tools from the server and save them to self.tools"""
-        if not self.session:
-            raise Exception("MCP Client is not initialized")
-        response = await self.session.list_tools()
-        self.tools = response.tools
-        return response
+        async with self._tools_lock:
+            session = self.session
+            if not session:
+                raise Exception("MCP Client is not initialized")
+            response = await session.list_tools()
+            if self.session is session:
+                # Publish the dashboard snapshot only after registration succeeds.
+                if self.on_tools_changed is not None:
+                    await self.on_tools_changed(response.tools)
+                self.tools = response.tools
+            return response
 
     def _cancel_connection_task(self, task: asyncio.Task) -> None:
         """Cancel a connection owner task and track it until it finishes."""
