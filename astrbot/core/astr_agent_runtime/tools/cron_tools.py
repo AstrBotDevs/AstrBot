@@ -132,11 +132,9 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             if principal is not None:
                 payload["principal"] = asdict(principal)
 
+            # Timezone is a system setting; profiles may retain a stale default.
             tz_name = str(
-                context.context.context.get_config(
-                    umo=context.context.event.unified_msg_origin
-                ).get("timezone")
-                or ""
+                context.context.context.get_config().get("timezone") or ""
             ).strip()
             tzinfo = None
             if tz_name:
@@ -305,10 +303,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             if not jobs:
                 return "No cron jobs found." + hidden_note
             tz_name = str(
-                context.context.context.get_config(
-                    umo=context.context.event.unified_msg_origin
-                ).get("timezone")
-                or ""
+                context.context.context.get_config().get("timezone") or ""
             ).strip()
             tzinfo = None
             if tz_name:
