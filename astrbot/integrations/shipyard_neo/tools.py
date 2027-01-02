@@ -1,18 +1,53 @@
+"""Expose the Neo SDK's execution history and skill releases to the main agent."""
+
+from __future__ import annotations
+
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from astrbot.api import FunctionTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import ToolExecResult
 from astrbot.core.astr_agent_runtime.computer_access import (
+    bind_computer_for_context,
     check_admin_permission,
-    computer_for_context,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.computer.components.skills import SkillLifecycle
-from astrbot.core.skills.release_sync import SkillReleaseManager
+from astrbot.core.computer.providers.registry import DEFAULT_SANDBOX
+
+from .release_sync import SkillReleaseManager
+
+if TYPE_CHECKING:
+    from astrbot.core.computer.providers.shipyard_neo import ShipyardNeoBooter
+
+
+async def _neo_session(context: ContextWrapper[AstrAgentContext]) -> ShipyardNeoBooter:
+    from astrbot.core.computer.providers.shipyard_neo import ShipyardNeoBooter
+
+    # A tool selected before a runtime switch must not start the replacement.
+    ctx = context.context
+    settings = ctx.context.get_config(umo=ctx.event.unified_msg_origin).get(
+        "provider_settings", {}
+    )
+    name = settings.get("sandbox", {}).get("booter", DEFAULT_SANDBOX)
+    if (
+        settings.get("computer_use_runtime") != "sandbox"
+        or name.lower() != ShipyardNeoBooter.provider_name
+    ):
+        raise RuntimeError("Shipyard Neo is not configured for this session.")
+
+    computer = await bind_computer_for_context(context)
+    if error := check_admin_permission(context, "Using skill lifecycle tools"):
+        raise PermissionError(error)
+    binding = computer.binding
+    if binding is None or not isinstance(binding.provider, ShipyardNeoBooter):
+        raise RuntimeError("A Shipyard Neo session is required.")
+    neo = binding.provider
+    if neo.bay_client is None or neo.sandbox is None:
+        raise RuntimeError("Shipyard Neo is not initialized.")
+    return neo
 
 
 def _to_jsonable(model_like: Any) -> Any:
@@ -36,14 +71,13 @@ class SkillToolBase(FunctionTool):
     async def _run(
         self,
         context: ContextWrapper[AstrAgentContext],
-        operation: Callable[[SkillLifecycle], Awaitable[Any]],
+        operation: Callable[[ShipyardNeoBooter], Awaitable[Any]],
         error_action: str,
     ) -> ToolExecResult:
         if err := check_admin_permission(context, "Using skill lifecycle tools"):
             return err
         try:
-            service = await computer_for_context(context).skill_lifecycle()
-            result = await operation(service)
+            result = await operation(await _neo_session(context))
             return _to_json_text(result)
         except Exception as e:
             return f"{self.error_prefix} {error_action}: {str(e)}"
@@ -82,7 +116,7 @@ class GetExecutionHistoryTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda service: service.history.get_execution_history(
+            lambda neo: neo.sandbox.get_execution_history(
                 exec_type=exec_type,
                 success_only=success_only,
                 limit=limit,
@@ -122,7 +156,7 @@ class AnnotateExecutionTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda service: service.history.annotate_execution(
+            lambda neo: neo.sandbox.annotate_execution(
                 execution_id=execution_id,
                 description=description,
                 tags=tags,
@@ -171,7 +205,7 @@ class CreateSkillPayloadTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: client.skills.create_payload(
+            lambda neo: neo.bay_client.skills.create_payload(
                 payload=payload,
                 kind=kind,
             ),
@@ -200,7 +234,7 @@ class GetSkillPayloadTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: client.skills.get_payload(payload_ref),
+            lambda neo: neo.bay_client.skills.get_payload(payload_ref),
             error_action="getting skill payload",
         )
 
@@ -248,7 +282,7 @@ class CreateSkillCandidateTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: client.skills.create_candidate(
+            lambda neo: neo.bay_client.skills.create_candidate(
                 skill_key=skill_key,
                 source_execution_ids=source_execution_ids,
                 scenario_key=scenario_key,
@@ -285,7 +319,7 @@ class ListSkillCandidatesTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: client.skills.list_candidates(
+            lambda neo: neo.bay_client.skills.list_candidates(
                 status=status,
                 skill_key=skill_key,
                 limit=limit,
@@ -324,7 +358,7 @@ class EvaluateSkillCandidateTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: client.skills.evaluate_candidate(
+            lambda neo: neo.bay_client.skills.evaluate_candidate(
                 candidate_id,
                 passed=passed,
                 score=score,
@@ -378,10 +412,10 @@ class PromoteSkillCandidateTool(SkillToolBase):
             return "Error promoting skill candidate: stage must be canary or stable."
 
         try:
-            client = await computer_for_context(context).skill_lifecycle()
+            neo = await _neo_session(context)
             sync_mgr = SkillReleaseManager()
             result = await sync_mgr.promote_with_optional_sync(
-                client,
+                neo.bay_client,
                 candidate_id=candidate_id,
                 stage=stage,
                 sync_to_local=sync_to_local,
@@ -434,7 +468,7 @@ class ListSkillReleasesTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: client.skills.list_releases(
+            lambda neo: neo.bay_client.skills.list_releases(
                 skill_key=skill_key,
                 active_only=active_only,
                 stage=stage,
@@ -466,7 +500,7 @@ class RollbackSkillReleaseTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: client.skills.rollback_release(release_id),
+            lambda neo: neo.bay_client.skills.rollback_release(release_id),
             error_action="rolling back skill release",
         )
 
@@ -498,8 +532,8 @@ class SyncSkillReleaseTool(SkillToolBase):
     ) -> ToolExecResult:
         return await self._run(
             context,
-            lambda client: _sync_release_to_dict(
-                client,
+            lambda neo: _sync_release_to_dict(
+                neo.bay_client,
                 release_id=release_id,
                 skill_key=skill_key,
                 require_stable=require_stable,

@@ -15,7 +15,6 @@ from ..components import (
     PythonComponent,
     ShellComponent,
 )
-from ..components.skills import SkillLifecycle
 from .registry import NEO_SERVICES
 from .shell_background import build_detached_shell_command
 from .shipyard_search_file_util import search_files_via_shell
@@ -856,12 +855,6 @@ class ShipyardNeoBooter(ComputerBooter):
         if self._shell is None:
             raise RuntimeError("ShipyardNeoBooter is not initialized.")
         return self._shell
-
-    @property
-    def skill_lifecycle(self) -> SkillLifecycle | None:
-        if self._client is None or self._sandbox is None:
-            return None
-        return SkillLifecycle(self._client.skills, self._sandbox)
 
     @property
     def browser(self) -> BrowserComponent:

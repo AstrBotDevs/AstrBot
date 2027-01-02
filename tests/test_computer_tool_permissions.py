@@ -14,12 +14,11 @@ from astrbot.core.astr_agent_runtime.tools.computer_tools import fs, python, she
 from astrbot.core.astr_agent_runtime.tools.computer_tools.browser import (
     BrowserExecTool,
 )
-from astrbot.core.astr_agent_runtime.tools.computer_tools.skill_lifecycle import (
-    GetExecutionHistoryTool,
-)
 from astrbot.core.computer import process_sandbox
 from astrbot.core.computer.providers import local
+from astrbot.core.computer.providers.shipyard_neo import ShipyardNeoBooter
 from astrbot.core.config import default as config_defaults
+from astrbot.integrations.shipyard_neo.tools import GetExecutionHistoryTool
 
 
 @pytest.fixture(autouse=True)
@@ -601,20 +600,21 @@ async def test_neo_skill_tool_allows_non_admin_when_admin_requirement_disabled(
     monkeypatch,
 ):
     async def _fake_get_booter(_ctx, _session_id):
-        return SimpleNamespace(
-            capabilities=("skill_lifecycle",),
-            skill_lifecycle=SimpleNamespace(history=_FakeSandbox()),
-        )
+        return Mock(spec=ShipyardNeoBooter, bay_client=Mock(), sandbox=_FakeSandbox())
 
     monkeypatch.setattr(
         "astrbot.core.astr_agent_runtime.computer_access.get_booter",
         _fake_get_booter,
     )
 
-    result = await GetExecutionHistoryTool().call(
-        _make_run_context(require_admin=False),
-        limit=5,
-    )
+    context = _make_run_context(require_admin=False)
+    context.context.context.get_config = lambda umo: {
+        "provider_settings": {
+            "computer_use_runtime": "sandbox",
+            "computer_use_require_admin": False,
+        }
+    }
+    result = await GetExecutionHistoryTool().call(context, limit=5)
 
     payload = json.loads(result)
     assert payload["items"] == []

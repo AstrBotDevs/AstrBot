@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from astrbot.core.workspace import Workspace, WorkspaceBinding
 
     from .components.shell import ShellSessions
-    from .components.skills import SkillLifecycle
 
 
 @dataclass(frozen=True)
@@ -99,16 +98,6 @@ class Computer:
         ):
             raise RuntimeError("Shell sessions are unavailable.")
         return binding.provider.shell
-
-    async def skill_lifecycle(self) -> SkillLifecycle:
-        """Resolve the current caller's skill authoring service for one operation."""
-        binding = await self._execution(
-            "Using skill lifecycle tools", "skill_lifecycle"
-        )
-        service = binding.provider.skill_lifecycle
-        if service is None:
-            raise RuntimeError("Skill lifecycle operations are unavailable.")
-        return service
 
     async def exec(
         self,

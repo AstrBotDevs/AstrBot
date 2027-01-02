@@ -14,7 +14,6 @@ from .components import (
     PythonComponent,
     ShellComponent,
 )
-from .components.skills import SkillLifecycle
 
 
 class ComputerBooter:
@@ -42,10 +41,6 @@ class ComputerBooter:
         None indicates an unknown profile. Running adapters must declare the
         operations they provide. Unknown capabilities never grant access.
         """
-        return None
-
-    @property
-    def skill_lifecycle(self) -> SkillLifecycle | None:
         return None
 
     @property

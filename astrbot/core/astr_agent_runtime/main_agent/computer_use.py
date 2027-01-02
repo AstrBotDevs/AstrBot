@@ -8,12 +8,13 @@ from astrbot.core import logger
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools import build_computer_tools
-from astrbot.core.computer.computer_client import tool_capabilities
+from astrbot.core.computer.computer_client import get_cached_booter, tool_capabilities
 from astrbot.core.computer.providers.registry import DEFAULT_SANDBOX, sandbox_provider
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
 from astrbot.core.utils.runtime_env import resolve_windows_shell
+from astrbot.integrations import SANDBOX_TOOL_EXTENSIONS
 
 from .config import MainAgentBuildConfig
 from .workspace import resolve_workspace_path
@@ -134,18 +135,9 @@ def _apply_sandbox_tools(
             "Use paths relative to the sandbox workspace root for file operations. "
             "Use `result.png` instead of `/workspace/result.png`.\n"
         )
-    if "astrbot_create_skill_candidate" in tools:
-        runtime_prompt += (
-            "\n## Skill Lifecycle Workflow\n"
-            "When user asks to create/update a reusable skill, use lifecycle tools instead of directly writing local skill folders.\n"
-            "Preferred sequence:\n"
-            "1) Use `astrbot_create_skill_payload` to store canonical payload content and get `payload_ref`.\n"
-            "2) Use `astrbot_create_skill_candidate` with `skill_key` + `source_execution_ids` (and optional `payload_ref`) to create a candidate.\n"
-            "3) Use `astrbot_promote_skill_candidate` to release: `stage=canary` for trial; `stage=stable` for production.\n"
-            "For stable release, set `sync_to_local=true` to sync `payload.skill_markdown` into local `SKILL.md`.\n"
-            "Do not treat ad-hoc generated files as reusable skills unless they are captured via payload/candidate/release.\n"
-            "To update an existing skill, create a new payload/candidate and promote a new release version; avoid patching old local folders directly.\n"
-        )
+    extension = SANDBOX_TOOL_EXTENSIONS.get(name.lower())
+    if extension is not None:
+        runtime_prompt += extension(req.func_tool, get_cached_booter(session_id, name))
 
     if {
         "astrbot_cua_screenshot",

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
+
+from astrbot.core.computer.providers.shipyard_neo import ShipyardNeoBooter
 
 # ═══════════════════════════════════════════════════════════════
 # ShipyardNeoBooter.capabilities
@@ -114,7 +116,11 @@ class TestApplySandboxToolsConditional:
         fn = _import_apply_sandbox_tools()
         config = _make_config("shipyard_neo")
         req = _make_req()
-        fake_booter = SimpleNamespace(capabilities=["python", "shell", "filesystem"], services={"skill_lifecycle"})
+        fake_booter = Mock(
+            spec=ShipyardNeoBooter,
+            capabilities=["python", "shell", "filesystem"],
+            services=ShipyardNeoBooter.services,
+        )
 
         with patch(
             "astrbot.core.computer.computer_client.session_booter",
@@ -134,7 +140,11 @@ class TestApplySandboxToolsConditional:
         fn = _import_apply_sandbox_tools()
         config = _make_config("shipyard_neo")
         req = _make_req()
-        fake_booter = SimpleNamespace(capabilities=["python"], services={"skill_lifecycle"})
+        fake_booter = Mock(
+            spec=ShipyardNeoBooter,
+            capabilities=["python"],
+            services=ShipyardNeoBooter.services,
+        )
 
         with patch(
             "astrbot.core.computer.computer_client.session_booter",

@@ -120,7 +120,6 @@ def _boxlite(sandbox_cfg: dict, session_id: str) -> ComputerBooter:
 FILE_SERVICES = frozenset({"upload", "download", "skill_sync"})
 NEO_SERVICES = FILE_SERVICES | {
     "relative_paths",
-    "skill_lifecycle",
     "workspace_transfer",
 }
 BOX_SERVICES = frozenset({"upload", "skill_sync"})

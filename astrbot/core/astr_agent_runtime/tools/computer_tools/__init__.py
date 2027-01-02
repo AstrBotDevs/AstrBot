@@ -18,49 +18,25 @@ from .fs import (
 )
 from .python import LocalPythonTool, PythonTool
 from .shell import ExecuteShellTool, LocalExecuteShellTool, ShellSessionTool
-from .skill_lifecycle import (
-    AnnotateExecutionTool,
-    CreateSkillCandidateTool,
-    CreateSkillPayloadTool,
-    EvaluateSkillCandidateTool,
-    GetExecutionHistoryTool,
-    GetSkillPayloadTool,
-    ListSkillCandidatesTool,
-    ListSkillReleasesTool,
-    PromoteSkillCandidateTool,
-    RollbackSkillReleaseTool,
-    SyncSkillReleaseTool,
-)
 
 __all__ = [
-    "AnnotateExecutionTool",
     "BrowserBatchExecTool",
     "BrowserExecTool",
-    "CreateSkillCandidateTool",
-    "CreateSkillPayloadTool",
     "CuaKeyboardTypeTool",
     "CuaMouseClickTool",
     "CuaScreenshotTool",
-    "EvaluateSkillCandidateTool",
     "ExecuteShellTool",
     "FileDownloadTool",
     "FileEditTool",
     "FileReadTool",
     "FileUploadTool",
     "FileWriteTool",
-    "GetExecutionHistoryTool",
-    "GetSkillPayloadTool",
     "GrepTool",
-    "ListSkillCandidatesTool",
-    "ListSkillReleasesTool",
     "LocalExecuteShellTool",
     "LocalPythonTool",
-    "PromoteSkillCandidateTool",
     "PythonTool",
-    "RollbackSkillReleaseTool",
     "RunBrowserSkillTool",
     "ShellSessionTool",
-    "SyncSkillReleaseTool",
     "build_computer_tools",
     "check_admin_permission",
 ]
@@ -80,7 +56,7 @@ def build_computer_tools(
         runtime: Configured computer-use runtime.
         booter: Sandbox provider, when applicable.
         session_id: Unified message origin for a previously booted sandbox.
-        for_handoff: Omit browser and skill administration from default handoffs.
+        for_handoff: Omit browser tools from default handoffs.
         capabilities: Resolved session capabilities shared with the prompt builder.
 
     Returns:
@@ -116,20 +92,4 @@ def build_computer_tools(
         tools.append(CuaKeyboardTypeTool())
     if "browser" in capabilities and not for_handoff:
         tools.extend((BrowserExecTool(), BrowserBatchExecTool(), RunBrowserSkillTool()))
-    if "skill_lifecycle" in capabilities and not for_handoff:
-        tools.extend(
-            (
-                GetExecutionHistoryTool(),
-                AnnotateExecutionTool(),
-                CreateSkillPayloadTool(),
-                GetSkillPayloadTool(),
-                CreateSkillCandidateTool(),
-                ListSkillCandidatesTool(),
-                EvaluateSkillCandidateTool(),
-                PromoteSkillCandidateTool(),
-                ListSkillReleasesTool(),
-                RollbackSkillReleaseTool(),
-                SyncSkillReleaseTool(),
-            )
-        )
     return {tool.name: tool for tool in tools}
