@@ -119,6 +119,9 @@ class LarkPlatformAdapter(Platform):
 
         self.event_id_timestamps: dict[str, float] = {}
         self._user_name_cache: dict[str, tuple[str, float]] = {}
+        # Webhook handling and the SDK's receive loop run outside run(), so
+        # run() waits on this to stay alive for as long as the adapter is.
+        self._shutdown_event = asyncio.Event()
 
     async def _download_message_resource(
         self,
@@ -954,6 +957,8 @@ class LarkPlatformAdapter(Platform):
             # 长连接模式
             await self.client._connect()
 
+        await self._shutdown_event.wait()
+
     async def webhook_callback(self, request: Any) -> Any:
         """统一 Webhook 回调入口"""
         if not self.webhook_server:
@@ -973,6 +978,7 @@ class LarkPlatformAdapter(Platform):
             self.bot_open_id = bot_info.open_id
 
     async def terminate(self) -> None:
+        self._shutdown_event.set()
         if self.connection_mode == "socket":
             await self.client._disconnect()
         logger.info("飞书(Lark) 适配器已关闭")
