@@ -57,6 +57,9 @@ class _SafeCQHttp(CQHttp):
     support_streaming_message=False,
 )
 class AiocqhttpAdapter(Platform):
+    _MESSAGE_DEDUP_TTL_SECONDS = 60
+    _MESSAGE_DEDUP_MAX_SIZE = 1024
+
     def __init__(
         self,
         platform_config: dict,
@@ -68,6 +71,7 @@ class AiocqhttpAdapter(Platform):
         self.settings = platform_settings
         self.host = platform_config["ws_reverse_host"]
         self.port = platform_config["ws_reverse_port"]
+        self._seen_message_timestamps: dict[tuple[str, ...], float] = {}
 
         self.metadata = PlatformMetadata(
             name="aiocqhttp",
@@ -153,6 +157,12 @@ class AiocqhttpAdapter(Platform):
         logger.debug(f"[aiocqhttp] RawMessage {event}")
 
         if event["post_type"] == "message":
+            if self._is_duplicate_event(event):
+                logger.debug(
+                    f"[aiocqhttp] 忽略重复消息: message_id={event.get('message_id')}, "
+                    f"group_id={event.get('group_id')}"
+                )
+                return None
             abm = await self._convert_handle_message_event(event)
             if abm.sender.user_id == "2854196310":
                 # 屏蔽 QQ 管家的消息
@@ -289,20 +299,37 @@ class AiocqhttpAdapter(Platform):
                         )
                         abm.message.append(File(name=file_name, url=m["data"]["url"]))
                     else:
+                        data = m["data"]
+                        file_id = (
+                            data.get("file_id") or data.get("path") or data.get("file")
+                        )
+                        if not file_id:
+                            logger.error(
+                                f"获取文件失败: 缺少 file_id，data={data}，此消息段将被忽略。"
+                            )
+                            continue
                         try:
-                            # Napcat
+                            # Napcat / go-cqhttp
                             ret = None
                             if abm.type == MessageType.GROUP_MESSAGE:
+                                kwargs: dict[str, Any] = {
+                                    "file_id": file_id,
+                                    "group_id": event.group_id,
+                                }
+                                busid = data.get("busid")
+                                if busid not in (None, ""):
+                                    kwargs["busid"] = (
+                                        int(busid) if str(busid).isdigit() else busid
+                                    )
                                 ret = await self.bot.call_action(
                                     action="get_group_file_url",
-                                    file_id=m["data"]["file_id"],
-                                    group_id=event.group_id,
+                                    **kwargs,
                                     **routing_params,
                                 )
                             elif abm.type == MessageType.FRIEND_MESSAGE:
                                 ret = await self.bot.call_action(
                                     action="get_private_file_url",
-                                    file_id=m["data"]["file_id"],
+                                    file_id=file_id,
                                     **routing_params,
                                 )
                             if ret and "url" in ret:
@@ -311,8 +338,10 @@ class AiocqhttpAdapter(Platform):
                                 file_name = (
                                     ret.get("file_name", "")
                                     or ret.get("name", "")
-                                    or m["data"].get("file", "")
-                                    or m["data"].get("file_name", "")
+                                    or data.get("file", "")
+                                    or data.get("file_name", "")
+                                    or data.get("name", "")
+                                    or data.get("path", "")
                                 )
                                 a = File(name=file_name, url=file_url)
                                 abm.message.append(a)
@@ -497,6 +526,9 @@ class AiocqhttpAdapter(Platform):
     async def terminate(self) -> None:
         if hasattr(self, "shutdown_event"):
             self.shutdown_event.set()
+        seen = getattr(self, "_seen_message_timestamps", None)
+        if seen is not None:
+            seen.clear()
         await self._close_reverse_ws_connections()
 
     async def _close_reverse_ws_connections(self) -> None:
@@ -555,6 +587,45 @@ class AiocqhttpAdapter(Platform):
             session_id=message.session_id,
             bot=self.bot,
         )
+
+    def _is_duplicate_event(self, event: Event) -> bool:
+        if not hasattr(event, "get") or event.get("post_type") != "message":
+            return False
+        message_id = event.get("message_id")
+        if message_id in (None, ""):
+            return False
+        sender = event.get("sender")
+        user_id = sender.get("user_id") if hasattr(sender, "get") else None
+        message_type = event.get("message_type")
+        session_id = event.get("group_id") if message_type == "group" else user_id
+        key = (
+            str(event.get("self_id")),
+            str(message_type),
+            str(session_id),
+            str(user_id),
+            str(message_id),
+        )
+        seen = getattr(self, "_seen_message_timestamps", None)
+        if seen is None:
+            seen = {}
+            self._seen_message_timestamps = seen
+
+        now = time.monotonic()
+        expired = [
+            k for k, ts in seen.items() if now - ts > self._MESSAGE_DEDUP_TTL_SECONDS
+        ]
+        for k in expired:
+            seen.pop(k, None)
+
+        if key in seen:
+            return True
+
+        while len(seen) >= self._MESSAGE_DEDUP_MAX_SIZE:
+            oldest_key = next(iter(seen))
+            seen.pop(oldest_key, None)
+
+        seen[key] = now
+        return False
 
     async def handle_msg(self, message: AstrBotMessage) -> None:
         self.commit_event(self.create_event(message))
