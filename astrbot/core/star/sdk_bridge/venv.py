@@ -112,7 +112,7 @@ def read_dependency_plan(
         source = fallback
         requirements = [
             line.strip()
-            for line in source.read_text(encoding="utf-8").splitlines()
+            for line in source.read_text(encoding="utf-8-sig").splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         ]
     if not isinstance(requirements, list) or not all(
