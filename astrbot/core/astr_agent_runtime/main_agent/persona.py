@@ -237,7 +237,14 @@ async def apply_skills(
         skills = []
         logger.exception("Failed to list skills while preparing LLM request.")
     workspace_skills: list[SkillInfo] = []
-    if runtime == "local" and skill_manager:
+    from astrbot.core.agent_permissions import AgentPermissions
+    from astrbot.core.computer.policy import workspace_access
+
+    if (
+        runtime == "local"
+        and skill_manager
+        and workspace_access(cfg, AgentPermissions.from_event(event).role) != "off"
+    ):
         workspace_root = await resolve_workspace_path(
             event.unified_msg_origin,
             plugin_context,

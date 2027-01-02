@@ -118,4 +118,7 @@ async def update_overrides(
             await sp.session_put(umo, BINDING_KEY, binding)
         else:
             await sp.session_remove(umo, BINDING_KEY)
+        from astrbot.core.execution_services import refresh_execution_services
+
+        await refresh_execution_services(umo)
         return overrides

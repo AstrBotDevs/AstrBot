@@ -1,6 +1,11 @@
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.astr_agent_runtime.computer_access import check_admin_permission
 from astrbot.core.computer.computer_client import tool_capabilities
+from astrbot.core.computer.policy import (
+    configured_local_policy,
+    sandbox_execution,
+    workspace_access,
+)
 
 from .browser import BrowserBatchExecTool, BrowserExecTool, RunBrowserSkillTool
 from .cua import (
@@ -49,6 +54,8 @@ def build_computer_tools(
     session_id: str | None = None,
     for_handoff: bool = False,
     capabilities: frozenset[str] | None = None,
+    settings: dict | None = None,
+    role: str = "member",
 ) -> dict[str, FunctionTool]:
     """Build fresh tools without booting a computer or extending its lifetime.
 
@@ -58,6 +65,8 @@ def build_computer_tools(
         session_id: Unified message origin for a previously booted sandbox.
         for_handoff: Omit browser tools from default handoffs.
         capabilities: Resolved session capabilities shared with the prompt builder.
+        settings: Effective settings when building a caller-specific tool set.
+        role: Role of the admitted caller.
 
     Returns:
         Tools indexed by name. Until a sandbox reports its capabilities, the
@@ -65,6 +74,33 @@ def build_computer_tools(
     """
     if capabilities is None:
         capabilities = tool_capabilities(runtime, booter, session_id)
+    writable = True
+    if settings is not None and (
+        "computer_use_local_permissions" in settings or runtime == "none"
+    ):
+        access = workspace_access(settings, role)
+        if runtime == "sandbox":
+            if settings.get("computer_use_require_admin", True) and role != "admin":
+                return {}
+            if not sandbox_execution(settings, role):
+                capabilities = capabilities.intersection(
+                    {"filesystem", "native_search", "relative_paths", "download"}
+                )
+            if access == "off":
+                capabilities = capabilities - {"upload"}
+        else:
+            if access == "off":
+                return {}
+            writable = access == "read_write"
+            if runtime == "none":
+                capabilities = frozenset({"filesystem", "native_search"})
+            elif not configured_local_policy(settings, role).allow_execution:
+                capabilities = capabilities - {
+                    "shell",
+                    "shell_session",
+                    "python",
+                    "process_python",
+                }
     tools: list[FunctionTool] = []
     if "shell" in capabilities:
         if "shell_session" in capabilities:
@@ -80,7 +116,9 @@ def build_computer_tools(
             tools.append(FileUploadTool())
         if "download" in capabilities:
             tools.append(FileDownloadTool())
-        tools.extend((FileReadTool(), FileWriteTool(), FileEditTool()))
+        tools.append(FileReadTool())
+        if writable:
+            tools.extend((FileWriteTool(), FileEditTool()))
         if capabilities.intersection({"native_search", "shell"}):
             tools.append(GrepTool())
 

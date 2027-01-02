@@ -92,6 +92,7 @@ class _LocalShellSession:
     timed_out: bool = False
     terminated: bool = False
     output_limited: bool = False
+    retirement: asyncio.Task[None] | None = None
 
 
 @dataclass
@@ -208,6 +209,7 @@ class LocalShellComponent(HostComponent, ShellComponent):
         creator_is_admin: bool,
         sandboxed: bool,
         permission_check: Callable[[], bool],
+        launch_check: Callable[[], bool] | None = None,
         command_mode: str = "blocklist",
         commands: tuple[str, ...] = _DEFAULT_COMMANDS,
         allow_network: bool = False,
@@ -229,6 +231,7 @@ class LocalShellComponent(HostComponent, ShellComponent):
             creator_is_admin: Whether the creator was an administrator.
             sandboxed: Whether the process is isolated from the host.
             permission_check: Check that the creation permissions still apply.
+            launch_check: Check task validity after waiting for the process lock.
             command_mode: Shell command filter for the requesting role.
             commands: Entries for the active filter.
             allow_network: Whether an isolated process may access the network.
@@ -264,7 +267,9 @@ class LocalShellComponent(HostComponent, ShellComponent):
         output_dir.mkdir(parents=True, exist_ok=True)
         # Configuration invalidation must also see processes still being spawned.
         async with self._sessions_lock:
-            if not permission_check():
+            if not permission_check() or (
+                launch_check is not None and not launch_check()
+            ):
                 raise PermissionError(
                     "Local shell permissions changed; retry the command."
                 )
@@ -431,7 +436,7 @@ class LocalShellComponent(HostComponent, ShellComponent):
             self._sessions[session_id] = session
 
         if not permission_check():
-            await self.shutdown_sessions(invalid_only=True)
+            await self.retire_invalid_sessions()
             raise PermissionError("Local shell permissions changed; retry the command.")
 
         if yield_time_ms > 0:
@@ -475,6 +480,9 @@ class LocalShellComponent(HostComponent, ShellComponent):
                 session
                 for session in self._sessions.values()
                 if session.owner_id == owner_id
+                and session.retirement is None
+                and session.permission_check is not None
+                and session.permission_check()
                 and (
                     requester_is_admin
                     or (
@@ -783,19 +791,43 @@ class LocalShellComponent(HostComponent, ShellComponent):
             max_output_chars=max_output_chars,
         )
 
-    async def shutdown_sessions(self, *, invalid_only: bool = False) -> None:
+    async def retire_invalid_sessions(self) -> None:
+        """Deny further input immediately and reap revoked jobs after natural exit."""
+
+        async def reap(session: _LocalShellSession) -> None:
+            await asyncio.gather(
+                asyncio.shield(session.wait_task),
+                asyncio.shield(session.reader_task),
+                return_exceptions=True,
+            )
+            await self._remove_session(session)
+
+        async with self._sessions_lock:
+            for session in self._sessions.values():
+                if session.retirement is None and (
+                    session.permission_check is None or not session.permission_check()
+                ):
+                    session.retirement = asyncio.create_task(reap(session))
+
+    async def shutdown_sessions(
+        self, *, invalid_only: bool = False, owner_id: str | None = None
+    ) -> None:
         """Terminate and remove managed local shell sessions.
 
         Args:
+            owner_id: Limit shutdown to the selected runtime and UMO.
             invalid_only: Keep sessions whose creation permissions still apply.
         """
         async with self._sessions_lock:
             sessions = [
                 session
                 for session in self._sessions.values()
-                if not invalid_only
-                or getattr(session, "permission_check", None) is None
-                or not session.permission_check()
+                if (owner_id is None or session.owner_id == owner_id)
+                and (
+                    not invalid_only
+                    or getattr(session, "permission_check", None) is None
+                    or not session.permission_check()
+                )
             ]
             for session in sessions:
                 session.terminated = True
@@ -853,10 +885,11 @@ class LocalShellComponent(HostComponent, ShellComponent):
                 "Start a new shell session."
             )
         if (
-            getattr(session, "permission_check", None) is None
+            session.retirement is not None
+            or getattr(session, "permission_check", None) is None
             or not session.permission_check()
         ):
-            await self.shutdown_sessions(invalid_only=True)
+            await self.retire_invalid_sessions()
             raise ValueError(
                 f"Shell session {session_id} expired after a permission change. "
                 "Start a new shell session."
@@ -936,8 +969,9 @@ class LocalShellComponent(HostComponent, ShellComponent):
             session: Managed shell session to remove.
         """
         async with self._sessions_lock:
-            if self._sessions.get(session.session_id) is session:
-                self._sessions.pop(session.session_id, None)
+            if self._sessions.get(session.session_id) is not session:
+                return
+            self._sessions.pop(session.session_id, None)
         timeout_task = session.timeout_task
         if (
             timeout_task is not None
@@ -965,6 +999,7 @@ class LocalPythonComponent(HostComponent, PythonComponent):
         self,
         code: str,
         kernel_id: str | None = None,
+        launch_check: Callable[[], bool] | None = None,
         timeout: int = 30,
         silent: bool = False,
         cwd: str | None = None,
@@ -979,6 +1014,7 @@ class LocalPythonComponent(HostComponent, PythonComponent):
         Args:
             code: Python source to execute.
             kernel_id: Reserved kernel identifier for protocol compatibility.
+            launch_check: Check the queued request immediately before launch.
             timeout: Hard execution timeout in seconds.
             silent: Whether to suppress standard output.
             cwd: Working directory for the process.
@@ -993,6 +1029,8 @@ class LocalPythonComponent(HostComponent, PythonComponent):
         """
 
         def _run() -> dict[str, Any]:
+            if launch_check and not launch_check():
+                raise PermissionError("Local execution permissions changed.")
             try:
                 working_dir = (
                     Path(cwd).resolve() if cwd else Path(get_astrbot_root()).resolve()
@@ -1116,6 +1154,7 @@ class LocalExecution:
             creator_id=access.creator_id,
             creator_is_admin=access.creator_is_admin,
             permission_check=access.permission_check,
+            launch_check=access.launch_check,
             command_mode=access.policy.shell_command_mode,
             commands=access.policy.shell_commands,
             env=dict(env or {}),
@@ -1134,6 +1173,11 @@ class LocalExecution:
             if self.access.policy.requires_sandbox
             else timeout,
             silent=silent,
+            **(
+                {"launch_check": self.access.launch_check}
+                if self.access.launch_check
+                else {}
+            ),
             **self._options(),
         )
 
@@ -1157,6 +1201,14 @@ class LocalBooter(HostComputer):
 
     async def boot(self, session_id: str) -> None:
         logger.info(f"Local computer booter initialized for session: {session_id}")
+
+    async def retire_invalid_sessions(self) -> None:
+        """Reap revoked jobs without interrupting their current commands."""
+        await self._shell.retire_invalid_sessions()
+
+    async def release_owner(self, owner_id: str) -> None:
+        """Stop only processes belonging to the retired execution environment."""
+        await self._shell.shutdown_sessions(owner_id=owner_id)
 
     async def shutdown(self, **_kwargs: Any) -> None:
         await self._shell.shutdown_sessions()

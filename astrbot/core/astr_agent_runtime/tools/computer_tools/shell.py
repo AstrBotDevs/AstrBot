@@ -308,18 +308,22 @@ class ShellSessionTool(FunctionTool):
             return permission_error
 
         try:
-            if host:
-                # Stopping an owned process remains possible after execution is revoked.
+            owner_id = context.context.event.unified_msg_origin
+            execution = getattr(context.context, "execution", None)
+            if execution is not None:
+                _, permissions = execution._authorization(owner_id)
+                owner_id = execution.session_id
+                sessions = await execution.computer.sessions()
+            elif host:
+                permissions = get_agent_permissions(context)
                 sessions = get_local_booter().shell
                 if not isinstance(sessions, ShellSessions):
                     return (
                         "Error managing shell session: shell sessions are unavailable."
                     )
             else:
+                permissions = get_agent_permissions(context)
                 sessions = await computer_for_context(context).sandbox_sessions()
-
-            owner_id = context.context.event.unified_msg_origin
-            permissions = get_agent_permissions(context)
             requester_id = permissions.resource_owner
             if not requester_id:
                 return "Error managing shell session: sender identity is unavailable."

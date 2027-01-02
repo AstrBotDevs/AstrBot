@@ -3624,7 +3624,7 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
         "<skills_instructions>",
         "**selected-skill**",
         "</skills_instructions>",
-        "Workspace marker",
+        *(["Workspace marker"] if runtime == "local" else []),
         "Local computer tools are available"
         if runtime == "local"
         else "CUA Desktop Control"
@@ -3634,6 +3634,8 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
     if runtime == "local":
         markers.append(f"Current workspace: `{workspace_root}`")
         assert LOCAL_NETWORK_POLICY_NOTICE not in req.system_prompt
+    else:
+        assert "Workspace marker" not in req.system_prompt
     markers.append(web_search_build.WEB_SEARCH_CITATION_PROMPT)
     positions = [req.system_prompt.index(marker) for marker in markers]
     assert positions == sorted(positions)

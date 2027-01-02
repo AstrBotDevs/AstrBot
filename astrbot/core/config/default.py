@@ -209,7 +209,16 @@ DEFAULT_CONFIG = {
             "add_cron_tools": True,
         },
         "computer_use_runtime": "none",
-        "computer_use_local_permissions": get_local_permission_defaults(),
+        "computer_use_local_permissions": {
+            role: {
+                **policy,
+                "workspace_access": "off",
+                "allow_sandbox_execution": False,
+                "allow_execution": False,
+                "allow_network": False,
+            }
+            for role, policy in get_local_permission_defaults().items()
+        },
         "computer_use_require_admin": True,
         "sandbox": {
             "booter": "shipyard_neo",
@@ -4084,7 +4093,7 @@ CONFIG_METADATA_3 = {
                         "hint": "选择 Computer Use 运行环境。",
                     },
                     "provider_settings.computer_use_local_permissions": {
-                        "description": "本地权限策略",
+                        "description": "工作区与执行权限",
                         "type": "object",
                         "_special": "local_permission_matrix",
                         "default_shell_blocklist": list(DEFAULT_SHELL_BLOCKLIST),
@@ -4093,6 +4102,11 @@ CONFIG_METADATA_3 = {
                             role: {
                                 "type": "object",
                                 "items": {
+                                    "workspace_access": {
+                                        "type": "string",
+                                        "options": ["off", "read_only", "read_write"],
+                                    },
+                                    "allow_sandbox_execution": {"type": "bool"},
                                     "allow_execution": {"type": "bool"},
                                     "allow_network": {"type": "bool"},
                                     "shell_command_mode": {
@@ -4108,9 +4122,6 @@ CONFIG_METADATA_3 = {
                                 },
                             }
                             for role in ("member", "admin")
-                        },
-                        "condition": {
-                            "provider_settings.computer_use_runtime": "local",
                         },
                     },
                     "provider_settings.computer_use_require_admin": {
@@ -4264,10 +4275,6 @@ CONFIG_METADATA_3 = {
                             "provider_settings.sandbox.booter": "shipyard",
                         },
                     },
-                },
-                "condition": {
-                    "agent.runtime": "astrbot",
-                    "provider_settings.enable": True,
                 },
             },
             # "file_extract": {

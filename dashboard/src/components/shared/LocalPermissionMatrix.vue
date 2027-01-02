@@ -1,7 +1,11 @@
 <template>
   <div class="local-permission-matrix">
-    <v-progress-linear v-if="runtimeLoading && !runtime" indeterminate color="primary" />
-    <v-alert v-else-if="!runtime" type="warning" variant="tonal" density="compact">
+    <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+      {{ tm('workspaceHint') }}
+      <div v-if="environment === 'sandbox'" class="mt-1">{{ tm('sandboxHint') }}</div>
+    </v-alert>
+    <v-progress-linear v-if="local && runtimeLoading && !runtime" indeterminate color="primary" />
+    <v-alert v-else-if="local && !runtime" type="warning" variant="tonal" density="compact">
       {{ tm('runtimeUnknown') }}
     </v-alert>
 
@@ -9,16 +13,40 @@
       <thead>
         <tr>
           <th scope="col">{{ tm('role') }}</th>
-          <th scope="col" class="text-center">{{ tm('execution') }}</th>
-          <th scope="col" class="shell-column text-center">{{ tm('shellCommands') }}</th>
-          <th scope="col" class="text-center">{{ tm('network') }}</th>
-          <th scope="col" class="text-center">{{ tm('filesystem') }}</th>
+          <th scope="col">{{ tm('workspaceAccess') }}</th>
+          <th v-if="environment !== 'none'" scope="col" class="text-center">{{ tm('execution') }}</th>
+          <th v-if="local" scope="col" class="shell-column text-center">{{ tm('shellCommands') }}</th>
+          <th v-if="local" scope="col" class="text-center">{{ tm('network') }}</th>
+          <th v-if="local" scope="col" class="text-center">{{ tm('filesystem') }}</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="role in roles" :key="role" :aria-label="tm(`roles.${role}`)">
           <th scope="row">{{ tm(`roles.${role}`) }}</th>
-          <td :data-label="tm('execution')">
+          <td :data-label="tm('workspaceAccess')">
+            <v-select
+              :model-value="policy(role).workspace_access"
+              :items="accessModes"
+              :aria-label="`${tm(`roles.${role}`)} · ${tm('workspaceAccess')}`"
+              variant="outlined"
+              density="compact"
+              hide-details
+              @update:model-value="updatePermission(role, { workspace_access: $event })"
+            />
+          </td>
+          <td v-if="environment === 'sandbox'" :data-label="tm('execution')">
+            <div class="execution-cell">
+              <v-checkbox-btn
+                :model-value="policy(role).allow_sandbox_execution"
+                :disabled="policy(role).workspace_access !== 'read_write' || (requireAdmin && role === 'member')"
+                :aria-label="`${tm(`roles.${role}`)} · ${tm('execution')}`"
+                color="primary"
+                density="compact"
+                @update:model-value="updatePermission(role, { allow_sandbox_execution: Boolean($event) })"
+              />
+            </div>
+          </td>
+          <td v-if="local" :data-label="tm('execution')">
             <div class="execution-cell">
               <v-tooltip
                 v-if="permissionLocks[role].execution && isolationUnavailable && policy(role, false).filesystem_scope === 'workspace'"
@@ -88,7 +116,7 @@
               />
             </div>
           </td>
-          <td :data-label="tm('shellCommands')">
+          <td v-if="local" :data-label="tm('shellCommands')">
             <div class="shell-controls">
               <v-select
                 class="shell-select"
@@ -116,7 +144,7 @@
               />
             </div>
           </td>
-          <td :data-label="tm('network')">
+          <td v-if="local" :data-label="tm('network')">
             <div class="execution-cell">
               <v-tooltip
                 v-if="networkAlwaysOn(role)"
@@ -148,7 +176,7 @@
               />
             </div>
           </td>
-          <td :data-label="tm('filesystem')">
+          <td v-if="local" :data-label="tm('filesystem')">
             <v-select
               :model-value="policy(role).filesystem_scope"
               :items="[
@@ -198,7 +226,7 @@
       </tbody>
     </v-table>
 
-    <template v-for="role in roles" :key="role">
+    <template v-for="role in local ? roles : []" :key="role">
       <v-alert v-if="shellFilters[role].invalid" type="warning" variant="tonal" density="compact" class="isolation-alert">
         {{ tm('shellFallback', { role: tm(`roles.${role}`) }) }}
       </v-alert>
@@ -224,7 +252,7 @@
       </v-alert>
     </template>
 
-    <v-alert v-if="isolationUnavailable" type="warning" variant="tonal" density="compact" class="isolation-alert">
+    <v-alert v-if="local && isolationUnavailable" type="warning" variant="tonal" density="compact" class="isolation-alert">
       <div>{{ isolationUnavailableAlert }}</div>
       <details v-if="runtime.sandbox.error" class="sandbox-diagnostics mt-2">
         <summary>{{ tm('runtime.errorDetails') }}</summary>
@@ -232,7 +260,7 @@
       </details>
     </v-alert>
 
-    <v-alert v-if="memberHasElevatedAccess" type="warning" variant="tonal" density="compact" class="isolation-alert">
+    <v-alert v-if="local && memberHasElevatedAccess" type="warning" variant="tonal" density="compact" class="isolation-alert">
       {{ tm('memberWarning') }}
     </v-alert>
 
@@ -259,6 +287,8 @@ import ListConfigItem from './ListConfigItem.vue'
 
 const props = defineProps({
   defaultBlocklist: Array,
+  environment: { type: String, default: 'none' },
+  requireAdmin: { type: Boolean, default: true },
   modelValue: {
     type: Object,
     default: () => ({})
@@ -308,6 +338,10 @@ const isolationUnavailableAlert = computed(() => {
   })
   return tm('runtime.isolationUnavailableNotice', { reason })
 })
+const local = computed(() => props.environment === 'local')
+const accessModes = computed(() => ['off', 'read_only', 'read_write'].map(value => ({
+  title: tm(`workspaceModes.${value}`), value
+})))
 const roles = ['member', 'admin']
 const defaults = computed(() => localPermissionDefaults)
 const shellModeValues = ['blocklist', 'allowlist', 'none']
@@ -358,6 +392,12 @@ onMounted(async () => {
   }
 })
 
+function workspaceWritable(policy) {
+  // Profiles predating workspace grants inherited file access only in Local mode.
+  return policy.workspace_access === 'read_write' ||
+    (policy.workspace_access === undefined && (props.environment ?? 'local') === 'local' && policy.filesystem_scope !== 'none')
+}
+
 function policy(role, applyRuntime = true) {
   const resolved = {
     ...defaults.value[role],
@@ -366,7 +406,10 @@ function policy(role, applyRuntime = true) {
   if (!['none', 'workspace', 'host'].includes(resolved.filesystem_scope)) {
     resolved.filesystem_scope = defaults.value[role].filesystem_scope
   }
-  resolved.allow_execution = resolved.filesystem_scope !== 'none' && resolved.allow_execution === true
+  if ('allow_sandbox_execution' in resolved) {
+    resolved.allow_sandbox_execution = resolved.workspace_access === 'read_write' && resolved.allow_sandbox_execution === true
+  }
+  resolved.allow_execution = workspaceWritable(resolved) && resolved.filesystem_scope !== 'none' && resolved.allow_execution === true
   resolved.allow_network = resolved.allow_execution && resolved.allow_network === true
   if (applyRuntime && isolationUnavailable.value && resolved.allow_execution &&
       (resolved.filesystem_scope !== 'host' || !resolved.allow_network)) {
@@ -381,6 +424,10 @@ function updatePermission(role, changes) {
     // Repair malformed lists only when the user confirms a Shell filter change.
     ...('shell_command_mode' in changes ? shellFilters.value[role].repairs : {}),
     ...changes
+  }
+  if (!workspaceWritable(updatedRole)) {
+    updatedRole.allow_execution = false
+    if ('allow_sandbox_execution' in updatedRole) updatedRole.allow_sandbox_execution = false
   }
   if (updatedRole.filesystem_scope === 'none') {
     updatedRole.allow_execution = false
@@ -416,7 +463,7 @@ function networkAlwaysOn(role) {
 const permissionLocks = computed(() => Object.fromEntries(roles.map(role => {
   const current = policy(role, false)
   return [role, {
-    execution: !runtime.value || current.filesystem_scope === 'none' ||
+    execution: !runtime.value || !workspaceWritable(current) || current.filesystem_scope === 'none' ||
       (isolationUnavailable.value && current.filesystem_scope === 'workspace' && !current.allow_execution),
     network: !runtime.value || !current.allow_execution || isolationUnavailable.value ||
       (runtime.value.os === 'windows' && current.filesystem_scope === 'host')

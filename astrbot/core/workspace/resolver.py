@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,23 @@ def normalize_umo_for_workspace(umo: str) -> str:
         Filesystem-safe workspace directory name.
     """
     normalized = re.sub(r"[^A-Za-z0-9._-]+", "_", umo.strip())
-    return normalized or "unknown"
+    # Preserve canonical session names. Lossy substitutions (including extra
+    # colons) cannot establish ownership of an existing legacy directory.
+    if (
+        re.fullmatch(
+            r"(?:[A-Za-z0-9._-]+:(?:FriendMessage|GroupMessage|OtherMessage|friend|group):[A-Za-z0-9._-]+|webchat:FriendMessage:webchat![A-Za-z0-9._-]+![A-Za-z0-9.-]+)",
+            umo,
+        )
+        and not re.search(
+            r"_(?:FriendMessage|GroupMessage|OtherMessage|friend|group)_",
+            umo.split(":", 1)[0],
+        )
+        and not umo.startswith("webchat:FriendMessage:webchat_")
+        and len(normalized) < 200
+    ):
+        return normalized
+    digest = hashlib.sha256(umo.encode()).hexdigest()
+    return f"umo-{normalized[:100]}-{digest}"
 
 
 def normalize_project_workspace_type(value: Any) -> str:
@@ -71,9 +88,11 @@ def default_workspace_root(umo: str) -> Path:
     Returns:
         The legacy workspace directory path.
     """
-    return (
-        Path(get_astrbot_workspaces_path()) / normalize_umo_for_workspace(umo)
-    ).resolve(strict=False)
+    parent = Path(get_astrbot_workspaces_path()).resolve(strict=False)
+    path = parent / normalize_umo_for_workspace(umo)
+    if path.is_symlink() or path.resolve(strict=False).parent != parent:
+        raise PermissionError("Private workspace cannot redirect to another directory.")
+    return path
 
 
 def project_workspace_root(project_id: str) -> Path:

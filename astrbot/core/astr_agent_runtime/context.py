@@ -10,6 +10,7 @@ from astrbot.core.agent.tool import ToolSet
 from astrbot.core.agent_chat import ActiveChat
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.computer import Computer
+from astrbot.core.execution_services import ExecutionContext
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.context import Context
@@ -27,6 +28,8 @@ class AstrAgentContext:
     """Customized extra data."""
     permissions: AgentPermissions | None = None
     """Authorization captured for this input; independent of the session owner."""
+    execution: ExecutionContext | None = None
+    """Core authorization for this dispatch, including delegated tasks."""
     plugin_tools: ToolSet | None = None
     """Core-authorized plugin tools, separate from native runtime capabilities."""
     plugin_skills: list[SkillInfo] | None = None

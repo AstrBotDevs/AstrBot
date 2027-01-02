@@ -132,6 +132,12 @@ class Execution(Protocol):
 class HostComputer(ComputerBooter, ABC):
     """Trusted adapter that enforces host policy. Never inferred from a capability string."""
 
+    async def retire_invalid_sessions(self) -> None:
+        """Detach revoked processes when the host provides managed sessions."""
+
+    async def release_owner(self, owner_id: str) -> None:
+        """Release managed processes for one runtime and message origin."""
+
     @abstractmethod
     def bind_execution(self, workdir: str, access: LocalAccess) -> Execution:
         """Apply the caller's host policy without mutating the shared provider."""

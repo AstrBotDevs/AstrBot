@@ -15,6 +15,22 @@ For Local machine, AstrBot attempts to enable isolation in its runtime environme
 
 For Third-party sandbox, also select a **Sandbox Driver** and configure its endpoint, access token, and other settings. See [Third-party sandbox environment](#third-party-sandbox-environment) below.
 
+## Workspace and execution permissions
+
+Open **Config → AI → Capabilities → Agent Computer Use → Workspace and execution permissions**. Set the persistent workspace separately for members and administrators. A workspace belongs to a message origin (UMO), which can represent a private chat or a group. WebChat projects keep their configured shared or custom folders.
+
+| Persistent workspace | Tools on the persistent directory | Can run code |
+| --- | --- | --- |
+| Off | None | No |
+| Read only | Read and search | No |
+| Read and write | Read, search, edit and write | Only with a separate execution grant |
+
+Select **No environment** to work with persistent files alone. Local commands start in the workspace. An unmounted sandbox uses its own directory for all file tools, even if the same filename exists locally. Neo Cargo is separate. Explicit transfers are still possible. Changes do not sync automatically.
+
+Upgrading preserves previous Local file limits. Profiles with no environment or only a remote sandbox start with persistent access off. To resume execution, select **Read and write**, then enable **Allow code execution** for the selected environment. Check the sandbox administrator requirement too. Only grant write access to roles that should be able to change persistent files.
+
+Lowering access blocks new operations, including further input to running commands. Existing jobs may continue writing until they finish or time out. A new conversation keeps the same execution session for the same runtime and UMO. Switching the primary agent runtime retires its old session and may interrupt jobs. Files remain in the workspace. Legacy Shipyard cannot confirm that remote processes stopped.
+
 ## Local environment {#local-environment}
 
 Open **Config → AI → Capabilities → Agent Computer Use** and set **Computer Use Runtime** to **Local machine** (`local`).
@@ -71,9 +87,9 @@ New installations use the same default permissions on Windows, Linux, and macOS:
 | Role | Execute code | Network during execution | File access |
 | --- | --- | --- | --- |
 | Member | No | No | Workspace |
-| Administrator | Yes | Yes | Entire environment |
+| Administrator | No | No | Entire environment |
 
-These defaults do not require Local process isolation. Existing saved permissions are preserved, except for the [Windows upgrade migration](#local-windows).
+Both roles start with persistent workspace access off. The file access scope takes effect once workspace access is enabled.
 
 The permission matrix applies these dependencies:
 
@@ -177,7 +193,7 @@ Installing bwrap is only one part of the setup. Enabling local isolation inside 
 Windows 10/11, including Home editions, supports local isolation for file access and code execution.
 
 1. Open **Config → AI → Capabilities → Agent Computer Use** and set **Computer Use Runtime** to **Local machine**.
-2. Under **Local Permission Policies**, select **Workspace** for the role that needs computer access.
+2. Under **Workspace and execution permissions**, select **Workspace** for the role that needs computer access.
 3. Check **Allow code execution** to let that role run code. Check **Allow execution network access** if the code needs network access. Leave execution unchecked if only file access is needed.
 4. Save the configuration and restart AstrBot. If Windows asks for permission during startup, select **Yes** to complete setup. Later startups usually need no further confirmation.
 

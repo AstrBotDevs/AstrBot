@@ -22,7 +22,7 @@ from .workspace import resolve_workspace_path
 SANDBOX_MODE_PROMPT = "You have access to a sandboxed environment and can execute shell commands and Python code securely."
 
 
-def _apply_local_env_tools(req: ProviderRequest) -> str:
+def _apply_local_env_tools(req: ProviderRequest, settings: dict, role: str) -> str:
     """Register local computer tools and return their runtime instructions.
 
     Args:
@@ -33,7 +33,7 @@ def _apply_local_env_tools(req: ProviderRequest) -> str:
     """
     if req.func_tool is None:
         req.func_tool = ToolSet()
-    tools = build_computer_tools("local")
+    tools = build_computer_tools("local", settings=settings, role=role)
     for tool in tools.values():
         req.func_tool.add_tool(tool)
     if "astrbot_shell_session" not in tools:
@@ -102,6 +102,9 @@ def _apply_sandbox_tools(
     config: MainAgentBuildConfig,
     req: ProviderRequest,
     session_id: str,
+    *,
+    settings: dict | None = None,
+    role: str = "member",
 ) -> str:
     """Register sandbox capabilities and return their runtime instructions.
 
@@ -125,7 +128,11 @@ def _apply_sandbox_tools(
     except ValueError as exc:
         logger.error(str(exc))
         return ""
-    tools = build_computer_tools("sandbox", capabilities=capabilities)
+    tools = build_computer_tools(
+        "sandbox", capabilities=capabilities, settings=settings, role=role
+    )
+    if not tools:
+        return ""
     for tool in tools.values():
         req.func_tool.add_tool(tool)
 
@@ -136,7 +143,12 @@ def _apply_sandbox_tools(
             "Use `result.png` instead of `/workspace/result.png`.\n"
         )
     extension = SANDBOX_TOOL_EXTENSIONS.get(name.lower())
-    if extension is not None:
+    if extension is not None and (
+        settings is None
+        or "astrbot_execute_shell" in tools
+        or "astrbot_execute_python" in tools
+        or "astrbot_execute_ipython" in tools
+    ):
         runtime_prompt += extension(req.func_tool, get_cached_booter(session_id, name))
 
     if {
@@ -168,7 +180,8 @@ def _apply_sandbox_tools(
 
     sandbox_prompt = (
         SANDBOX_MODE_PROMPT
-        if "shell" in capabilities and "python" in capabilities
+        if "astrbot_execute_shell" in tools
+        and {"astrbot_execute_python", "astrbot_execute_ipython"}.intersection(tools)
         else "You have access to a sandboxed environment."
     )
     return f"{runtime_prompt}\n## Sandbox\n{sandbox_prompt}\n"
@@ -189,15 +202,46 @@ async def apply_computer_use(
         agent_context: Event and services used to resolve workspace paths.
     """
     runtime_prompt = ""
+    execution = getattr(agent_context, "execution", None)
+    permissions = (
+        execution.permissions
+        if execution
+        else getattr(agent_context, "permissions", None)
+    )
+    role = "admin" if permissions and permissions.is_admin else "member"
+    settings = (
+        execution._authorization(agent_context.event.unified_msg_origin)[0]
+        if execution
+        else config.provider_settings
+    )
     if config.computer_use_runtime == "sandbox":
         runtime_prompt = _apply_sandbox_tools(
-            config, req, agent_context.event.unified_msg_origin
+            config,
+            req,
+            execution.session_id
+            if execution
+            else agent_context.event.unified_msg_origin,
+            settings=settings,
+            role=role,
         )
     elif config.computer_use_runtime == "local":
-        runtime_prompt = _apply_local_env_tools(req)
-        runtime_prompt += "\n## Workspace\n" + await get_workspace_instructions(
-            agent_context.event, plugin_context, config.computer_use_runtime
-        )
+        runtime_prompt = _apply_local_env_tools(req, settings, role)
+        if not req.func_tool or not req.func_tool.get_tool("astrbot_file_read_tool"):
+            return
+        if not req.func_tool.get_tool("astrbot_execute_shell"):
+            runtime_prompt = "Use relative paths in the persistent workspace. Code execution is unavailable."
+        else:
+            runtime_prompt += "\n## Workspace\n" + await get_workspace_instructions(
+                agent_context.event, plugin_context, config.computer_use_runtime
+            )
+    elif config.computer_use_runtime == "none":
+        tools = build_computer_tools("none", settings=settings, role=role)
+        if tools:
+            if req.func_tool is None:
+                req.func_tool = ToolSet()
+            for tool in tools.values():
+                req.func_tool.add_tool(tool)
+            runtime_prompt = "Use relative paths in the persistent workspace. Code execution is unavailable."
     if runtime_prompt:
         req._set_core_section(
             "computer_use",

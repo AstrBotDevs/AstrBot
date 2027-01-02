@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from .controls import Browser, Keyboard, Mouse, Screen
 
 if TYPE_CHECKING:
+    from astrbot.core.agent_permissions import AgentPermissions
     from astrbot.core.workspace import Workspace, WorkspaceBinding
 
     from .components.shell import ShellSessions
@@ -27,7 +28,12 @@ class Computer:
 
     workspace: Workspace
     binding: WorkspaceBinding | None = None
-    _acquire: Callable[[str], Awaitable[WorkspaceBinding]] | None = field(
+    _acquire: Callable[[str, str], Awaitable[WorkspaceBinding]] | None = field(
+        default=None, repr=False, kw_only=True
+    )
+
+    _transfer: Workspace | None = field(default=None, repr=False, kw_only=True)
+    _caller: Callable[[], tuple[str, AgentPermissions]] | None = field(
         default=None, repr=False, kw_only=True
     )
 
@@ -63,7 +69,13 @@ class Computer:
         return Keyboard(self)
 
     async def _execution(self, operation: str, capability: str) -> WorkspaceBinding:
-        binding = await self._acquire(operation) if self._acquire else self.binding
+        binding = (
+            await self._acquire(operation, capability)
+            if self._acquire
+            else self.binding
+        )
+        if binding and binding.validate:
+            binding.validate()
         if binding is None or binding.released:
             raise RuntimeError("Computer has no active execution binding.")
         if not binding.supports(capability):
@@ -77,6 +89,12 @@ class Computer:
         binding = await self._execution("File upload/download", "upload")
         if binding.local_access is not None or not binding.supports("filesystem"):
             raise PermissionError("File upload requires a sandbox filesystem.")
+        if self._transfer is not None:
+            from astrbot.core.workspace.transfer import transfer_file
+
+            return await transfer_file(
+                self._transfer, binding, local_path, remote_path, upload=True
+            )
         return await binding.provider.upload_file(local_path, remote_path)
 
     async def download_file(self, remote_path: str, local_path: str) -> None:
@@ -84,12 +102,28 @@ class Computer:
         binding = await self._execution("File upload/download", "download")
         if binding.local_access is not None or not binding.supports("filesystem"):
             raise PermissionError("File download requires a sandbox filesystem.")
+        if self._transfer is not None:
+            from astrbot.core.workspace.transfer import transfer_file
+
+            await transfer_file(
+                self._transfer, binding, local_path, remote_path, upload=False
+            )
+            return
         await binding.provider.download_file(remote_path, local_path)
+
+    async def sessions(self) -> ShellSessions:
+        """Return managed session controls bound to this caller and runtime."""
+        if self._caller is None:
+            raise PermissionError("Managed sessions require a task source.")
+        await self._execution("Shell session management", "shell_session")
+        return _CallerSessions(self, self._caller)
 
     async def sandbox_sessions(self) -> ShellSessions:
         """Resolve managed sessions after checking the caller and current provider."""
         from .components.shell import ShellSessions
 
+        if self._caller is not None:
+            return await self.sessions()
         binding = await self._execution("Shell session management", "shell_session")
         if (
             binding.local_access is not None
@@ -147,3 +181,52 @@ class Computer:
         """
         binding = await self._execution("Python execution", "python")
         return await binding.execution.python(code, timeout=timeout, silent=silent)
+
+
+@dataclass(frozen=True)
+class _CallerSessions:
+    """Keep a retained controller from bypassing an owner or policy change."""
+
+    computer: Computer
+    caller: Callable[[], tuple[str, AgentPermissions]]
+
+    async def _request(self, method: str, options: dict[str, Any]) -> dict[str, Any]:
+        from .components.shell import ShellSessions
+
+        binding = await self.computer._execution(
+            "Shell session management", "shell_session"
+        )
+        shell = binding.provider.shell
+        if not binding.supports("shell") or not isinstance(shell, ShellSessions):
+            raise RuntimeError("Shell sessions are unavailable.")
+        owner, permissions = self.caller()
+        options.update(
+            owner_id=owner,
+            requester_id=permissions.resource_owner,
+            requester_is_admin=permissions.is_admin,
+        )
+        return await getattr(shell, method)(**options)
+
+    async def list_sessions(self, **options: Any) -> dict[str, Any]:
+        """List visible processes under the current owner."""
+        return await self._request("list_sessions", options)
+
+    async def poll_session(self, **options: Any) -> dict[str, Any]:
+        """Read output from an authorized session."""
+        return await self._request("poll_session", options)
+
+    async def write_session(self, **options: Any) -> dict[str, Any]:
+        """Deliver input after rechecking the current grant."""
+        return await self._request("write_session", options)
+
+    async def interrupt_session(self, **options: Any) -> dict[str, Any]:
+        """Interrupt an authorized session."""
+        return await self._request("interrupt_session", options)
+
+    async def terminate_session(self, **options: Any) -> dict[str, Any]:
+        """Terminate an authorized session."""
+        return await self._request("terminate_session", options)
+
+    async def shutdown_sessions(self, *, invalid_only: bool = False) -> None:
+        """Reserve bulk cleanup for the service owner."""
+        raise PermissionError("Only Core can shut down all sessions.")

@@ -178,6 +178,7 @@ async def begin_main_agent(
         event=original.event,
         extra=original.extra,
         permissions=original.permissions,
+        execution=original.execution,
         plugin_tools=original.plugin_tools,
         plugin_skills=original.plugin_skills,
         agent_session=original.agent_session,

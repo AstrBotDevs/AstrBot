@@ -170,11 +170,21 @@ def _check_result(result: dict[str, Any], operation: str) -> None:
 class _ComponentStorage:
     """Shared operations over a filesystem component without owning its lifecycle."""
 
-    def __init__(self, component: FileSystemComponent) -> None:
+    def __init__(
+        self,
+        component: FileSystemComponent,
+        *,
+        validate: Callable[[], None] | None = None,
+        validate_search: Callable[[], None] | None = None,
+    ) -> None:
         self._component = component
+        self._validate = validate
+        self._validate_search = validate_search
 
     def resolve(self, path: str, *, write: bool = False) -> str:
         """Keep remote absolute paths, separators and relative paths intact."""
+        if self._validate:
+            self._validate()
         path = path.strip()
         if not path:
             raise ValueError("`path` must be a non-empty string.")
@@ -216,7 +226,7 @@ class _ComponentStorage:
         return int(result.get("replacements") or 0)
 
     def _search_targets(self, path: str | None) -> Iterator[tuple[str, str | None]]:
-        yield self.resolve(path) if path and path.strip() else ".", None
+        yield self.resolve(path if path and path.strip() else "."), None
 
     async def search(
         self,
@@ -228,6 +238,8 @@ class _ComponentStorage:
         before_context: int | None = None,
     ) -> str:
         """Search each permitted root, applying process isolation when available."""
+        if self._validate_search:
+            self._validate_search()
         contents = []
         for target, sandbox_root in self._search_targets(path):
             options: dict[str, Any] = {}
@@ -282,6 +294,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
         include_installed_skills: bool = False,
         component: FileSystemComponent | None = None,
         permission_check: Callable[[], bool] | None = None,
+        write_check: Callable[[], bool] | None = None,
     ) -> None:
         if component is None:
             from astrbot.core.computer.host_files import LocalFileSystemComponent
@@ -294,11 +307,14 @@ class LocalWorkspaceStorage(_ComponentStorage):
         self._plugin_skills = plugin_skills
         self._include_installed_skills = include_installed_skills
         self._permission_check = permission_check
+        self._write_check = write_check
 
-    def check_access(self) -> None:
+    def check_access(self, write: bool = False) -> None:
         """Recheck a caller's authorization after waiting for a write lease."""
         if self._permission_check is not None and not self._permission_check():
             raise PermissionError("Local workspace permissions changed.")
+        if write and self._write_check is not None and not self._write_check():
+            raise PermissionError("Workspace is read-only.")
 
     def _roots(self, *, write: bool) -> tuple[Path, ...]:
         if not self._include_agent_roots:
@@ -310,6 +326,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
         return read_allowed_roots(self.root, self._plugin_skills)
 
     def _checked_path(self, path: str, roots: tuple[Path, ...], *, write: bool) -> Path:
+        self.check_access(write)
         candidate = Path(super().resolve(path)).expanduser()
         resolved = (self.root / candidate).resolve(strict=False)
         if not self.restricted:
@@ -406,7 +423,7 @@ class LocalWorkspaceStorage(_ComponentStorage):
     async def write(self, path: str, content: str) -> str:
         """Prevent a transfer commit from overwriting a simultaneous edit."""
         async with workspace_write_lock(self.root):
-            self.check_access()
+            self.check_access(write=True)
             return await complete_file_io(super().write(path, content))
 
     async def edit(
@@ -414,12 +431,13 @@ class LocalWorkspaceStorage(_ComponentStorage):
     ) -> int:
         """Serialize the full read-modify-write sequence for a shared root."""
         async with workspace_write_lock(self.root):
-            self.check_access()
+            self.check_access(write=True)
             return await complete_file_io(
                 super().edit(path, old, new, replace_all=replace_all)
             )
 
     def _search_targets(self, path: str | None) -> Iterator[tuple[str, str | None]]:
+        self.check_access()
         if not self.restricted:
             yield self.resolve(path or "."), None
             return

@@ -8,14 +8,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from astrbot.core import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.computer import Computer, computer_client
+from astrbot.core.computer.policy import (
+    configured_local_policy,
+    execution_policy,
+    sandbox_execution,
+    workspace_access,
+)
 from astrbot.core.computer.process_sandbox import (
     get_process_sandbox_status,
 )
-from astrbot.core.config.default import get_local_permission_defaults
+from astrbot.core.execution_services import ExecutionContext
 from astrbot.core.workspace import (
     LocalAccess,
     LocalPermissionPolicy,
@@ -66,12 +71,16 @@ async def workspace_root_for_context(
 
 
 def is_local_runtime(context: ContextWrapper[AstrAgentContext]) -> bool:
-    cfg = context.context.context.get_config(
+    return _settings(context).get("computer_use_runtime") == "local"
+
+
+def _settings(context: ContextWrapper[AstrAgentContext]) -> dict:
+    execution = getattr(context.context, "execution", None)
+    if isinstance(execution, ExecutionContext):
+        return execution._authorization(context.context.event.unified_msg_origin)[0]
+    return context.context.context.get_config(
         umo=context.context.event.unified_msg_origin
-    )
-    provider_settings = cfg.get("provider_settings", {})
-    runtime = str(provider_settings.get("computer_use_runtime", "none"))
-    return runtime == "local"
+    ).get("provider_settings", {})
 
 
 def _configured_local_policy(
@@ -79,65 +88,8 @@ def _configured_local_policy(
     *,
     role: Literal["member", "admin"] | None = None,
 ) -> LocalPermissionPolicy:
-    """Resolve file permissions without probing or starting a process sandbox."""
-    cfg = context.context.context.get_config(
-        umo=context.context.event.unified_msg_origin
-    )
-    provider_settings = cfg.get("provider_settings", {})
-    role = (
-        "admin"
-        if (role or get_agent_permissions(context).role) == "admin"
-        else "member"
-    )
-    defaults = get_local_permission_defaults()[role]
-
-    permissions = provider_settings.get("computer_use_local_permissions")
-    role_policy = permissions.get(role) if isinstance(permissions, dict) else None
-    if not isinstance(role_policy, dict):
-        role_policy = {}
-        if role == "member" and not isinstance(permissions, dict):
-            defaults["allow_execution"] = not provider_settings.get(
-                "computer_use_require_admin",
-                True,
-            )
-
-    filesystem_scope = role_policy.get("filesystem_scope", defaults["filesystem_scope"])
-    if filesystem_scope not in {"none", "workspace", "host"}:
-        filesystem_scope = defaults["filesystem_scope"]
-    allow_execution = (
-        filesystem_scope != "none"
-        and role_policy.get("allow_execution", defaults["allow_execution"]) is True
-    )
-    allow_network = (
-        allow_execution
-        and role_policy.get("allow_network", defaults["allow_network"]) is True
-    )
-    mode = role_policy.get("shell_command_mode", "blocklist")
-    commands = []
-    filter_error = None
-    if mode in ("blocklist", "allowlist"):
-        key = f"shell_command_{mode}"
-        commands = role_policy.get(key, defaults[key])
-        if not isinstance(commands, list) or not all(
-            isinstance(item, str) and item.strip() for item in commands
-        ):
-            filter_error = f"{key}: expected a list of non-empty strings"
-    elif mode != "none":
-        filter_error = "shell_command_mode: expected blocklist, allowlist or none"
-    if filter_error:
-        logger.warning(
-            "Invalid computer_use_local_permissions.%s.%s. Using the default shell blocklist.",
-            role,
-            filter_error,
-        )
-        mode = "blocklist"
-        commands = defaults["shell_command_blocklist"]
-    return LocalPermissionPolicy(
-        allow_execution=allow_execution,
-        allow_network=allow_network,
-        filesystem_scope=filesystem_scope,
-        shell_command_mode=mode,
-        shell_commands=tuple(item.strip() for item in commands),
+    return configured_local_policy(
+        _settings(context), role or get_agent_permissions(context).role
     )
 
 
@@ -146,79 +98,12 @@ def get_local_permission_policy(
     *,
     role: Literal["member", "admin"] | None = None,
 ) -> LocalPermissionPolicy:
-    """Resolve the Local permission policy for the caller's role.
-
-    Args:
-        context: Tool call context.
-        role: Role policy to inspect, or None to use the caller's role.
-
-    Returns:
-        Normalized policy. If required isolation is unavailable, execution is
-        disabled without widening file access or changing the saved policy.
-        Unknown roles use the member policy.
-    """
-    policy = _configured_local_policy(context, role=role)
-    if policy.requires_sandbox and is_local_runtime(context):
-        sandbox = get_process_sandbox_status()
-        if sandbox["status"] != "detected":
-            role = (
-                "admin"
-                if (role or get_agent_permissions(context).role) == "admin"
-                else "member"
-            )
-            backend = sandbox.get("backend") or "Local process isolation"
-            reason = {
-                "missing": f"{backend} is not installed",
-                "unsupported": "Local process isolation is not supported on this platform",
-                "unavailable": f"{backend} failed its startup probe",
-            }.get(sandbox["status"], "Local process isolation is unavailable")
-            if sandbox.get("error"):
-                reason += f": {sandbox['error']}"
-            if sandbox["status"] == "unsupported":
-                recovery = "Run AstrBot in an environment that supports Local process isolation."
-            elif sandbox["status"] == "missing" and backend == "bubblewrap":
-                recovery = (
-                    "Install bubblewrap on the AstrBot host, then restart AstrBot."
-                )
-            elif backend == "seatbelt":
-                recovery = (
-                    "Restore macOS Seatbelt (`sandbox-exec`) availability, "
-                    "then restart AstrBot."
-                )
-            else:
-                recovery = f"Fix the {backend} startup failure shown above, then restart AstrBot."
-            permission_changes = []
-            if policy.filesystem_scope != "host":
-                permission_changes.append(
-                    "set file access scope to `Entire environment`"
-                )
-            if not policy.allow_network:
-                permission_changes.append(
-                    "turn `Execute code` off and on again "
-                    "(this also enables execution network access)"
-                )
-            return LocalPermissionPolicy(
-                allow_execution=False,
-                allow_network=False,
-                filesystem_scope=policy.filesystem_scope,
-                execution_disabled_reason=(
-                    "The Agent Computer Use runtime is the local environment (`local`). "
-                    f"The current user role is `{role}`; its configured Local permission "
-                    "policy is: code execution enabled, execution network access "
-                    f"{'enabled' if policy.allow_network else 'disabled'}, "
-                    f"file access scope `{policy.filesystem_scope}`. "
-                    "These restrictions require Local process isolation, "
-                    f"but {reason}. Code execution is blocked. "
-                    "Ask an AstrBot administrator to choose:\n"
-                    f"1. Keep the configured restrictions: {recovery}\n"
-                    "2. Allow execution without Local isolation: "
-                    f"{' and '.join(permission_changes)} for this role in AstrBot "
-                    "WebUI -> Config -> AI -> Capabilities -> Agent Computer Use -> "
-                    "Local Permission Policies. (Warning: this permits code execution "
-                    "with access to the entire environment and network, without isolation)."
-                ),
-            )
-    return policy
+    """Describe the effective Local policy for native tool diagnostics."""
+    return execution_policy(
+        _settings(context),
+        role or get_agent_permissions(context).role,
+        get_process_sandbox_status,
+    )
 
 
 def check_local_file_permission(
@@ -235,6 +120,8 @@ def check_local_file_permission(
     if (
         is_local_runtime(context)
         and _configured_local_policy(context).filesystem_scope == "none"
+        and workspace_access(_settings(context), get_agent_permissions(context).role)
+        == "off"
     ):
         return (
             "error: Permission denied. Local computer tools are disabled for this "
@@ -248,12 +135,14 @@ def check_local_file_permission(
 def check_admin_permission(
     context: ContextWrapper[AstrAgentContext], operation_name: str
 ) -> str | None:
-    cfg = context.context.context.get_config(
-        umo=context.context.event.unified_msg_origin
+    require_admin = _settings(context).get("computer_use_require_admin", True)
+    execution = getattr(context.context, "execution", None)
+    permissions = (
+        execution.permissions
+        if isinstance(execution, ExecutionContext)
+        else get_agent_permissions(context)
     )
-    provider_settings = cfg.get("provider_settings", {})
-    require_admin = provider_settings.get("computer_use_require_admin", True)
-    if require_admin and get_agent_permissions(context).role != "admin":
+    if require_admin and not permissions.is_admin:
         return (
             f"error: Permission denied. {operation_name} is only allowed for admin users. "
             "Tell user to add their user ID under `AstrBot WebUI -> Config -> "
@@ -344,8 +233,33 @@ async def bind_computer_for_context(
     Returns:
         A bound computer. File-only local access does not start a provider.
     """
+    execution = getattr(context.context, "execution", None)
+    if isinstance(execution, ExecutionContext):
+        execution._authorization(context.context.event.unified_msg_origin)
+        return await execution._files()
     event = context.context.event
     host = context.context.context
+    settings = _settings(context)
+    role = get_agent_permissions(context).role
+    if settings.get("computer_use_runtime") == "none":
+        if workspace_access(settings, role) == "off":
+            raise PermissionError("Workspace access is disabled.")
+        from astrbot.core.workspace import LocalWorkspaceStorage
+
+        root = await workspace_root_for_context(context)
+        return Computer(
+            Workspace(
+                LocalWorkspaceStorage(
+                    root,
+                    permission_check=lambda: (
+                        workspace_access(_settings(context), role) != "off"
+                    ),
+                    write_check=lambda: (
+                        workspace_access(_settings(context), role) == "read_write"
+                    ),
+                )
+            )
+        )
     umo = event.unified_msg_origin
     if not is_local_runtime(context):
         if local_policy is not None:
@@ -363,6 +277,8 @@ async def bind_computer_for_context(
             raise PermissionError("Computer settings changed. Retry the operation.")
         return await bind_workspace(provider)
 
+    if workspace_access(settings, role) == "off":
+        raise PermissionError("Workspace access is disabled.")
     policy = local_policy or _configured_local_policy(context)
     if policy.filesystem_scope == "none":
         raise PermissionError("Local workspace access is disabled.")
@@ -374,6 +290,7 @@ async def bind_computer_for_context(
         return (
             event.unified_msg_origin == umo
             and is_local_runtime(context)
+            and workspace_access(_settings(context), role) != "off"
             and get_agent_permissions(context) == permissions
             and _configured_local_policy(context) == policy
         )
@@ -403,6 +320,7 @@ async def bind_computer_for_context(
         is_admin,
         still_authorized,
         plugin_skills=getattr(context.context, "plugin_skills", None),
+        write_check=lambda: workspace_access(_settings(context), role) == "read_write",
     )
     return await bind_workspace(provider, root=root, access=access)
 
@@ -418,16 +336,31 @@ def computer_for_context(context: ContextWrapper[AstrAgentContext]) -> Computer:
         separately on each operation.
     """
 
+    execution = getattr(context.context, "execution", None)
+    if isinstance(execution, ExecutionContext):
+        execution._authorization(context.context.event.unified_msg_origin)
+        return execution.computer
+
     @asynccontextmanager
     async def files() -> AsyncIterator[WorkspaceStorage]:
         computer = await bind_computer_for_context(context)
         async with computer.workspace.open_storage() as storage:
             yield storage
 
-    async def acquire(operation: str) -> WorkspaceBinding:
+    async def acquire(operation: str, capability: str) -> WorkspaceBinding:
         policy, error = check_local_execution_permission(context, operation)
         if error:
             raise PermissionError(error)
+        if (
+            capability in {"python", "shell", "shell_session"}
+            and policy is None
+            and not sandbox_execution(
+                _settings(context), get_agent_permissions(context).role
+            )
+        ):
+            raise PermissionError(
+                "Execution requires read-write workspace and sandbox execution permissions."
+            )
         computer = await bind_computer_for_context(context, local_policy=policy)
         if policy is None and (error := check_admin_permission(context, operation)):
             raise PermissionError(error)

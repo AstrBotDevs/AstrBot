@@ -146,7 +146,6 @@ class AstrAgentRuntime(AgentRuntime):
 
     async def close(self) -> None:
         """Stop all sessions before releasing the runtime's host services."""
-        from astrbot.core.computer.computer_client import shutdown_local_booter
 
         self._closed = True
         async with self._opening:
@@ -155,4 +154,3 @@ class AstrAgentRuntime(AgentRuntime):
             await asyncio.gather(*(session.close() for session in sessions))
         finally:
             self._sessions.clear()
-            await shutdown_local_booter()

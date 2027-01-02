@@ -62,6 +62,7 @@ async def bind_workspace(
             plugin_skills=access.plugin_skills,
             include_installed_skills=access.creator_is_admin,
             permission_check=access.permission_check,
+            write_check=access.write_check,
         )
         workspace = Workspace(storage)
         if computer is None:
@@ -118,8 +119,10 @@ async def bind_transfer(
         raise RuntimeError("A workspace transfer is already active.")
     await lease.acquire()
     try:
-        storage.check_access()
-        root.mkdir(parents=True, exist_ok=True)
+        storage.check_access(write=bool(outputs))
+        if not root.exists():
+            storage.check_access(write=True)
+            root.mkdir(parents=True, exist_ok=True)
         workdir = await plan.prepare(computer)
         binding = WorkspaceBinding(computer, plan, workdir, lease=lease)
         return Computer(workspace, binding)

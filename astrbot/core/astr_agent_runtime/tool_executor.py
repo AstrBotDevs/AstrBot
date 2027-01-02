@@ -4,7 +4,7 @@ import typing as T
 import uuid
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from copy import copy
 from urllib.parse import urlsplit
 
@@ -256,12 +256,13 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
 
             async def _run_in_background() -> None:
                 try:
-                    await cls._execute_background(
-                        tool=tool,
-                        run_context=run_context,
-                        task_id=task_id,
-                        **tool_args,
-                    )
+                    async with cls._background_context(run_context):
+                        await cls._execute_background(
+                            tool=tool,
+                            run_context=run_context,
+                            task_id=task_id,
+                            **tool_args,
+                        )
                 except Exception as e:  # noqa: BLE001
                     logger.error(
                         f"Background task {task_id} failed: {e!s}",
@@ -284,6 +285,29 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 async for r in results:
                     yield r
             return
+
+    @staticmethod
+    @asynccontextmanager
+    async def _background_context(run_context):
+        agent = run_context.context
+        parent = getattr(agent, "execution", None)
+        if parent is None:
+            yield
+            return
+        grant = parent._grant
+        services = agent.context.agent._execution
+        stop = active_event_registry.get_background_stop_signal(agent.event)
+        async with services.dispatch(
+            grant.runtime,
+            grant.umo,
+            grant.permissions,
+            active=lambda: grant.owner_active() and not stop.is_set(),
+            skills=grant.skills,
+        ) as source:
+            async with services.for_runtime(grant.runtime).open_context(source) as ctx:
+                run_context.context = copy(agent)
+                run_context.context.execution = ctx
+                yield
 
     @staticmethod
     def _get_runtime_computer_tools(
@@ -326,9 +350,12 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
             if hasattr(ctx, "get_llm_tool_manager")
             else llm_tools
         )
-        runtime_computer_tools = cls._get_runtime_computer_tools(
+        runtime_computer_tools = build_computer_tools(
             runtime,
-            provider_settings.get("sandbox", {}).get("booter"),
+            for_handoff=True,
+            settings=provider_settings,
+            role=get_agent_permissions(run_context).role,
+            booter=provider_settings.get("sandbox", {}).get("booter"),
             session_id=event.unified_msg_origin,
         )
 
@@ -424,6 +451,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 permissions=getattr(run_context.context, "permissions", None),
                 send_to_user=getattr(run_context.context, "send_to_user", True),
                 _output_chat=getattr(run_context.context, "_output_chat", None),
+                execution=getattr(run_context.context, "execution", None),
             ),
         )
         yield mcp.types.CallToolResult(
@@ -454,12 +482,13 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
 
         async def _run_handoff_in_background() -> None:
             try:
-                await cls._do_handoff_background(
-                    tool=tool,
-                    run_context=run_context,
-                    task_id=task_id,
-                    **tool_args,
-                )
+                async with cls._background_context(run_context):
+                    await cls._do_handoff_background(
+                        tool=tool,
+                        run_context=run_context,
+                        task_id=task_id,
+                        **tool_args,
+                    )
             except Exception as e:  # noqa: BLE001
                 logger.error(
                     f"Background handoff {task_id} ({tool.name}) failed: {e!s}",

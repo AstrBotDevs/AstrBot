@@ -794,7 +794,22 @@ class ShipyardNeoBooter(ComputerBooter):
 
     async def discard(self) -> None:
         """Delete the compute instance while keeping the persistent workspace."""
-        await self.shutdown(delete_sandbox=True)
+        try:
+            if self._workspace_key and self._sandbox is not None:
+                saved = await sp.session_get(
+                    self._workspace_key, NEO_WORKSPACE_PREF_KEY
+                )
+                if (
+                    isinstance(saved, dict)
+                    and saved.get("sandbox_id") == self._sandbox.id
+                ):
+                    await sp.session_put(
+                        self._workspace_key,
+                        NEO_WORKSPACE_PREF_KEY,
+                        {**saved, "sandbox_id": None},
+                    )
+        finally:
+            await self.shutdown(delete_sandbox=True)
 
     async def shutdown(self, *, delete_sandbox: bool = False) -> None:
         if self._client is not None:

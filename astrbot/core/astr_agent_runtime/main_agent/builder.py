@@ -148,7 +148,17 @@ async def build_main_agent(
     )
 
     # Add session context before capability instructions.
-    await workspace.apply_workspace_instructions(event, req, plugin_context)
+    from astrbot.core.agent_permissions import AgentPermissions
+    from astrbot.core.computer.policy import workspace_access
+
+    permissions = (
+        chat.turn.input.permissions if chat else AgentPermissions.from_event(event)
+    )
+    if (
+        config.computer_use_runtime != "sandbox"
+        and workspace_access(config.provider_settings, permissions.role) != "off"
+    ):
+        await workspace.apply_workspace_instructions(event, req, plugin_context)
     await knowledge_base.apply_knowledge_base(event, req, plugin_context, config)
 
     # Session plugin filtering precedes builtins, which have their own settings.
@@ -171,6 +181,7 @@ async def build_main_agent(
         else None,
         send_to_user=chat.send_to_user if chat else True,
         _output_chat=chat,
+        execution=chat.turn.context if chat else None,
     )
     await computer_use.apply_computer_use(req, plugin_context, config, agent_context)
 

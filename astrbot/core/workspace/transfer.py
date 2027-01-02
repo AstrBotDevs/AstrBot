@@ -30,6 +30,9 @@ from .storage import complete_file_io, workspace_write_lock
 if TYPE_CHECKING:
     from astrbot.core.computer.base import ComputerBooter
 
+    from .bridge import WorkspaceBinding
+    from .workspace import Workspace
+
 
 @dataclass
 class TransferBridge:
@@ -38,7 +41,7 @@ class TransferBridge:
     _root: Path
     _inputs: tuple[str, ...]
     _outputs: tuple[str, ...]
-    _check_access: Callable[[], None] | None = field(default=None, repr=False)
+    _check_access: Callable[[bool], None] | None = field(default=None, repr=False)
     _cwd: str = field(default_factory=lambda: f"astrbot-task-{uuid4().hex}", init=False)
     _pending: dict[str, bytes | None] = field(default_factory=dict, init=False)
     _computer: ComputerBooter | None = field(default=None, init=False)
@@ -52,7 +55,7 @@ class TransferBridge:
         *,
         inputs: tuple[str, ...],
         outputs: tuple[str, ...],
-        check_access: Callable[[], None] | None = None,
+        check_access: Callable[[bool], None] | None = None,
     ) -> Self:
         """Validate an explicit manifest without starting a sandbox.
 
@@ -128,7 +131,7 @@ class TransferBridge:
                 stage = Path(staging)
                 async with workspace_write_lock(self._root):
                     if self._check_access:
-                        self._check_access()
+                        self._check_access(False)
                     await complete_file_io(to_thread(self._stage_inputs, stage))
                 # Bootstrap an empty cwd without running a shell command.
                 if not self._inputs:
@@ -136,7 +139,7 @@ class TransferBridge:
                 try:
                     for i, path in enumerate(self._inputs or (".astrbot-task",)):
                         if self._check_access:
-                            self._check_access()
+                            self._check_access(False)
                         result = await computer.upload_file(
                             str(stage / str(i)), f"{self._cwd}/{path}"
                         )
@@ -271,7 +274,7 @@ class TransferBridge:
                     )
                     async with workspace_write_lock(self._root):
                         if self._check_access:
-                            self._check_access()
+                            self._check_access(True)
                         await complete_file_io(to_thread(self._publish, stage, path))
 
     async def release(self, *, discard: bool = False) -> None:
@@ -294,3 +297,60 @@ class TransferBridge:
                     )
                 await self._delete(self._computer, self._cwd)
             self._released = True
+
+
+async def transfer_file(
+    workspace: Workspace,
+    binding: WorkspaceBinding,
+    local_path: str,
+    remote_path: str,
+    *,
+    upload: bool,
+) -> dict:
+    """Transfer one workspace file via private staging, checking publication under lock.
+
+    Args:
+        workspace: Persistent workspace authorized by the task.
+        binding: Live sandbox file binding.
+        local_path: Path inside the persistent workspace.
+        remote_path: Provider-owned path.
+        upload: Send the workspace file to the sandbox when true.
+
+    Returns:
+        Upload metadata or an empty mapping after a download.
+    """
+    from .storage import LocalWorkspaceStorage
+
+    async with workspace.open_storage() as storage:
+        if not isinstance(storage, LocalWorkspaceStorage):
+            raise PermissionError("Transfer requires a scoped local workspace.")
+        root = storage.root
+        relative = (
+            Path(storage.resolve(local_path, write=not upload))
+            .relative_to(root)
+            .as_posix()
+        )
+        plan = TransferBridge.plan(
+            root,
+            inputs=(relative,) if upload else (),
+            outputs=() if upload else (relative,),
+        )
+        temporary = Path(get_astrbot_temp_path())
+        temporary.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=temporary) as staging:
+            stage = Path(staging)
+            async with workspace_write_lock(root):
+                storage.check_access(write=not upload)
+                if not upload:
+                    root.mkdir(parents=True, exist_ok=True)
+                await complete_file_io(to_thread(plan._stage_inputs, stage))
+            if binding.validate:
+                binding.validate()
+            if upload:
+                storage.check_access()
+                return await binding.provider.upload_file(str(stage / "0"), remote_path)
+            await binding.provider.download_file(remote_path, str(stage / "output"))
+            async with workspace_write_lock(root):
+                storage.check_access(write=True)
+                await complete_file_io(to_thread(plan._publish, stage, relative))
+            return {}

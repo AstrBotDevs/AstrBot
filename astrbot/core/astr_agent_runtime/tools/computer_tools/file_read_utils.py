@@ -535,7 +535,7 @@ async def _read_local_supported_document_result(
     if not content:
         return "No content found at the requested line offset."
 
-    if not _text_exceeds_read_thresholds(content):
+    if not workspace_dir or not _text_exceeds_read_thresholds(content):
         if offset is None and limit is None:
             return content
         selected_content = _slice_text_by_lines(content, offset=offset, limit=limit)
@@ -638,10 +638,15 @@ async def read_file_tool_result(
             return f"Error reading file: failed to parse document: {exc}"
 
         if parsed_document is not None:
+            try:
+                storage.check_access(write=True)
+                workspace_dir = str(storage.root)
+            except PermissionError:
+                workspace_dir = None
             return await _read_local_supported_document_result(
                 path=path,
                 parsed_document=parsed_document,
-                workspace_dir=str(storage.root),
+                workspace_dir=workspace_dir,
                 offset=offset,
                 limit=limit,
                 restricted=local_file_descriptor is not None,

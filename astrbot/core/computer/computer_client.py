@@ -8,7 +8,7 @@ import uuid
 import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from astrbot.core import logger
 
@@ -20,14 +20,25 @@ from .providers.registry import (
     sandbox_provider,
 )
 
-if TYPE_CHECKING:
-    from astrbot.core.star.context import Context
+
+class ComputerConfig(Protocol):
+    """Live profile lookup independent of an agent or plugin context."""
+
+    def get_config(self, umo: str) -> dict: ...
+
+
+def session_key(runtime: str, umo: str) -> str:
+    """Preserve established sandbox volumes while separating other runtime owners."""
+    if runtime == "astrbot" and not umo.startswith("runtime/"):
+        return umo
+    return f"runtime/{len(runtime)}/{runtime}/{umo}"
+
 
 session_booter: dict[str, ComputerBooter] = {}
 _session_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
     weakref.WeakValueDictionary()
 )
-local_booter: ComputerBooter | None = None
+local_booter: HostComputer | None = None
 
 
 @dataclass(slots=True)
@@ -158,9 +169,12 @@ def create_session_booter(
 
 
 async def get_booter(
-    context: Context,
+    context: ComputerConfig,
     session_id: str,
     *,
+    umo: str | None = None,
+    validate: Callable[[], None] | None = None,
+    instance_id: str | None = None,
     initialize: Callable[[ComputerBooter], Awaitable[None]] | None = None,
 ) -> ComputerBooter:
     """Acquire a session and initialize it before publishing it to concurrent callers.
@@ -168,12 +182,15 @@ async def get_booter(
     Args:
         context: Host configuration for this session.
         session_id: Session identity.
+        umo: Configuration origin when distinct from the execution key.
+        validate: Authorization check after queueing and before publishing.
+        instance_id: Instance identity after an explicit release.
         initialize: Optional application provisioning under the session lock.
 
     Returns:
         A running computer for the configured runtime.
     """
-    config = context.get_config(umo=session_id)
+    config = context.get_config(umo=umo or session_id)
 
     runtime = config.get("provider_settings", {}).get("computer_use_runtime", "none")
     if runtime == "local":
@@ -192,6 +209,8 @@ async def get_booter(
 
     lock = _session_locks.setdefault(session_id, asyncio.Lock())
     async with lock:
+        if validate:
+            validate()
         if session_id in session_booter:
             booter = session_booter[session_id]
             same_provider = get_cached_booter(session_id, booter_type) is not None
@@ -219,7 +238,9 @@ async def get_booter(
                 _clear_idle_state(session_id)
                 session_booter.pop(session_id, None)
         if session_id not in session_booter:
-            uuid_str = uuid.uuid5(uuid.NAMESPACE_DNS, session_id).hex
+            if validate:
+                validate()
+            uuid_str = instance_id or uuid.uuid5(uuid.NAMESPACE_DNS, session_id).hex
             logger.info(
                 f"[Computer] Initializing booter: type={booter_type}, session={session_id}"
             )
@@ -230,8 +251,12 @@ async def get_booter(
                 logger.info(
                     f"[Computer] Sandbox booted successfully: type={booter_type}, session={session_id}"
                 )
+                if validate:
+                    validate()
                 if initialize is not None:
                     await initialize(client)
+                if validate:
+                    validate()
             except BaseException as e:
                 logger.error(f"Error booting sandbox for session {session_id}: {e}")
                 try:
@@ -246,21 +271,25 @@ async def get_booter(
                 raise
 
             session_booter[session_id] = client
+        if validate:
+            validate()
         session = session_booter[session_id]
         _schedule_idle_cleanup(session_id, timeout, session)
         return session
 
 
 async def reset_session_sandbox(
-    context: Context,
+    context: ComputerConfig,
     session_id: str,
+    *,
+    umo: str | None = None,
 ) -> tuple[bool, str | None]:
     """Reset only the configured provider's sandbox and persisted workspace.
 
     Returns ``(had_active_or_workspace, deleted_workspace_id)``.
     """
     sandbox_cfg = (
-        context.get_config(umo=session_id)
+        context.get_config(umo=umo or session_id)
         .get("provider_settings", {})
         .get("sandbox", {})
     )
@@ -304,7 +333,7 @@ async def visit_active_sessions(
             )
 
 
-def get_local_booter() -> ComputerBooter:
+def get_local_booter() -> HostComputer:
     global local_booter
     if local_booter is None:
         local_booter = create_host()
@@ -322,3 +351,27 @@ async def shutdown_local_booter() -> None:
         await booter.shutdown()
     except Exception as exc:
         logger.warning("[Computer] Failed to shut down local booter: %s", exc)
+
+
+async def release_session(session_id: str, *, discard: bool) -> None:
+    """Retire one runtime's cached instance without resetting its storage."""
+    async with _session_locks.setdefault(session_id, asyncio.Lock()):
+        _clear_idle_state(session_id)
+        booter = session_booter.pop(session_id, None)
+        if booter is not None:
+            try:
+                if discard:
+                    await booter.discard()
+                else:
+                    await booter.shutdown()
+            except Exception:
+                logger.exception("Could not confirm remote cleanup for %s", session_id)
+    if local_booter is not None:
+        await local_booter.release_owner(session_id)
+
+
+async def shutdown_computers() -> None:
+    """Drain in-flight startups and release process-wide provider resources."""
+    for key in set(session_booter).union(_session_locks, idle_state):
+        await release_session(key, discard=False)
+    await shutdown_local_booter()

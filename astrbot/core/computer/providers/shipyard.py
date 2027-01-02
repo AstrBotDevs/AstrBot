@@ -260,7 +260,9 @@ class ShipyardBooter(ComputerBooter):
         self._fs = ShipyardFileSystemWrapper(self._ship.fs, self._shell)
 
     async def shutdown(self) -> None:
-        logger.info("[Computer] Shipyard booter shutdown.")
+        logger.warning(
+            "[Computer] Shipyard connection released. Remote process termination cannot be confirmed."
+        )
 
     async def reset_workspace(self, session_id: str) -> str | None:
         _ = session_id

@@ -8,7 +8,7 @@ from astrbot.core import logger
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
-from astrbot.core.workspace import resolve_session_root
+from astrbot.core.workspace import Workspace, resolve_session_root
 
 
 async def resolve_workspace_path(umo: str, plugin_context: Context) -> Path:
@@ -44,7 +44,9 @@ async def apply_workspace_instructions(
     extra_prompt_path = workspace_root / "EXTRA_PROMPT.md"
     if extra_prompt_path.is_file():
         try:
-            extra_prompt = extra_prompt_path.read_text(encoding="utf-8").strip()
+            extra_prompt = (
+                await Workspace.local(workspace_root).read("EXTRA_PROMPT.md")
+            ).strip()
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Failed to read workspace extra prompt for umo=%s from %s: %s",

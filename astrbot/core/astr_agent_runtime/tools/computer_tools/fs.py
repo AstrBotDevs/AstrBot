@@ -39,7 +39,9 @@ from astrbot.api import FunctionTool, logger
 from astrbot.api.event import MessageChain
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import ToolExecResult
+from astrbot.core.agent_permissions import get_agent_permissions
 from astrbot.core.astr_agent_runtime.computer_access import (
+    _settings,
     bind_computer_for_context,
     check_admin_permission,
     check_local_file_permission,
@@ -47,6 +49,7 @@ from astrbot.core.astr_agent_runtime.computer_access import (
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
+from astrbot.core.computer.policy import sandbox_execution
 from astrbot.core.message.components import File, Image
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.workspace.storage import LocalWorkspaceStorage, complete_file_io
@@ -142,11 +145,14 @@ class FileReadTool(FunctionTool):
                     or binding.staged
                     or not binding.supports("python")
                     or check_admin_permission(context, "Python execution")
+                    or not sandbox_execution(
+                        _settings(context), get_agent_permissions(context).role
+                    )
                 ):
                     content = await storage.read(path, offset=offset, limit=limit)
                     return format_read_text(content)
                 return await read_file_tool_result(
-                    computer,
+                    computer_for_context(context),
                     storage=storage,
                     path=storage.resolve(path),
                     offset=offset,
@@ -453,10 +459,14 @@ class FileUploadTool(FunctionTool):
             return permission_error
         try:
             # Check if file exists
-            if not os.path.exists(local_path):
+            if not getattr(context.context, "execution", None) and not os.path.exists(
+                local_path
+            ):
                 return f"Error: File does not exist: {local_path}"
 
-            if not os.path.isfile(local_path):
+            if not getattr(context.context, "execution", None) and not os.path.isfile(
+                local_path
+            ):
                 return f"Error: Path is not a file: {local_path}"
 
             # Use basename if sandbox_filename is not provided
@@ -522,7 +532,9 @@ class FileDownloadTool(FunctionTool):
             )
 
             # Download file from sandbox
-            await computer_for_context(context).download_file(remote_path, local_path)
+            # Only the tool chooses the temporary delivery destination.
+            computer = await bind_computer_for_context(context)
+            await computer.download_file(remote_path, local_path)
             logger.info(f"File {remote_path} downloaded from sandbox to {local_path}")
 
             if also_send_to_user:

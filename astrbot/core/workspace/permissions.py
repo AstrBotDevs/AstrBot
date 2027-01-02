@@ -54,3 +54,5 @@ class LocalAccess:
     creator_is_admin: bool
     permission_check: Callable[[], bool]
     plugin_skills: list[SkillInfo] | None = None
+    write_check: Callable[[], bool] | None = None
+    launch_check: Callable[[], bool] | None = None

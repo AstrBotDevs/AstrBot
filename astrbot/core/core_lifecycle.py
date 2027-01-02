@@ -253,6 +253,7 @@ class AstrBotCoreLifecycle:
             self.cron_manager,
             agent_runtimes=self.agent_runtimes,
         )
+        self.execution_services = self.star_context.agent._execution
         self.html_renderer = HtmlRenderer(self.astrbot_config.get("t2i_endpoint"))
         try:
             await self.html_renderer.initialize()
@@ -426,6 +427,13 @@ class AstrBotCoreLifecycle:
         await asyncio.gather(*self.curr_tasks, return_exceptions=True)
 
     async def _close_shared_services(self) -> None:
+        from astrbot.core.computer.computer_client import shutdown_computers
+
+        services = getattr(self, "execution_services", None)
+        if services is not None:
+            await services.close()
+        else:
+            await shutdown_computers()
         set_callback_base_provider(None)
         Metric.configure(disabled=True)
         await asyncio.to_thread(close_trace_store)

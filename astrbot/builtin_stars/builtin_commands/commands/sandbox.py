@@ -6,6 +6,7 @@ from astrbot.core.computer.computer_client import (
     create_session_booter,
     get_cached_booter,
     reset_session_sandbox,
+    session_key,
 )
 from astrbot.core.computer.providers.registry import DEFAULT_SANDBOX
 
@@ -22,7 +23,9 @@ class SandboxCommand:
         """Inspect or reset the current session's sandbox and persistent workspace."""
         umo = event.unified_msg_origin
         locale = await self.context.get_locale(umo)
-        ps = self.context.get_config(umo=umo).get("provider_settings", {})
+        config = self.context.get_config(umo=umo)
+        ps = config.get("provider_settings", {})
+        key = session_key(config.get("agent", {}).get("runtime", "astrbot"), umo)
         normalized = str(action or "").strip().lower()
 
         if ps.get("computer_use_runtime", "none") != "sandbox":
@@ -32,9 +35,9 @@ class SandboxCommand:
         elif normalized in {"", "status"}:
             sandbox_cfg = ps.get("sandbox", {})
             provider = sandbox_cfg.get("booter", DEFAULT_SANDBOX).lower()
-            active_booter = get_cached_booter(umo, provider)
-            booter = active_booter or create_session_booter(sandbox_cfg, umo)
-            meta = await booter.get_workspace_status(umo)
+            active_booter = get_cached_booter(key, provider)
+            booter = active_booter or create_session_booter(sandbox_cfg, key)
+            meta = await booter.get_workspace_status(key)
             empty = translate("empty", locale)
             msg = translate(
                 "sandbox_status",
@@ -50,7 +53,9 @@ class SandboxCommand:
             )
         elif normalized == "reset":
             try:
-                had_any, workspace_id = await reset_session_sandbox(self.context, umo)
+                had_any, workspace_id = await reset_session_sandbox(
+                    self.context, key, umo=umo
+                )
             except Exception as exc:
                 status = getattr(exc, "status_code", None)
                 logger.warning(

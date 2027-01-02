@@ -214,7 +214,8 @@ async def test_native_runtime_owns_computer_initialization_and_shutdown(
     monkeypatch.setattr(computer_client, "shutdown_local_booter", shutdown)
     await env.native.initialize()
     await env.native.close()
-    assert order == ["setup", "session", "computer"]
+    assert order == ["setup", "session"]
+    shutdown.assert_not_awaited()
 
 
 @pytest.mark.asyncio

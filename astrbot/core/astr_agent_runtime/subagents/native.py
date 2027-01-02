@@ -408,6 +408,7 @@ async def run_native_child(
         subagent_scope=caller.scope,
         is_subagent=True,
         permissions=request.permissions,
+        execution=chat.turn.context,
         plugin_tools=request.tools,
         plugin_skills=request.skills,
         agent_session=AgentSessionRef("astrbot", session.id),

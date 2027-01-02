@@ -151,16 +151,36 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
             raise FileNotFoundError(f"{component_type} path is empty")
 
         use_sandbox = allow_sandbox and _is_sandbox_runtime(context)
+        execution = getattr(context.context, "execution", None)
+        can_read_workspace = not use_sandbox
+        if execution is not None:
+            from astrbot.core.computer.policy import workspace_access
+
+            settings, caller = execution._authorization(
+                context.context.event.unified_msg_origin
+            )
+            can_read_workspace = (
+                settings.get("computer_use_runtime") != "sandbox"
+                and workspace_access(settings, caller.role) != "off"
+            )
+            if use_sandbox:
+                name = _remote_basename(path) or os.path.basename(path)
+                destination = (
+                    Path(get_astrbot_temp_path()) / f"sandbox_{uuid.uuid4().hex}_{name}"
+                )
+                computer = await execution._files()
+                await computer.download_file(path, str(destination))
+                return str(destination), True
         current_workspace_root = (
             await workspace_root_for_context(context)
-            if is_local_runtime(context)
+            if can_read_workspace and is_local_runtime(context)
             else None
         )
 
         # Relative host paths are resolved only inside the user's workspace.
         if not os.path.isabs(path):
             unified_msg_origin = context.context.event.unified_msg_origin
-            if unified_msg_origin:
+            if unified_msg_origin and can_read_workspace:
                 ws_path = current_workspace_root or default_workspace_root(
                     unified_msg_origin
                 )
@@ -173,8 +193,14 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
         else:
             local_candidate = Path(path).expanduser().resolve(strict=False)
             if local_candidate.is_file():
-                if _can_send_local_file(
-                    context, local_candidate, current_workspace_root
+                if (
+                    _can_send_local_file(
+                        context, local_candidate, current_workspace_root
+                    )
+                    if can_read_workspace
+                    else _is_path_within(
+                        local_candidate, _file_send_allowed_roots(None)
+                    )
                 ):
                     return str(local_candidate), False
                 if not use_sandbox:

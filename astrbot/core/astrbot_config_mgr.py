@@ -188,7 +188,10 @@ class AstrBotConfigManager:
             and scope.context.plugin_manager.context.astrbot_config_mgr is self
         ):
             return scope.config
+        return self.get_live_conf(umo)
 
+    def get_live_conf(self, umo: str) -> AstrBotConfig:
+        """Resolve the latest route and overrides even during a running message."""
         self._get_abconf_data()
         binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
         conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
@@ -323,6 +326,9 @@ class AstrBotConfigManager:
             del abconf_data[conf_id]
             await self._persist_abconf_mapping(abconf_data)
 
+            from astrbot.core.execution_services import refresh_execution_services
+
+            await refresh_execution_services()
             logger.info(f"成功删除配置文件 {conf_id}")
             return True
 

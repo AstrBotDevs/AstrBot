@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from asyncio import Lock
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,6 +72,8 @@ class WorkspaceBinding:
     workdir: str | None
     local_access: LocalAccess | None = None
     lease: Lock | None = field(default=None, repr=False)
+    validate: Callable[[], None] | None = field(default=None, repr=False)
+    validate_search: Callable[[], None] | None = field(default=None, repr=False)
     released: bool = field(default=False, init=False)
     _sealed: bool = field(default=False, init=False)
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
@@ -99,6 +101,8 @@ class WorkspaceBinding:
         """Authorize every host adapter at the same boundary, including retained bindings."""
         if self.released or self._sealed:
             raise RuntimeError("Workspace binding is no longer writable.")
+        if self.validate:
+            self.validate()
         access = self.local_access
         if access is not None:
             if (
@@ -136,7 +140,11 @@ class WorkspaceBinding:
                     raise PermissionError(
                         "Host files require scoped workspace storage."
                     )
-                yield ComputerWorkspaceStorage(component)
+                yield ComputerWorkspaceStorage(
+                    component,
+                    validate=self.validate,
+                    validate_search=self.validate_search,
+                )
 
         return Workspace(resolve)
 
@@ -144,6 +152,8 @@ class WorkspaceBinding:
     async def operation(self) -> AsyncIterator[None]:
         """Prevent commit or cleanup while a file operation or command runs."""
         async with self._lock:
+            if self.validate:
+                self.validate()
             if self.released or self._sealed:
                 raise RuntimeError("Workspace binding is no longer writable.")
             yield
