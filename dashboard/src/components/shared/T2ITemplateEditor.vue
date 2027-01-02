@@ -246,6 +246,7 @@
 
 <script setup>
 import { ref, computed, nextTick, watch } from 'vue'
+import escapeHtml from 'lodash/escape'
 import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { useToast } from '@/utils/toast'
@@ -366,6 +367,7 @@ const normalizeMarkdownSource = (content) => {
 const previewContent = computed(() => {
   try {
     let content = normalizeMarkdownSource(templateContent.value)
+    content = content.replace(/\{\{\s*text\s*\|\s*escape\s*\}\}/g, () => escapeHtml(previewData.value.text))
     content = content.replace(/\{\{\s*text\s*\|\s*safe\s*\}\}/g, () => previewData.value.text)
     content = content.replace(/\{\{\s*version\s*\}\}/g, () => previewData.value.version)
     let usedExistingShikiPlaceholder = false
