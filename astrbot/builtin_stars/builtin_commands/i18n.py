@@ -1,5 +1,7 @@
 """Runtime translations owned by the built-in commands plugin."""
 
+from astrbot.core.i18n import normalize_locale
+
 MESSAGES = {
     "zh-CN": {
         "no_commands": "没有已启用的内置指令。",
@@ -121,9 +123,10 @@ def translate(key: str, locale: str, **params: object) -> str:
         **params: Values interpolated into the reply.
 
     Returns:
-        The localized reply, falling back to Chinese for unsupported locales.
+        The localized reply, normalized against ``MESSAGES``.
 
     Raises:
         KeyError: The message key or a required interpolation parameter is missing.
     """
-    return MESSAGES.get(locale, MESSAGES["zh-CN"])[key].format(**params)
+    resolved = normalize_locale(locale, MESSAGES, default="zh-CN")
+    return MESSAGES[resolved][key].format(**params)

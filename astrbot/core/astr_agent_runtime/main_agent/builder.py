@@ -124,7 +124,7 @@ async def build_main_agent(
     if provider is None:
         logger.info("No chat provider is available; skipping the request.")
         if not event.get_extra(LLM_ERROR_MESSAGE_EXTRA_KEY):
-            providers.set_llm_error_message(event, "noProvider")
+            providers.set_llm_error_message(event, "noProvider", context=plugin_context)
         return None
     prepared = await request.prepare_request(
         event, plugin_context, config, provider, req, collected_input
@@ -232,7 +232,12 @@ async def build_main_agent(
     if config.validate_provider_endpoint:
         api_base = provider.provider_config.get("api_base", "")
         if any(host in api_base for host in decoded_blocked):
-            providers.set_llm_error_message(event, "blockedProvider", api_base=api_base)
+            providers.set_llm_error_message(
+                event,
+                "blockedProvider",
+                context=plugin_context,
+                api_base=api_base,
+            )
             logger.error(
                 "Provider API base %s was blocked for security reasons", api_base
             )
@@ -265,7 +270,12 @@ async def build_main_agent(
                     plugin_context.get_provider_by_id(req._provider_id_override), req
                 )
             except ValueError as exc:
-                providers.set_llm_error_message(event, "requestFailed", detail=str(exc))
+                providers.set_llm_error_message(
+                    event,
+                    "requestFailed",
+                    context=plugin_context,
+                    detail=str(exc),
+                )
                 logger.error("Cannot apply request provider override: %s", exc)
                 return None
             req.provider_id = req._provider_id_override

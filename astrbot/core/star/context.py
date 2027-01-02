@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+import os
 from asyncio import Queue
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 from deprecated import deprecated
@@ -17,7 +18,7 @@ from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.db import BaseDatabase
-from astrbot.core.i18n import get_config_locale
+from astrbot.core.i18n import get_config_locale, normalize_locale
 from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
 from astrbot.core.llm_error_messages import LLM_ERROR_MESSAGES
 from astrbot.core.message.message_event_result import MessageChain
@@ -569,13 +570,14 @@ class Context:
         self,
         umo: str | None = None,
         *,
-        locale: str = "zh-CN",
+        locale: str | None = None,
     ) -> Provider | None:
         """Asynchronously get the current text-generation provider.
 
         Args:
             umo: Unified message origin used for session-specific preferences.
-            locale: Language for the built-in provider type error.
+            locale: Optional language for the built-in provider type error;
+                defaults to the session's configured locale when omitted.
 
         Returns:
             Current chat provider, or None if no provider is available.
@@ -590,9 +592,24 @@ class Context:
         if prov is None:
             return None
         if not isinstance(prov, Provider):
-            messages = LLM_ERROR_MESSAGES.get(locale, LLM_ERROR_MESSAGES["zh-CN"])
+            raw_locale: object = locale
+            if not isinstance(raw_locale, str) or not raw_locale.strip():
+                cfg = self.get_config(umo=umo)
+                platform_settings = (
+                    cfg.get("platform_settings") if isinstance(cfg, Mapping) else None
+                )
+                raw_locale = (
+                    platform_settings.get("locale")
+                    if isinstance(platform_settings, Mapping)
+                    else None
+                )
+            if not isinstance(raw_locale, str) or not raw_locale.strip():
+                raw_locale = os.environ.get("ASTRBOT_LOCALE")
+            resolved = normalize_locale(raw_locale, LLM_ERROR_MESSAGES, default="zh-CN")
             raise ValueError(
-                messages["invalidSessionProviderType"].format(provider_type=type(prov))
+                LLM_ERROR_MESSAGES[resolved]["invalidSessionProviderType"].format(
+                    provider_type=type(prov)
+                )
             )
         return prov
 
