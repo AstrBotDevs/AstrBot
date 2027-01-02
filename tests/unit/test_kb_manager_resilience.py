@@ -1,8 +1,8 @@
 """
 Unit tests for knowledge base manager resilience behavior.
 
-Tests update helper swap behavior and vector database resource cleanup under
-concurrent initialization and termination.
+Tests database upgrades, helper swaps, and vector database resource cleanup
+under concurrent initialization and termination.
 """
 
 import asyncio
@@ -44,12 +44,12 @@ def mock_provider_manager():
 
 
 @pytest.fixture
-def mock_kb_db():
+def mock_kb_db(mock_knowledge_base):
     """Create a mock KBSQLiteDatabase."""
     db = MagicMock()
     db.get_db = MagicMock()
     db.list_kbs = AsyncMock(return_value=[])
-    db.get_kb_by_id = AsyncMock()
+    db.get_kb_by_id = AsyncMock(return_value=mock_knowledge_base.model_copy(deep=True))
     return db
 
 
@@ -70,6 +70,7 @@ def mock_knowledge_base():
         top_k_dense=50,
         top_k_sparse=50,
         top_m_final=5,
+        dense_weight=0.75,
     )
     return kb
 
@@ -80,6 +81,50 @@ def mock_embedding_provider():
     provider = MagicMock()
     provider.get_embeddings_batch = AsyncMock(return_value=[[0.1, 0.2, 0.3]])
     return provider
+
+
+@pytest.mark.asyncio
+async def test_kb_startup_migrates_dense_weight_and_preserves_override(
+    tmp_path,
+    monkeypatch,
+    stub_provider_manager_module,
+    mock_provider_manager,
+    mock_knowledge_base,
+):
+    """Upgraded KBs inherit the default and retain an explicit zero on restart."""
+    from astrbot.core.knowledge_base import kb_mgr
+
+    monkeypatch.setattr(kb_mgr, "DB_PATH", tmp_path / "kb.db")
+    manager = kb_mgr.KnowledgeBaseManager(mock_provider_manager)
+    kb_id = mock_knowledge_base.kb_id
+
+    try:
+        await manager._init_kb_database()
+        async with manager.kb_db.get_db() as session, session.begin():
+            session.add(mock_knowledge_base)
+
+        # Recreate the previous schema in the populated temporary database.
+        async with manager.kb_db.engine.begin() as conn:
+            await conn.exec_driver_sql(
+                "ALTER TABLE knowledge_bases DROP COLUMN dense_weight"
+            )
+        await manager.kb_db.close()
+
+        await manager._init_kb_database()
+        kb = await manager.kb_db.get_kb_by_id(kb_id)
+        assert kb is not None
+        assert kb.kb_name == mock_knowledge_base.kb_name
+        assert kb.dense_weight is None
+        async with manager.kb_db.get_db() as session, session.begin():
+            kb.dense_weight = 0.0
+            session.add(kb)
+        await manager.kb_db.close()
+
+        await manager._init_kb_database()
+        reloaded = await manager.kb_db.get_kb_by_id(kb_id)
+        assert reloaded is not None and reloaded.dense_weight == 0.0
+    finally:
+        await manager.terminate()
 
 
 @pytest.mark.asyncio
@@ -129,6 +174,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
             kb_id=mock_knowledge_base.kb_id,
             kb_name="updated_kb",
             embedding_provider_id="new-embedding-provider",
+            dense_weight=None,
         )
 
         # Verify: the old helper should be returned, not a new one
@@ -144,6 +190,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
         assert result.init_error is None
         assert result.kb.kb_name == "test_kb"
         assert result.kb.embedding_provider_id == "test-embedding-provider"
+        assert result.kb.dense_weight == 0.75
 
 
 @pytest.mark.asyncio
@@ -184,6 +231,8 @@ async def test_update_kb_switches_instance_only_after_new_reinit_success(
     # Mock session context for database operations
     mock_session = MagicMock()
     mock_session.add = MagicMock()
+    mock_session.flush = AsyncMock()
+    mock_session.connection = AsyncMock()
     mock_session.commit = AsyncMock()
     mock_session.refresh = AsyncMock()
 
@@ -207,6 +256,7 @@ async def test_update_kb_switches_instance_only_after_new_reinit_success(
         assert result is not None
         assert result is not old_helper
         assert result.init_error is None
+        assert result.kb.dense_weight == 0.75
         assert kb_mgr.kb_insts[mock_knowledge_base.kb_id] is result
 
         # Verify: old helper should be terminated

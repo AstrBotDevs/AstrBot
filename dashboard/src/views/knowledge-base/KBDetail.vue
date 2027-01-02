@@ -243,6 +243,7 @@ const loadKB = async (mode: 'initial' | 'stats' = 'initial') => {
 const onSettingsUpdated = (saved: OpenConfig) => {
   // A concurrent upload can supersede the refresh. Apply the saved settings now.
   kb.value = saved
+  showSnackbar(t('settings.saveSuccess'))
   void loadKB('stats')
 }
 

@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import BaseDatabase
+from astrbot.core.knowledge_base.models import validate_dense_weight
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_backups_path,
     get_astrbot_data_path,
@@ -247,6 +248,14 @@ class AstrBotExporter:
                     async with AsyncExitStack() as kb_stack:
                         if isinstance(io_lock, asyncio.Lock):
                             await kb_stack.enter_async_context(io_lock)
+                        # Removal may have closed the store while we waited.
+                        if kb_helper is not None and (
+                            kb_helper.storage_blocked
+                            or getattr(kb_helper, "vec_db", None) is not vec_db
+                        ):
+                            raise ValueError(
+                                "Knowledge base storage changed. Please retry."
+                            )
                         doc_data = await self._export_kb_documents(
                             kb_helper,
                             kb_dir=kb_dir,
@@ -605,6 +614,16 @@ class AstrBotExporter:
             for table_name, model_class in KB_METADATA_MODELS.items():
                 result = await session.execute(select(model_class))
                 records = result.scalars().all()
+                if table_name == "knowledge_bases":
+                    for kb in records:
+                        try:
+                            validate_dense_weight(kb.dense_weight)
+                        except ValueError:
+                            raise ValueError(
+                                f"Invalid dense_weight for knowledge base {kb.kb_id}. "
+                                "In Knowledge Base settings, restore inheritance or "
+                                "save a valid custom weight before retrying the backup."
+                            ) from None
                 export_data[table_name] = [
                     self._model_to_dict(record) for record in records
                 ]

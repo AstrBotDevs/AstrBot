@@ -14,6 +14,7 @@ from astrbot.core.knowledge_base.models import (
     KnowledgeBase,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_knowledge_base_path
+from astrbot.core.utils.session_lock import SessionLockManager
 
 if TYPE_CHECKING:
     from astrbot.core.db.vec_db.faiss_impl import FaissVecDB
@@ -32,6 +33,8 @@ class KBSQLiteDatabase:
         self.db_path = db_path
         self.DATABASE_URL = f"sqlite+aiosqlite:///{db_path}"
         self.inited = False
+        # Serialize settings publication and stats refreshes for the same KB.
+        self.metadata_locks = SessionLockManager()
 
         # 确保目录存在
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +177,17 @@ class KBSQLiteDatabase:
                 )
 
                 await session.commit()
+
+    async def migrate_to_v2(self) -> None:
+        """Add the nullable dense weight so existing KBs inherit the default."""
+        async with self.engine.begin() as conn:
+            # Serialize the column check and ALTER across concurrent startups.
+            await conn.execute(text("BEGIN IMMEDIATE"))
+            result = await conn.execute(text("PRAGMA table_info(knowledge_bases)"))
+            if "dense_weight" not in {row[1] for row in result}:
+                await conn.execute(
+                    text("ALTER TABLE knowledge_bases ADD COLUMN dense_weight FLOAT")
+                )
 
     async def close(self) -> None:
         """关闭数据库连接"""

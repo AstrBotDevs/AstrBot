@@ -272,6 +272,9 @@ class KnowledgeBaseRequest(OpenModel):
     top_k_dense: int | None = None
     top_k_sparse: int | None = None
     top_m_final: int | None = None
+    dense_weight: float | None = Field(
+        default=None, ge=0.0, le=1.0, allow_inf_nan=False, strict=True
+    )
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -294,6 +297,7 @@ class KnowledgeBaseRequest(OpenModel):
                 "top_k_dense",
                 "top_k_sparse",
                 "top_m_final",
+                "dense_weight",
             },
             by_alias=False,
         )
