@@ -92,6 +92,30 @@ def test_spreadsheet_skill_keeps_every_digit_of_long_ids(tmp_path: Path) -> None
     workbook.close()
 
 
+def test_spreadsheet_skill_preserves_submillisecond_timestamps(tmp_path: Path) -> None:
+    source = tmp_path / "source.csv"
+    output = tmp_path / "output.xlsx"
+    source.write_text(
+        "Timestamp\n"
+        "2026-12-31T23:59:59.999999\n"
+        "2026-12-31T23:59:59.1230001\n"
+        '"2026-12-31T23:59:59,123456"\n'
+        "2026-12-31T23:59:59.123000\n",
+        encoding="utf-8",
+    )
+
+    converted = _run_script(SPREADSHEET_SCRIPTS / "csv_to_xlsx.py", source, output)
+
+    assert converted.returncode == 0, converted.stderr
+    workbook = load_workbook(output)
+    sheet = workbook["Data"]
+    assert sheet["A2"].value == "2026-12-31T23:59:59.999999"
+    assert sheet["A3"].value == "2026-12-31T23:59:59.1230001"
+    assert sheet["A4"].value == "2026-12-31T23:59:59,123456"
+    assert sheet["A5"].value.isoformat() == "2026-12-31T23:59:59.123000"
+    workbook.close()
+
+
 def test_spreadsheet_skill_preserves_timestamp_offsets(tmp_path: Path) -> None:
     source = tmp_path / "source.csv"
     output = tmp_path / "output.xlsx"

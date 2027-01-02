@@ -65,7 +65,14 @@ def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | No
         try:
             parsed = datetime.fromisoformat(stripped)
             # Excel cannot store time zones. Keep the original offset in text.
-            return parsed if parsed.tzinfo is None else value
+            if parsed.tzinfo is not None:
+                return value
+            # openpyxl rounds to milliseconds on read. Check the source because
+            # fromisoformat() already truncates fractions beyond six digits.
+            fraction = re.search(r"[.,](\d+)", stripped)
+            if fraction and len(fraction[1].rstrip("0")) > 3:
+                return value
+            return parsed
         except ValueError:
             pass
     return value
