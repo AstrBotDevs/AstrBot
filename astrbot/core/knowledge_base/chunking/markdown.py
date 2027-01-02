@@ -363,6 +363,10 @@ class MarkdownChunker(BaseChunker):
             open_fence = open_match.group(1)
             fence_char = open_fence[0]
             fence_len = len(open_fence)
+            # CommonMark §4.5: backtick fence info strings cannot contain backticks.
+            if fence_char == "`" and "`" in open_match.group(2):
+                i += 1
+                continue
 
             # 找到对应的关闭围栏
             for j in range(i + 1, len(matches)):
