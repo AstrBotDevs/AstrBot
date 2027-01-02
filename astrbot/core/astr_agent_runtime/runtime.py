@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from functools import partial
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from astrbot import logger
 from astrbot.core.agent.runtime import AgentRuntime, AgentSession
 
 from .delegated_session import DelegatedAgentSession
@@ -24,7 +22,7 @@ class AstrAgentRuntime(AgentRuntime):
     uses_conversation_store = True
 
     def __init__(self, context: Context) -> None:
-        """Bind provider lookup, native storage and runtime initialization.
+        """Bind provider lookup and native storage.
 
         Args:
             context: Core services for native model selection and persistence.
@@ -60,21 +58,6 @@ class AstrAgentRuntime(AgentRuntime):
             Stable agent_config IDs referenced by this configuration.
         """
         return list(config.get("subagents", {}).get("config_ids", []))
-
-    async def initialize(self) -> None:
-        """Initialize native execution environments before plugins can use them."""
-        if sys.platform == "win32" and any(
-            config.get("provider_settings", {}).get("computer_use_runtime") == "local"
-            for config in self.context.astrbot_config_mgr.confs.values()
-        ):
-            try:
-                from astrbot.core.computer.process_sandbox.windows_setup import (
-                    initialize_windows_sandbox,
-                )
-
-                await asyncio.to_thread(initialize_windows_sandbox)
-            except Exception as exc:
-                logger.warning(f"Windows Local sandbox is unavailable: {exc}")
 
     async def open_session(
         self,
@@ -145,8 +128,7 @@ class AstrAgentRuntime(AgentRuntime):
             return session
 
     async def close(self) -> None:
-        """Stop all sessions before releasing the runtime's host services."""
-
+        """Stop native sessions without affecting shared execution services."""
         self._closed = True
         async with self._opening:
             sessions = list(self._sessions.values())

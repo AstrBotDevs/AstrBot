@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import time
 import uuid
 import weakref
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -331,6 +332,25 @@ async def visit_active_sessions(
                 session_id,
                 e,
             )
+
+
+async def initialize_computers(profiles: Iterable[dict]) -> None:
+    """Prepare host isolation before any runtime or plugin can use it.
+
+    Args:
+        profiles: Loaded profiles, including those using third-party runtimes.
+    """
+    if sys.platform != "win32" or not any(
+        profile.get("provider_settings", {}).get("computer_use_runtime") == "local"
+        for profile in profiles
+    ):
+        return
+    try:
+        from .process_sandbox.windows_setup import initialize_windows_sandbox
+
+        await asyncio.to_thread(initialize_windows_sandbox)
+    except Exception as exc:
+        logger.warning("Windows Local sandbox is unavailable: %s", exc)
 
 
 def get_local_booter() -> HostComputer:
