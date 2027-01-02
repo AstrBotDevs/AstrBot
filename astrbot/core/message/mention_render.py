@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from astrbot.core.agent.message import TextPart
-from astrbot.core.message.components import At, AtAll, Plain
+from astrbot.core.message.components import At, AtAll, Face, Plain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.quoted_message.chain_parser import ReplyChainParser
 
@@ -47,6 +47,8 @@ def render_mention_body(
                     return None
                 text = text[len(prefixes.pop(0)) :].lstrip()
             parts.append(text)
+        elif isinstance(component, Face):
+            parts.append(f"[表情:{component.id}]")
         elif isinstance(component, At) and not isinstance(component, AtAll):
             label = str(component.name or "").strip() or str(component.qq or "").strip()
             if not label:
@@ -123,12 +125,17 @@ def follow_up_text(event: AstrMessageEvent) -> tuple[str, str | None]:
         event,
         [str(event.get_extra("_consumed_wake_prefix") or "")],
     )
+    quoted = ReplyChainParser().format_embedded_replies(event)
     if rendered is not None:
         body, self_label = rendered
         if self_label:
             reminder = _self_reminder_text(event, self_label)
-        if message_str.strip() and body:
+        # A quote bypasses the outline that would otherwise preserve faces.
+        if body and (
+            message_str.strip()
+            or (quoted and any(isinstance(part, Face) for part in event.get_messages()))
+        ):
             message_str = body
-    if quoted := ReplyChainParser().format_embedded_replies(event):
+    if quoted:
         message_str = f"{message_str}\n\n{quoted}" if message_str.strip() else quoted
     return message_str or event.get_message_outline(), reminder

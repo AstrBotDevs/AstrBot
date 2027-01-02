@@ -38,7 +38,7 @@ from astrbot.core.astr_agent_runtime.main_agent import settlement
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.tools.subagent import SUBAGENT_TOOL_NAMES
 from astrbot.core.config.default import DEFAULT_CONFIG
-from astrbot.core.message.components import Image, Plain, Record, Reply
+from astrbot.core.message.components import At, Face, Image, Plain, Record, Reply
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.preprocess_stage import stage as preprocess
@@ -57,11 +57,17 @@ from astrbot.core.utils import image_input
 from astrbot.core.utils import media_utils as media
 
 
-def make_event(parts=None, text="hello", session="images"):
+def make_event(
+    parts=None,
+    text="hello",
+    session="images",
+    *,
+    message_type=MessageType.FRIEND_MESSAGE,
+):
     message = AstrBotMessage()
     message.message = parts or [Plain(text=text)]
     message.message_str = text
-    message.type = MessageType.FRIEND_MESSAGE
+    message.type = message_type
     message.sender = MessageMember(user_id="user", nickname="User")
     message.self_id = "bot"
     event = AstrMessageEvent(
@@ -1342,6 +1348,64 @@ async def test_core_prefix_processing_preserves_attachments_and_source(
         for part in request.extra_user_content_parts
     )
     assert event.message_str == text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["", "好看"])
+async def test_group_mention_preserves_faces_with_quoted_image(harness, tmp_path, text):
+    image = Image(file=str(source_image(tmp_path, "PNG")))
+    event = make_event(
+        [
+            Reply(id="quoted", chain=[Plain("Photo"), image]),
+            At(qq="bot", name="Bot"),
+            Face(id=201),
+            *([Plain(text)] if text else []),
+            Face(id=182),
+        ],
+        text=text,
+        session="group",
+        message_type=MessageType.GROUP_MESSAGE,
+    )
+
+    await process_event(harness, event)
+
+    content = harness.provider.text_chat.await_args.kwargs["contexts"][-1]["content"]
+    texts = [part["text"] for part in content if part["type"] == "text"]
+    assert [t for t in texts if t.startswith("@Bot")] == [
+        f"@Bot[表情:201]{text}[表情:182]"
+    ]
+    assert sum(part["type"] == "image_url" for part in content) == 1
+    assert event.message_str == text
+
+
+@pytest.mark.parametrize(
+    ("parts", "text", "expected_prefix"),
+    [
+        ([Face(id=201), Face(id=182)], "", "@Bot[表情:201][表情:182]\n\n"),
+        (
+            [Face(id=201), Plain("OK"), Face(id=182)],
+            "OK",
+            "@Bot[表情:201]OK[表情:182]\n\n",
+        ),
+        ([], "", ""),
+    ],
+)
+def test_quoted_follow_up_preserves_faces_but_not_a_bare_mention(
+    parts, text, expected_prefix
+):
+    event = make_event(
+        [
+            Reply(id="quoted", chain=[Plain("Photo"), Image(file="photo.png")]),
+            At(qq="bot", name="Bot"),
+            *parts,
+        ],
+        text=text,
+        session="group",
+        message_type=MessageType.GROUP_MESSAGE,
+    )
+
+    quoted = "<Quoted Message>\nPhoto[Image]\n</Quoted Message>"
+    assert follow_up_text(event)[0] == expected_prefix + quoted
 
 
 @pytest.mark.asyncio
