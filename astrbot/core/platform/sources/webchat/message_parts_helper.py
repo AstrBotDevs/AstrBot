@@ -442,7 +442,20 @@ async def build_message_chain_from_payload(
     strict: bool = True,
     media_stack: AsyncExitStack | None = None,
 ) -> MessageChain:
-    """Build an ordered message chain."""
+    """Build a message chain from text or parts.
+
+    Args:
+        message_payload: Text or parts with prevalidated mentions.
+        get_attachment_by_id: Looks up uploaded attachments.
+        strict: Reject invalid or empty messages.
+        media_stack: Optional cleanup stack for converted audio.
+
+    Returns:
+        A chain preserving the input order.
+
+    Raises:
+        ValueError: Strict validation fails.
+    """
     message_parts: list[dict | At] = []
     if isinstance(message_payload, list):
         for part in message_payload:

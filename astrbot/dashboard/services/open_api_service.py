@@ -680,7 +680,18 @@ class OpenApiService:
     async def build_message_chain_from_payload(
         self, message_payload: str | list, *, media_stack: AsyncExitStack | None = None
     ) -> MessageChain:
-        """Validate IM mentions before resolving attachments."""
+        """Validate IM mentions before resolving attachments.
+
+        Args:
+            message_payload: Text or IM message parts.
+            media_stack: Keeps converted audio available through delivery.
+
+        Returns:
+            The outbound message chain.
+
+        Raises:
+            ValueError: The message is invalid or empty.
+        """
         if isinstance(message_payload, list):
             message_payload = message_payload.copy()
             for index, part in enumerate(message_payload):
