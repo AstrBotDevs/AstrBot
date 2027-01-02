@@ -246,3 +246,45 @@ def test_google_schema_handles_anyof_union_and_nullable_or_untyped_objects():
     assert parameters["properties"]["nullable_obj"]["type"] == "object"
     assert parameters["properties"]["nullable_obj"]["nullable"] is True
     genai_types.Tool(function_declarations=schema["function_declarations"])
+
+
+def test_google_schema_preserves_alternatives_in_type_arrays():
+    tool_module = load_tool_module()
+    tool = tool_module.FunctionTool(
+        name="lookup",
+        description="Look up one or more IDs.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": ["string", "array", "null"],
+                    "items": {"type": "string"},
+                },
+                "format": {"type": ["string", "integer"], "enum": ["auto", 2]},
+                "target": {
+                    "type": ["string", "object"],
+                    "properties": {"id": {"type": "string"}},
+                    "anyOf": [{"required": ["id"]}],
+                },
+            },
+        },
+    )
+
+    schema = tool_module.ToolSet([tool]).google_schema()
+    parameters = schema["function_declarations"][0]["parameters"]
+
+    assert parameters["properties"]["ids"] == {
+        "anyOf": [
+            {"type": "string"},
+            {"type": "array", "items": {"type": "string"}},
+            {"type": "null"},
+        ]
+    }
+    formats = parameters["properties"]["format"]["anyOf"]
+    targets = parameters["properties"]["target"].get("anyOf", [])
+    assert formats[0]["enum"] == ["auto"]
+    assert formats[1]["description"] == "Allowed values: 2"
+    assert [t["type"] for t in targets] == ["string", "object"]
+    assert targets[1]["properties"]["id"] == {"type": "string"}
+    assert "id" in targets[1]["description"]
+    genai_types.Tool(function_declarations=schema["function_declarations"])
