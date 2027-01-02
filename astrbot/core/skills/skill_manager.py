@@ -976,17 +976,18 @@ class SkillManager:
             raise PermissionError(
                 "Sandbox preset skill cannot be deleted from local skill management."
             )
-        if self.is_plugin_skill(name):
-            raise PermissionError(
-                "Plugin-provided skill cannot be deleted from local skill management."
-            )
-
         skills_root = Path(self.skills_root).resolve(strict=False)
         skill_dir = (
             next((e for e in skills_root.iterdir() if e.name == name), None)
             if skills_root.is_dir()
             else None
         )
+        # A local skill may share its name with a plugin-provided one; only
+        # reject when there is no local copy to delete.
+        if skill_dir is None and self.is_plugin_skill(name):
+            raise PermissionError(
+                "Plugin-provided skill cannot be deleted from local skill management."
+            )
         if skill_dir is not None:
             shutil.rmtree(skill_dir)
 
