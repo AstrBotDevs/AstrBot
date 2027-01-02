@@ -407,11 +407,11 @@ class ProviderRequest:
         if self.prompt and self.prompt.strip():
             content_blocks.append({"type": "text", "text": self.prompt})
         elif self.image_urls:
-            # 如果没有文本但有图片，添加占位文本
-            content_blocks.append({"type": "text", "text": "[图片]"})
+            # Add a text placeholder when the message contains only images.
+            content_blocks.append({"type": "text", "text": "[Image]"})
         elif self.audio_urls:
-            # 如果没有文本但有音频，添加占位文本
-            content_blocks.append({"type": "text", "text": "[音频]"})
+            # Add a text placeholder when the message contains only audio.
+            content_blocks.append({"type": "text", "text": "[Audio]"})
 
         # 2. 额外的内容块（系统提醒、指令等）
         if self.extra_user_content_parts:

@@ -166,7 +166,7 @@ DEFAULT_CONFIG = {
     "provider_settings": {
         "enable": True,
         "default_image_caption_provider_id": "",
-        "image_caption_prompt": "Please describe the image using Chinese.",
+        "image_caption_prompt": "Please describe the image.",
         "provider_pool": ["*"],  # "*" 表示使用所有可用的提供者
         "wake_prefix": "",
         "web_search": False,

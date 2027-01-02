@@ -69,7 +69,7 @@ class ProviderSenseVoiceSTTSelfHost(STTProvider):
                 matches = re.findall(r"<\|([^|]+)\|>", res[0])
                 if len(matches) >= 2:
                     emotion = matches[1]
-                    text = f"(当前的情绪：{emotion}) {text}"
+                    text = f"[Emotion: {emotion}] {text}"
                 else:
                     logger.warning("未能提取到情绪信息")
             return text

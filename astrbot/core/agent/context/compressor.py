@@ -68,6 +68,13 @@ class LLMSummaryCompressor:
     budget as exact context.
     """
 
+    LANGUAGE_PRESERVATION_INSTRUCTION = (
+        "Unless explicitly instructed otherwise above, write the summary in the "
+        "primary language used in the user's own messages; do not infer or switch "
+        "the summary language from tool outputs, search results, code, or quoted "
+        "material, and preserve proper nouns, identifiers, paths, and short "
+        "verbatim quotes."
+    )
     TASK_CONTINUATION_INSTRUCTION = (
         "If a task appears to be in progress, end the summary with the latest "
         "known result and the concrete next step to continue the task."
@@ -106,7 +113,6 @@ class LLMSummaryCompressor:
             "2. If any tools were used, summarize tool usage (total call count) and extract the most valuable insights from tool outputs.\n"
             "3. If any materials (files, documents, code, references) were read during the conversation that may be helpful for subsequent work, list each one with its scope and path.\n"
             "4. If there was an initial user goal, state it first and describe the current progress/status.\n"
-            "5. Write the summary in the user's language.\n"
         )
 
     def should_compress(
@@ -283,6 +289,7 @@ class LLMSummaryCompressor:
                 content=(
                     "Generate a summary of our previous conversation history.\n"
                     f"<extra_instruction>\n{self.instruction_text}\n\n"
+                    f"{self.LANGUAGE_PRESERVATION_INSTRUCTION}\n\n"
                     f"{self.TASK_CONTINUATION_INSTRUCTION}</extra_instruction>\n"
                     "Respond ONLY with the summary content, without any additional text or formatting."
                 ),
