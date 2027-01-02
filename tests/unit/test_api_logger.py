@@ -14,6 +14,29 @@ from astrbot.core.star import Star
 from astrbot.core.star.star import StarMetadata, star_map
 
 
+@pytest.fixture
+def isolated_logger_state(monkeypatch: pytest.MonkeyPatch):
+    """Isolate global logger levels and sink state for level tests."""
+    loggers = [
+        logging.getLogger(),
+        *(logging.getLogger(name) for name in LogManager._NOISY_LOGGER_LEVELS),
+    ]
+    previous_levels = {logger: logger.level for logger in loggers}
+    console_output = MagicMock()
+    console_output.isatty.return_value = False
+    monkeypatch.setattr(LogManager, "_configured_level", None, raising=False)
+    monkeypatch.setattr(LogManager, "_configured", LogManager._configured)
+    monkeypatch.setattr(LogManager, "_console_output", console_output)
+    monkeypatch.setattr(LogManager, "_console_sink_id", LogManager._console_sink_id)
+    monkeypatch.setattr(LogManager, "_plugin_logger_names", set())
+    monkeypatch.setattr(LogManager, "_plugin_level_overrides", {})
+    monkeypatch.setattr(LogManager, "_log_broker", None)
+    monkeypatch.setattr("astrbot.core.log._loguru", MagicMock())
+    yield
+    for logger, level in previous_levels.items():
+        logger.setLevel(level)
+
+
 def test_queue_log_contains_structured_source_and_platform_fields() -> None:
     """Ensure queue entries expose fields used by Dashboard log filters."""
     broker = LogBroker()
@@ -123,6 +146,7 @@ def test_plugin_logger_cache_refreshes_after_plugin_rename(
 
 def test_global_level_sync_updates_plugin_loggers(
     monkeypatch: pytest.MonkeyPatch,
+    isolated_logger_state: None,
 ) -> None:
     """Ensure global level syncing updates plugins without overrides.
 
@@ -326,3 +350,94 @@ def test_log_queue_handler_handles_record_with_trace_id_without_span_id() -> Non
     assert entry["trace_id"] == "1234567890abcdef1234567890abcdef"
     assert entry["span_id"] is None
     assert entry["trace_flags"] == 1
+
+
+def test_debug_level_enables_noisy_logger_debug_and_reconfigure_restores(
+    isolated_logger_state: None,
+) -> None:
+    """Enable noisy debug output only while configured at DEBUG."""
+    global_logger = logging.getLogger("astrbot.debug_noisy_regression")
+    LogManager.configure_logger(global_logger, {"log_level": "DEBUG"})
+
+    for name in LogManager._NOISY_LOGGER_LEVELS:
+        assert logging.getLogger(name).getEffectiveLevel() == logging.DEBUG
+
+    LogManager.GetLogger("debug_noisy_regression.direct")
+    LogManager.get_plugin_logger("debug_noisy_regression")
+    root_logger = logging.getLogger()
+    assert root_logger.getEffectiveLevel() == logging.DEBUG
+    for name in LogManager._NOISY_LOGGER_LEVELS:
+        assert logging.getLogger(name).getEffectiveLevel() == logging.DEBUG
+
+    class RecordingHandler(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__()
+            self.records: list[logging.LogRecord] = []
+
+        def emit(self, record: logging.LogRecord) -> None:
+            self.records.append(record)
+
+    handler = RecordingHandler()
+    root_logger.addHandler(handler)
+    try:
+        logging.getLogger("httpx").debug("httpx debug probe")
+        logging.getLogger("httpcore").debug("httpcore debug probe")
+        logging.getLogger("debug_noisy_regression.library").debug("library debug probe")
+        assert [(record.name, record.getMessage()) for record in handler.records] == [
+            ("httpx", "httpx debug probe"),
+            ("httpcore", "httpcore debug probe"),
+            ("debug_noisy_regression.library", "library debug probe"),
+        ]
+        handler.records.clear()
+
+        LogManager.configure_logger(global_logger, {"log_level": "WARNING"})
+        LogManager.GetLogger("debug_noisy_regression.after_warning")
+        LogManager.get_plugin_logger("debug_noisy_regression_after_warning")
+        assert root_logger.getEffectiveLevel() == logging.WARNING
+        for name in LogManager._NOISY_LOGGER_LEVELS:
+            noisy_logger = logging.getLogger(name)
+            assert noisy_logger.getEffectiveLevel() == logging.WARNING
+            assert not noisy_logger.isEnabledFor(logging.DEBUG)
+
+        logging.getLogger("httpx").debug("filtered httpx debug probe")
+        logging.getLogger("debug_noisy_regression.library").debug("filtered library")
+        logging.getLogger("httpcore").warning("httpcore warning probe")
+        assert [(record.name, record.getMessage()) for record in handler.records] == [
+            ("httpcore", "httpcore warning probe")
+        ]
+    finally:
+        root_logger.removeHandler(handler)
+
+
+def test_numeric_debug_level_enables_noisy_debug_output(
+    isolated_logger_state: None,
+) -> None:
+    """Accept a numeric DEBUG level in the loaded configuration."""
+    global_logger = logging.getLogger("astrbot.numeric_debug_regression")
+    LogManager.configure_logger(global_logger, {"log_level": logging.DEBUG})
+
+    LogManager.GetLogger("numeric_debug_regression.direct")
+    assert logging.getLogger().getEffectiveLevel() == logging.DEBUG
+    for name in LogManager._NOISY_LOGGER_LEVELS:
+        noisy_logger = logging.getLogger(name)
+        assert noisy_logger.getEffectiveLevel() == logging.DEBUG
+        assert noisy_logger.isEnabledFor(logging.DEBUG)
+
+
+def test_non_debug_level_keeps_noisy_loggers_at_warning(
+    isolated_logger_state: None,
+) -> None:
+    """Keep noisy debug suppressed for a representative non-DEBUG level."""
+    level = "WARNING"
+    expected_level = logging.getLevelName(level)
+    global_logger = logging.getLogger(f"astrbot.non_debug_{level.lower()}")
+    LogManager.configure_logger(global_logger, {"log_level": level})
+
+    LogManager.GetLogger(f"non_debug_{level.lower()}.direct")
+    LogManager.get_plugin_logger(f"non_debug_{level.lower()}")
+    root_logger = logging.getLogger()
+    assert root_logger.getEffectiveLevel() == expected_level
+    for name in LogManager._NOISY_LOGGER_LEVELS:
+        noisy_logger = logging.getLogger(name)
+        assert noisy_logger.getEffectiveLevel() == logging.WARNING
+        assert not noisy_logger.isEnabledFor(logging.DEBUG)
