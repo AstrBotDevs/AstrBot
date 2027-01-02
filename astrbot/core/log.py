@@ -401,6 +401,7 @@ class LogManager:
         "apscheduler": logging.WARNING,
         "httpx": logging.WARNING,
         "httpcore": logging.WARNING,
+        "websockets": logging.WARNING,
     }
 
     @classmethod
@@ -427,6 +428,7 @@ class LogManager:
             cls._console_output,
             level="DEBUG",
             colorize=cls._console_output.isatty(),
+            diagnose=False,
             filter=lambda record: not record["extra"].get("is_trace", False),
             format=(
                 "<green>[{time:YYYY-MM-DD HH:mm:ss.SSS}]</green> {extra[plugin_tag]} "
@@ -699,6 +701,7 @@ class LogManager:
             rotation=rotation,
             retention=retention,
             enqueue=True,
+            diagnose=False,
             filter=lambda record: not record["extra"].get("is_trace", False),
         )
 
@@ -729,6 +732,7 @@ class LogManager:
                         cls._console_output,
                         level=configured_level,
                         colorize=cls._console_output.isatty(),
+                        diagnose=False,
                         filter=lambda record: (
                             not record["extra"].get("is_trace", False)
                         ),

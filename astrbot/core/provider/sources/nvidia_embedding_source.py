@@ -35,7 +35,7 @@ class NvidiaEmbeddingProvider(EmbeddingProvider):
         proxy = provider_config.get("proxy", "")
         self.proxy = proxy
         if proxy:
-            logger.info(f"[NVIDIA Embedding] Using proxy: {proxy}")
+            logger.info("[NVIDIA Embedding] Using configured proxy.")
 
         self.client = None
         self.set_model(self.model)

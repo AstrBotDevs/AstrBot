@@ -32,7 +32,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         provider_id = provider_config.get("id", "unknown_id")
         http_client = None
         if proxy:
-            logger.info(f"[OpenAI Embedding] {provider_id} Using proxy: {proxy}")
+            logger.info(f"[OpenAI Embedding] {provider_id} Using configured proxy.")
             http_client = httpx.AsyncClient(proxy=proxy)
         api_base = _normalize_api_base(
             provider_config.get("embedding_api_base", "https://api.openai.com/v1")

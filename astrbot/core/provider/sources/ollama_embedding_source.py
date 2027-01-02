@@ -29,7 +29,7 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         proxy = provider_config.get("proxy", "")
         self.proxy = proxy
         if proxy:
-            logger.info(f"[Ollama Embedding] Using proxy: {proxy}")
+            logger.info("[Ollama Embedding] Using configured proxy.")
 
         self.client = None
         self.set_model(self.model)

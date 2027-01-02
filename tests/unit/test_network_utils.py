@@ -1,4 +1,5 @@
 import ssl
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -87,3 +88,20 @@ def test_create_proxy_client_allows_verify_override(
 
     assert len(captured_calls) == 1
     assert captured_calls[0]["verify"] is custom_verify
+
+
+def test_create_proxy_client_does_not_log_proxy_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    messages: list[str] = []
+    monkeypatch.setattr(network_utils.logger, "info", messages.append)
+    monkeypatch.setattr(network_utils.httpx, "AsyncClient", MagicMock())
+
+    network_utils.create_proxy_client(
+        "OpenAI", proxy="http://alice:secret@proxy.example:8080"
+    )
+
+    assert len(messages) == 1
+    assert "OpenAI" in messages[0] and "proxy" in messages[0].lower()
+    for sensitive in ("alice", "secret", "proxy.example", "8080"):
+        assert sensitive not in messages[0]

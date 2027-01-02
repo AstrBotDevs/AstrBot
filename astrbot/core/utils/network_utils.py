@@ -101,7 +101,7 @@ def create_proxy_client(
     """
     resolved_verify = _SYSTEM_SSL_CTX if verify is None else verify
     if proxy:
-        logger.info(f"[{provider_label}] Using proxy: {proxy}")
+        logger.info(f"[{provider_label}] Using configured proxy.")
         return httpx_module.AsyncClient(
             proxy=proxy, verify=resolved_verify, headers=headers
         )
