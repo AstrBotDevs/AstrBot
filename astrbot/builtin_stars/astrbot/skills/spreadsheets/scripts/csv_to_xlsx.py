@@ -134,11 +134,18 @@ def convert_csv_to_xlsx(
         headers = [f"Column {index + 1}" for index in range(column_count)]
         data_rows = normalized
 
-    seen: dict[str, int] = {}
+    # Reserve source headers before assigning suffixes to repeated names.
+    used_names = {header.casefold() for header in headers}
+    next_suffix: dict[str, int] = {}
     for index, header in enumerate(headers):
-        seen[header] = seen.get(header, 0) + 1
-        if seen[header] > 1:
-            headers[index] = f"{header} {seen[header]}"
+        key = header.casefold()
+        suffix = next_suffix.get(key, 1)
+        if suffix > 1:
+            while (candidate := f"{header} {suffix}").casefold() in used_names:
+                suffix += 1
+            headers[index] = candidate
+            used_names.add(candidate.casefold())
+        next_suffix[key] = suffix + 1
 
     workbook = Workbook()
     worksheet = workbook.active

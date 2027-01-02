@@ -114,6 +114,35 @@ def test_spreadsheet_skill_preserves_timestamp_offsets(tmp_path: Path) -> None:
     workbook.close()
 
 
+def test_spreadsheet_skill_avoids_duplicate_table_column_names(tmp_path: Path) -> None:
+    source = tmp_path / "source.csv"
+    output = tmp_path / "output.xlsx"
+    source.write_text(
+        "Amount,Amount,Amount 2,amount,Column 6,\n10,20,30,40,50,60\n",
+        encoding="utf-8",
+    )
+
+    converted = _run_script(SPREADSHEET_SCRIPTS / "csv_to_xlsx.py", source, output)
+
+    assert converted.returncode == 0, converted.stderr
+    workbook = load_workbook(output)
+    try:
+        sheet = workbook["Data"]
+        expected_headers = (
+            "Amount",
+            "Amount 3",
+            "Amount 2",
+            "amount 4",
+            "Column 6",
+            "Column 6 2",
+        )
+        table_columns = sheet.tables["ImportedData"].tableColumns
+        assert tuple(column.name for column in table_columns) == expected_headers
+        assert list(sheet.values) == [expected_headers, (10, 20, 30, 40, 50, 60)]
+    finally:
+        workbook.close()
+
+
 def test_spreadsheet_skill_rejects_broken_formula_reference(tmp_path: Path) -> None:
     path = tmp_path / "broken.xlsx"
     workbook = Workbook()
