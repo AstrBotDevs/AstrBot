@@ -5,7 +5,12 @@ import zipfile
 
 import pytest
 
-from astrbot.core.knowledge_base.parsers.epub_parser import EpubParser, _strip_links
+from astrbot.core.knowledge_base.chunking.markdown import MarkdownChunker
+from astrbot.core.knowledge_base.parsers.epub_parser import (
+    EpubParser,
+    _clean_epub,
+    _strip_links,
+)
 from astrbot.core.knowledge_base.parsers.markitdown_parser import MarkitdownParser
 from astrbot.core.knowledge_base.parsers.util import select_parser
 
@@ -137,6 +142,18 @@ def _make_epub_bytes_with_generic_content() -> bytes:
     <p><a href="https://example.com/guide.html">External guide</a></p>
     <p><a href="//example.com/reference.xhtml#note-1">External reference</a></p>
     <img src="Image00000.jpg" alt="" />
+    <pre><code>123
+234</code></pre>
+    <p>123</p>
+    <pre><code>print("hi")
+print("hi")
+[1](#ref1)
+&amp;lt;div&amp;gt;</code></pre>
+    <blockquote><pre><code>echo hi
+echo hi
+[1](#ref1)</code></pre></blockquote>
+    <ul><li><pre><code>357</code></pre></li></ul>
+    <p>42</p>
     <div>Inside div</div>
     <section>Inside section</section>
     <table>
@@ -221,9 +238,25 @@ async def test_epub_parser_preserves_generic_container_text():
     assert "Image00000.jpg" not in result.text
     assert "![](" not in result.text
     assert "\n\n\n" not in result.text
+    assert "```\n123\n234\n```" in result.text
+    assert result.text.count("123") == 1
+    assert 'print("hi")\nprint("hi")\n[1](#ref1)\n&lt;div&gt;' in result.text
+    assert "> echo hi\n> echo hi\n> [1](#ref1)" in result.text
+    assert "* ```\n  357\n  ```" in result.text
+    assert "42" not in result.text.splitlines()
     assert "Inside div" in result.text
     assert "Inside section" in result.text
     assert "| Cell A | Cell B |" in result.text
+
+
+@pytest.mark.asyncio
+async def test_epub_indented_fence_keeps_code_in_one_section():
+    text = "# Task\nIntro\n\n  ```py\n# comment\n  print(1)\n  ```\n\n# End\nAfter"
+    chunks = await MarkdownChunker().chunk(_clean_epub(text))
+
+    assert len(chunks) == 2
+    assert "```py\n# comment\n  print(1)\n```" in chunks[0]
+    assert chunks[1] == "# End\nAfter"
 
 
 @pytest.mark.parametrize(
