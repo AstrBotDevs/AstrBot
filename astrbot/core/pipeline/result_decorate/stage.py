@@ -201,6 +201,8 @@ class ResultDecorateStage(Stage):
                     check_text=text,
                 ):
                     yield
+                if event.is_stopped():
+                    return
 
         # 发送消息前事件钩子
         handlers = star_handlers_registry.get_handlers_by_event_type(

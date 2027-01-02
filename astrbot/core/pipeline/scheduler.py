@@ -85,9 +85,11 @@ class PipelineScheduler:
             if isinstance(coroutine, AsyncGenerator):
                 # 如果返回的是异步生成器, 实现洋葱模型的核心
                 agen = cast(AsyncGenerator[None], coroutine)
+                yielded = False
                 # Close suspended stages here so their execution cleanup completes.
                 async with aclosing(agen):
                     async for _ in agen:
+                        yielded = True
                         # 此处是前置处理完成后的暂停点(yield), 下面开始执行后续阶段
                         if event.is_stopped():
                             logger.debug(
@@ -105,6 +107,12 @@ class PipelineScheduler:
                             )
                             # The downstream stages already handled this result.
                             return
+
+                if not yielded and event.is_stopped():
+                    logger.debug(
+                        f"Stage {stage.__class__.__name__} stopped event propagation.",
+                    )
+                    break
             else:
                 # 如果返回的是普通协程(不含yield的async函数), 则不进入下一层(基线条件)
                 # 简单地等待它执行完成, 然后继续执行下一个阶段
