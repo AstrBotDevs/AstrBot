@@ -1871,8 +1871,8 @@ class ProviderOpenAIOfficial(Provider):
                         continue
                     new_content.append(item)
                 if not new_content:
-                    # 用户只发了图片
-                    new_content = [{"type": "text", "text": "[图片]"}]
+                    # The user message contained only images.
+                    new_content = [{"type": "text", "text": "[Image]"}]
                 context["content"] = new_content
             new_contexts.append(context)
         return new_contexts

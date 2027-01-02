@@ -5,7 +5,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from astrbot.core.agent.message import TextPart
-from astrbot.core.message.components import At, AtAll, Plain
+from astrbot.core.message.components import (
+    At,
+    AtAll,
+    Face,
+    Forward,
+    Image,
+    Plain,
+    Reply,
+)
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.quoted_message.chain_parser import ReplyChainParser
 
@@ -131,4 +139,32 @@ def follow_up_text(event: AstrMessageEvent) -> tuple[str, str | None]:
             message_str = body
     if quoted := ReplyChainParser().format_embedded_replies(event):
         message_str = f"{message_str}\n\n{quoted}" if message_str.strip() else quoted
-    return message_str or event.get_message_outline(), reminder
+    if message_str.strip():
+        return message_str, reminder
+    components = getattr(getattr(event, "message_obj", None), "message", None) or []
+    if not components:
+        return message_str or event.get_message_outline(), reminder
+    parts: list[str] = []
+    for comp in components:
+        if isinstance(comp, Plain):
+            if text := (comp.text or "").strip():
+                parts.append(text)
+        elif isinstance(comp, Image):
+            parts.append("[Image]")
+        elif isinstance(comp, Face):
+            parts.append(f"[Sticker:{comp.id}]")
+        elif isinstance(comp, AtAll):
+            parts.append("[At:All]")
+        elif isinstance(comp, At):
+            parts.append(f"[At:{comp.qq}]")
+        elif isinstance(comp, Forward):
+            parts.append("[Forward]")
+        elif isinstance(comp, Reply):
+            parts.append(
+                f"[Quote({comp.sender_nickname}: {comp.message_str})]"
+                if comp.message_str
+                else "[Quote]"
+            )
+        else:
+            parts.append(f"[{comp.type}]")
+    return " ".join(parts), reminder

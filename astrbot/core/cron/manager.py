@@ -54,7 +54,7 @@ PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT = (
     "Use the existing conversation and available tools to complete the task. "
     "If contacting the user, explain why and refer to the task naturally. "
     "Proceed according to your system instructions. "
-    "Output using same language as previous conversation. "
+    "For any user-facing message, use the primary language of the user's messages in the previous conversation rather than the language of tool outputs or quoted material. "
     "You can use `send_message_to_user` to send images, files, and other generated artifacts. "
     "Only messages sent through `send_message_to_user` are delivered to the user. "
     "Use it for all user-facing messages, including any necessary summary. "
