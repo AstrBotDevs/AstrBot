@@ -2,6 +2,8 @@ import asyncio
 import copy
 import inspect
 import json
+import re
+import string
 import time
 import traceback
 import typing as T
@@ -12,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import override
 
+from jsonschema import Draft202012Validator
 from mcp.types import (
     BlobResourceContents,
     CallToolResult,
@@ -20,6 +23,8 @@ from mcp.types import (
     TextContent,
     TextResourceContents,
 )
+from referencing import Registry
+from referencing.jsonschema import DRAFT202012
 from tenacity import (
     AsyncRetrying,
     retry_if_exception,
@@ -35,7 +40,7 @@ from astrbot.core.agent.message import (
     ThinkPart,
     dump_messages,
 )
-from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.agent.tool import FunctionTool, ToolSchema, ToolSet
 from astrbot.core.agent.tool_image_cache import CachedImage, tool_image_cache
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.exceptions import ConversationPersistenceError, EmptyModelOutputError
@@ -88,6 +93,241 @@ from .base import AgentState, BaseAgentRunner
 
 if T.TYPE_CHECKING:
     from ..conversation_events import ConversationEventWriter
+
+
+_PATTERN_SAMPLES = frozenset(string.printable)
+_SIMPLE_OBJECT_KEYS = {
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    "title",
+    "description",
+    "$schema",
+    "$defs",
+    "definitions",
+}
+
+
+def _contains_legacy_dependencies(schema: object) -> bool:
+    """Find a legacy ``dependencies`` keyword in nested schema objects."""
+    schema_name_maps = frozenset(
+        {
+            "properties",
+            "patternProperties",
+            "$defs",
+            "definitions",
+            "dependentRequired",
+            "dependentSchemas",
+        }
+    )
+    active: set[int] = set()
+
+    def visit(value: object) -> bool:
+        if isinstance(value, dict):
+            value_id = id(value)
+            if value_id in active:
+                return False
+            active.add(value_id)
+            try:
+                if "dependencies" in value:
+                    return True
+                for key, child in value.items():
+                    if key in schema_name_maps and isinstance(child, dict):
+                        # These mappings use their keys as names. A property or
+                        # definition named ``dependencies`` is not a keyword.
+                        if any(visit(nested) for nested in child.values()):
+                            return True
+                    elif visit(child):
+                        return True
+            finally:
+                active.remove(value_id)
+            return False
+        if isinstance(value, list):
+            value_id = id(value)
+            if value_id in active:
+                return False
+            active.add(value_id)
+            try:
+                return any(visit(item) for item in value)
+            finally:
+                active.remove(value_id)
+        return False
+
+    return visit(schema)
+
+
+def _omittable_strings(params_schema: dict) -> list[str]:
+    """Find string fields without an explicit use for the empty value."""
+    type Usage = T.Literal["string", "non_string", "untyped", "keep"]
+    type Result = tuple[Usage, frozenset[str]]
+    keep: Result = ("keep", frozenset())
+    non_string: Result = ("non_string", frozenset())
+    references: dict[str, Result] = {}
+    resolver = None
+
+    def classify(branch: object) -> Result:
+        nonlocal resolver
+
+        if not isinstance(branch, dict) or branch.keys() & {"not", "if", "$dynamicRef"}:
+            return keep
+        if "type" in branch:
+            types = branch["type"]
+            if types != "string" and not (
+                isinstance(types, list) and "string" in types
+            ):
+                return non_string
+
+        if (
+            "" in branch.get("enum", [])
+            or branch.get("default") == ""
+            or branch.get("const") == ""
+            or branch.get("maxLength") == 0
+        ):
+            return keep
+
+        # Zero-width searches can succeed on any input. A full match on a
+        # single character proves a common optional pattern can consume text.
+        # Preserve the empty value when no sample establishes this.
+        samples = _PATTERN_SAMPLES
+        if "pattern" in branch and branch["pattern"] != "":
+            pattern = re.compile(branch["pattern"])
+            if pattern.fullmatch(""):
+                samples = frozenset(c for c in samples if pattern.fullmatch(c))
+
+        # A reference and allOf constrain the same value as their siblings.
+        constraints: set[Usage] = set()
+        if "$ref" in branch:
+            ref = branch["$ref"]
+            if not isinstance(ref, str) or not ref.startswith(
+                ("#/$defs/", "#/definitions/")
+            ):
+                return keep
+            if resolver is None:
+                resolver = Registry().resolver_with_root(
+                    DRAFT202012.create_resource(params_schema)
+                )
+            if ref not in references:
+                # Re-entering an unfinished lookup is a cycle. Completed lookups
+                # can be reused across branches and properties in this call.
+                references[ref] = keep
+                references[ref] = classify(resolver.lookup(ref).contents)
+            kind, accepted = references[ref]
+            constraints.add(kind)
+            samples &= accepted
+
+        for keyword in ("allOf", "anyOf", "oneOf"):
+            if keyword not in branch:
+                continue
+            results = [classify(item) for item in branch[keyword]]
+            if keyword == "allOf":
+                for kind, accepted in results:
+                    constraints.add(kind)
+                    samples &= accepted
+            else:
+                # Multiple matching branches can make "" the only value that
+                # satisfies exactly one of them.
+                if keyword == "oneOf" and sum(bool(chars) for _, chars in results) > 1:
+                    validator = Draft202012Validator(params_schema, registry=Registry())
+                    if validator.evolve(schema=branch).is_valid(""):
+                        return keep
+                # Alternatives can accept different non-empty strings.
+                kinds = {kind for kind, _ in results}
+                if len(kinds) > 1:
+                    kinds.discard("non_string")
+                constraints.update(kinds)
+                samples &= frozenset().union(*(chars for _, chars in results))
+
+        if "keep" in constraints:
+            return keep
+        if "non_string" in constraints:
+            return non_string
+        if not samples:
+            return keep
+        if "type" in branch or "string" in constraints:
+            return "string", samples
+        return "untyped", samples
+
+    return [
+        name
+        for name, prop in params_schema["properties"].items()
+        if classify(prop)[0] == "string"
+    ]
+
+
+def _omit_optional_empty_strings(
+    args: dict, params_schema: dict, properties: dict
+) -> None:
+    """Omit placeholders from the execution copy only after all checks succeed."""
+    if not properties or "" not in args.values():
+        return
+    try:
+        # Draft 2020-12 ignores legacy dependencies, including nested ones.
+        draft = Draft202012Validator.META_SCHEMA["$id"]
+        if params_schema.get(
+            "$schema", draft
+        ) != draft or _contains_legacy_dependencies(params_schema):
+            return
+        required = params_schema.get("required", [])
+        if not isinstance(required, list) or not all(
+            isinstance(name, str) for name in required
+        ):
+            return
+        empty = {
+            name: prop
+            for name, prop in properties.items()
+            if args.get(name) == "" and name not in required
+        }
+        if not empty:
+            return
+
+        simple = (
+            params_schema.get("type", "object") == "object"
+            and params_schema.keys() <= _SIMPLE_OBJECT_KEYS
+        )
+        # Plain string declarations need only the required check above.
+        if simple and all(
+            isinstance(prop, dict)
+            and prop.get("type") == "string"
+            and prop.keys() <= {"type", "description", "title"}
+            for prop in empty.values()
+        ):
+            candidates = list(empty)
+        else:
+            # Plugins may edit a registered schema. Reuse ToolSchema's validation
+            # cache for the fields under consideration and the object constraints.
+            checked = ToolSchema(
+                name=params_schema.get("title", ""),
+                description=params_schema.get("description", ""),
+                parameters={**params_schema, "properties": empty},
+            )
+            candidates = _omittable_strings(checked.parameters)
+            if not candidates:
+                return
+
+        # Check the complete argument combinations without fetching remote refs.
+        if not simple:
+            validator = Draft202012Validator(params_schema, registry=Registry())
+            # Multiple placeholders may each violate a pattern or minLength.
+            remaining = args.copy()
+            for name in candidates:
+                del remaining[name]
+            if not validator.is_valid(remaining):
+                if len(candidates) == 1:
+                    return
+                # Each omission can change which conditions apply to the next one.
+                remaining = args
+                for name in candidates:
+                    trial = remaining.copy()
+                    del trial[name]
+                    if validator.is_valid(trial):
+                        remaining = trial
+                candidates = [name for name in candidates if name not in remaining]
+    except Exception:
+        # A malformed schema or broken reference invalidates the entire attempt.
+        return
+    for name in candidates:
+        del args[name]
 
 
 @dataclass(slots=True)
@@ -1177,7 +1417,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     def _track_tool_call_streak(
         self,
         tool_name: str,
-        tool_args: dict[str, T.Any] | None,
+        tool_args: dict[str, T.Any],
     ) -> int:
         """Track consecutive tool calls with the same name and arguments.
 
@@ -1188,15 +1428,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         Returns:
             Number of consecutive calls with the same name and arguments.
         """
-        normalized_args = {} if tool_args is None else tool_args
-        if (
-            tool_name == self._last_tool_name
-            and normalized_args == self._last_tool_args
-        ):
+        if tool_name == self._last_tool_name and tool_args == self._last_tool_args:
             self._same_tool_streak += 1
         else:
             self._last_tool_name = tool_name
-            self._last_tool_args = copy.deepcopy(normalized_args)
+            self._last_tool_args = copy.deepcopy(tool_args)
             self._same_tool_streak = 1
         return self._same_tool_streak
 
@@ -2037,10 +2273,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         ):
             self._tool_execution_started = False
             tool_result_blocks_start = len(tool_call_result_blocks)
-            tool_call_streak = self._track_tool_call_streak(
-                func_tool_name,
-                func_tool_args,
-            )
+            tool_call_streak = 0
             try:
                 arg_error = llm_response.tools_call_errors.get(func_tool_id)
                 if llm_response.is_truncated or arg_error:
@@ -2139,6 +2372,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     continue
 
+                params_schema = (
+                    func_tool.parameters
+                    if isinstance(func_tool.parameters, dict)
+                    else {}
+                )
+                properties = params_schema.get("properties")
+                if not isinstance(properties, dict):
+                    properties = {}
                 valid_params = {}
 
                 # Unwrap permission-guarded tools whose real handler lives on _wrapped.
@@ -2160,23 +2401,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     except (TypeError, ValueError):
                         accepts_var_kwargs = False
 
-                    params_schema = (
-                        func_tool.parameters
-                        if isinstance(func_tool.parameters, dict)
-                        else {}
-                    )
                     if (
                         accepts_var_kwargs
                         and params_schema.get("additionalProperties") is not False
                     ):
                         valid_params = func_tool_args
-                    elif params_schema.get("properties"):
-                        expected_params = set(params_schema["properties"].keys())
-
+                    elif properties:
                         valid_params = {
-                            k: v
-                            for k, v in func_tool_args.items()
-                            if k in expected_params
+                            k: v for k, v in func_tool_args.items() if k in properties
                         }
 
                     ignored_params = set(func_tool_args.keys()) - set(
@@ -2192,6 +2424,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
                 # Keep hook edits local to execution and preserve the recorded call.
                 valid_params = copy.deepcopy(valid_params)
+                _omit_optional_empty_strings(valid_params, params_schema, properties)
 
                 try:
                     await self.agent_hooks.on_tool_start(
@@ -2202,6 +2435,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 except Exception as e:
                     logger.error(f"Error in on_tool_start hook: {e}", exc_info=True)
 
+                tool_call_streak = self._track_tool_call_streak(
+                    func_tool_name, valid_params
+                )
                 executor = self._recorded_tool_results(
                     func_tool, str(func_tool_id), valid_params
                 )
@@ -2274,7 +2510,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     await self.agent_hooks.on_tool_end(
                         self.run_context,
                         func_tool,
-                        func_tool_args,
+                        copy.deepcopy(func_tool_args),
                         _final_resp,
                     )
                 except Exception as e:
@@ -2318,6 +2554,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         func_tool_name, tool_call_streak
                     ),
                 )
+            finally:
+                if not self._tool_execution_started:
+                    self._same_tool_streak = 0
 
             if len(tool_call_result_blocks) > tool_result_blocks_start:
                 tool_result_content = str(tool_call_result_blocks[-1].content)
