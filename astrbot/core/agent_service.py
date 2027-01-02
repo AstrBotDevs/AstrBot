@@ -277,11 +277,15 @@ class AgentService:
         self._runtimes = runtimes
         self.subagents: SubAgentService | None = None
         self._opening = SessionLockManager()
+        self._session_opens: set[asyncio.Future[None]] = set()
+        self._late_closes: list[asyncio.Task[None]] = []
         self._sessions: dict[AgentSessionRef, _SessionBinding] = {}
         self._external_chats: dict[tuple[str, str], AgentSessionRef] = {}
         self._active_chats: dict[str, ActiveChat] = {}
         self._runs: set[AgentRun] = set()
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
+        self._close_waiters = 0
 
     def register_runtime(self, name: str, runtime: AgentRuntime) -> None:
         """Register a runtime without exposing the mutable application registry.
@@ -356,11 +360,21 @@ class AgentService:
         runtime = self._runtimes.get(runtime_name)
         if self._closed or runtime is None:
             raise RuntimeError(f"Agent runtime unavailable: {runtime_name}")
-        session = await runtime.open_session(
-            session_id=session_id, options=options if session_id is None else None
-        )
+        # The caller may itself be waiting for shutdown. Track only the open.
+        opening: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._session_opens.add(opening)
+        try:
+            session = await runtime.open_session(
+                session_id=session_id, options=options if session_id is None else None
+            )
+        finally:
+            self._session_opens.discard(opening)
+            opening.set_result(None)
         if self._closed:
-            await session.close()
+            # Hand the cleanup to the service before yielding back to the drain.
+            cleanup = asyncio.create_task(session.close())
+            self._late_closes.append(cleanup)
+            await asyncio.shield(cleanup)
             raise RuntimeError("Agent service is unavailable")
         if not isinstance(session.id, str) or not session.id or session.closed:
             raise ValueError("Agent runtime returned an invalid session")
@@ -894,7 +908,29 @@ class AgentService:
 
     async def close(self) -> None:
         """Stop pending calls and close live sessions before host shutdown."""
-        self._closed = True
+        if self._close_task is None:
+            self._closed = True
+            self._close_task = asyncio.create_task(self._drain())
+
+        # When the last waiter leaves, observe failure even if the drain
+        # completed in the same event-loop turn. A new waiter takes over.
+        self._close_task.remove_done_callback(self._report_close_failure)
+        self._close_waiters += 1
+        try:
+            await asyncio.shield(self._close_task)
+        except asyncio.CancelledError:
+            if self._close_waiters == 1:
+                self._close_task.add_done_callback(self._report_close_failure)
+            raise
+        finally:
+            self._close_waiters -= 1
+
+    @staticmethod
+    def _report_close_failure(task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error("Agent shutdown failed after all waiters left", exc_info=error)
+
+    async def _drain(self) -> None:
         tasks = [run._task for run in self._runs if run._task is not None]
         for task in tasks:
             task.cancel()
@@ -902,10 +938,19 @@ class AgentService:
         sessions = [entry.handle() for entry in list(self._sessions.values())]
         self._sessions.clear()
         self._external_chats.clear()
-        await asyncio.gather(
-            *(
-                session.close()
-                for session in sessions
-                if session is not None and not session.closed
-            )
+        # closed stops new turns, but an earlier close can still be draining.
+        results = await asyncio.gather(
+            *self._session_opens,
+            *(session.close() for session in sessions if session is not None),
+            return_exceptions=True,
         )
+        # No opening can add another late close after the barrier above.
+        if self._late_closes:
+            results.extend(
+                await asyncio.gather(*self._late_closes, return_exceptions=True)
+            )
+            self._late_closes.clear()
+        # Report a failure only after every session has finished cleanup.
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
