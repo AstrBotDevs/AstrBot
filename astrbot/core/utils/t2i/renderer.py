@@ -5,8 +5,15 @@ from .network_strategy import NetworkRenderStrategy
 
 
 class HtmlRenderer:
-    def __init__(self, endpoint_url: str | None = None) -> None:
-        self.network_strategy = NetworkRenderStrategy(endpoint_url)
+    def __init__(
+        self,
+        endpoint_url: str | None = None,
+        t2i_strategy: str | None = "remote",
+    ) -> None:
+        self.network_strategy = NetworkRenderStrategy(
+            endpoint_url,
+            t2i_strategy=t2i_strategy,
+        )
         self.local_strategy = LocalRenderStrategy()
 
     async def initialize(self) -> None:
