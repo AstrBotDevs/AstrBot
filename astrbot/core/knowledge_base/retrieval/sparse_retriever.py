@@ -85,7 +85,8 @@ class SparseRetriever:
         fts_results = []
         fallback_kb_ids = []
         query_tokens = tokenize_text(query, self.hit_stopwords)
-        for kb_id in kb_ids:
+        # Repeated bases would duplicate chunks and consume their own result slots.
+        for kb_id in dict.fromkeys(kb_ids):
             vec_db: FaissVecDB | None = kb_options.get(kb_id, {}).get("vec_db")
             if not vec_db:
                 continue
@@ -140,7 +141,7 @@ class SparseRetriever:
 
         query_tokens = [_bm25_token(token) for token in query_tokens]
         query_terms = set(query_tokens)
-        top_k_sparse = 0
+        remaining: dict[str, int] = {}
         results: list[SparseResult] = []
         tokenized_corpus: list[list[str]] = []
         matching_indices: list[int] = []
@@ -170,7 +171,7 @@ class SparseRetriever:
                         score=0.0,
                     )
                 )
-            top_k_sparse += kb_options.get(kb_id, {}).get("top_k_sparse", 50)
+            remaining[kb_id] = kb_options[kb_id].get("top_k_sparse", 50)
 
         if not results:
             return []
@@ -183,6 +184,12 @@ class SparseRetriever:
             result.score = float(score)
 
         results.sort(key=lambda x: x.score, reverse=True)
+        # Preserve ranks in the shared BM25 corpus, but limit hits per KB like FTS5.
+        selected: list[SparseResult] = []
         for rank, result in enumerate(results, start=1):
+            if remaining[result.kb_id] <= 0:
+                continue
             result.rank = rank
-        return results[:top_k_sparse]
+            selected.append(result)
+            remaining[result.kb_id] -= 1
+        return selected

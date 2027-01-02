@@ -118,6 +118,46 @@ async def test_sparse_retriever_falls_back_to_bm25_when_fts5_is_unavailable():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("kb_ids", "limit", "expected"),
+    [
+        (["kb-1", "kb-2"], 1, [("double", 1), ("chunk-1", 3)]),
+        (
+            ["kb-1", "kb-2", "kb-2"],
+            2,
+            [("double", 1), ("single", 2), ("chunk-1", 3)],
+        ),
+    ],
+)
+async def test_bm25_fallback_respects_each_knowledge_base_limit(kb_ids, limit, expected):
+    class MoreHits(FallbackStorage):
+        async def get_documents(self, metadata_filters, limit, offset):
+            return [
+                make_doc("double", "apple apple", 0, "kb-2"),
+                make_doc("single", "apple", 1, "kb-2"),
+                make_doc("miss-1", "orange", 2, "kb-2"),
+                make_doc("miss-2", "pear", 3, "kb-2"),
+            ]
+
+    results = await SparseRetriever(kb_db=None).retrieve(
+        query="apple",
+        kb_ids=kb_ids,
+        kb_options={
+            "kb-1": {
+                "vec_db": SimpleNamespace(document_storage=FallbackStorage()),
+                "top_k_sparse": 1,
+            },
+            "kb-2": {
+                "vec_db": SimpleNamespace(document_storage=MoreHits()),
+                "top_k_sparse": limit,
+            },
+        },
+    )
+
+    assert [(hit.chunk_id, hit.rank) for hit in results] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("query", "text", "expected"),
     [
         ("apple", "apple", ["hit"]),
