@@ -51,7 +51,7 @@ class KookClient:
         self.running = False
         self.session_id = None
         self.last_sn = 0  # 记录最后处理的消息序号
-        self.last_heartbeat_time = 0
+        self.last_heartbeat_time = time.monotonic()
         self.heartbeat_failed_count = 0
 
     @property
@@ -394,7 +394,7 @@ class KookClient:
 
     async def _handle_pong(self):
         """处理PONG心跳响应"""
-        self.last_heartbeat_time = time.time()
+        self.last_heartbeat_time = time.monotonic()
         self.heartbeat_failed_count = 0
 
     async def _handle_reconnect(self):
@@ -431,7 +431,7 @@ class KookClient:
 
                 # 检查是否收到PONG响应
                 if (
-                    time.time() - self.last_heartbeat_time
+                    time.monotonic() - self.last_heartbeat_time
                     > self.config.heartbeat_timeout
                 ):
                     self.heartbeat_failed_count += 1
