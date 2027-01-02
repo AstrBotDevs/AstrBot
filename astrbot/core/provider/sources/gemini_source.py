@@ -779,6 +779,18 @@ class ProviderGoogleGenAI(Provider):
             f"response_id={response_id}, finish_reason={finish_reason}"
         )
 
+    @staticmethod
+    def _normalize_finish_reason(finish_reason: object) -> str | None:
+        if finish_reason is None:
+            return None
+        raw = (
+            getattr(finish_reason, "name", None)
+            or getattr(finish_reason, "value", None)
+            or str(finish_reason)
+        )
+        normalized = str(raw).lower()
+        return "length" if normalized == "max_tokens" else normalized
+
     def _process_content_parts(
         self,
         candidate: types.Candidate,
@@ -786,6 +798,7 @@ class ProviderGoogleGenAI(Provider):
         *,
         validate_output: bool = True,
         replay_origin: str | None = None,
+        existing_tool_call_ids: set[str] | None = None,
     ) -> MessageChain:
         """处理内容部分并构建消息链"""
         if not candidate.content:
@@ -799,6 +812,8 @@ class ProviderGoogleGenAI(Provider):
             return llm_response.result_chain
 
         finish_reason = candidate.finish_reason
+        if finish_reason is not None:
+            llm_response.finish_reason = self._normalize_finish_reason(finish_reason)
         result_parts: list[types.Part] | None = candidate.content.parts
 
         if finish_reason == types.FinishReason.SAFETY:
@@ -844,6 +859,7 @@ class ProviderGoogleGenAI(Provider):
             chain.append(Comp.Plain("Here is the image."))
         origin = replay_origin or self.get_replay_origin()
         server_side_parts: list[dict] = []
+        used_tool_call_ids: set[str] = set(existing_tool_call_ids or ())
         for part in result_parts:
             # Skip thinking parts — their text is already captured via
             # _extract_reasoning_content above.  Including them here would
@@ -855,16 +871,27 @@ class ProviderGoogleGenAI(Provider):
                 else:
                     chain.append(Comp.Plain(part.text))
 
-            if (
-                part.function_call
-                and part.function_call.name is not None
-                and part.function_call.args is not None
-            ):
+            if part.function_call and part.function_call.name is not None:
                 llm_response.role = "tool"
                 llm_response.tools_call_name.append(part.function_call.name)
-                llm_response.tools_call_args.append(part.function_call.args)
-                # function_call.id might be None, use name as fallback
-                tool_call_id = part.function_call.id or part.function_call.name
+                llm_response.tools_call_args.append(
+                    dict(part.function_call.args)
+                    if part.function_call.args is not None
+                    else {}
+                )
+                # function_call.id might be None; keep single-call fallback as
+                # function name and disambiguate duplicate ID-less calls so
+                # per-call metadata in tools_call_extra_content is not overwritten.
+                if part.function_call.id:
+                    tool_call_id = part.function_call.id
+                else:
+                    base_id = part.function_call.name
+                    tool_call_id = base_id
+                    suffix = 1
+                    while tool_call_id in used_tool_call_ids:
+                        tool_call_id = f"{base_id}_{suffix}"
+                        suffix += 1
+                used_tool_call_ids.add(tool_call_id)
                 llm_response.tools_call_ids.append(tool_call_id)
                 # extra_content
                 if part.thought_signature:
@@ -1058,6 +1085,7 @@ class ProviderGoogleGenAI(Provider):
         accumulated_reasoning = ""
         final_response = None
         tool_response = None
+        tool_finish_reason = None
         context_token_usage = None
         finished = False
         # Buffer server-side tool parts until a custom tool call is emitted.
@@ -1128,47 +1156,104 @@ class ProviderGoogleGenAI(Provider):
                 chunk_parts = chunk.candidates[0].content.parts or []
 
                 if chunk_parts and any(part.function_call for part in chunk_parts):
-                    llm_response = LLMResponse("assistant", is_chunk=False)
-                    llm_response.raw_completion = chunk
-                    llm_response.result_chain = self._process_content_parts(
+                    chunk_response = LLMResponse("assistant", is_chunk=False)
+                    chunk_response.raw_completion = chunk
+                    chunk_response.result_chain = self._process_content_parts(
                         chunk.candidates[0],
-                        llm_response,
+                        chunk_response,
                         validate_output=False,
                         replay_origin=replay_origin,
+                        existing_tool_call_ids=(
+                            set(tool_response.tools_call_ids)
+                            if tool_response is not None
+                            else None
+                        ),
                     )
                     # Prepend earlier server-side parts so replay keeps response order.
-                    if pending_server_side_parts and llm_response.tools_call_ids:
-                        google_extra = llm_response.tools_call_extra_content.setdefault(
-                            llm_response.tools_call_ids[0], {}
-                        ).setdefault("google", {})
+                    if pending_server_side_parts and chunk_response.tools_call_ids:
+                        google_extra = (
+                            chunk_response.tools_call_extra_content.setdefault(
+                                chunk_response.tools_call_ids[0], {}
+                            ).setdefault("google", {})
+                        )
                         google_extra["replay_origin"] = replay_origin
                         google_extra["server_parts"] = [
                             *pending_server_side_parts,
                             *(google_extra.get("server_parts") or []),
                         ]
-                    # This response replaces the whole turn in conversation
-                    # history, so keep the narration and reasoning that were
-                    # already streamed before the tool call. Dropping them made
-                    # the user-visible text missing from history.
+                        pending_server_side_parts.clear()
+                    # Fold narration and reasoning streamed prior to this tool-call
+                    # chunk so conversation history preserves user-visible text.
                     if accumulated_text or accumulated_reasoning:
-                        parts = list(llm_response.result_chain.chain or [])
+                        parts = list(chunk_response.result_chain.chain or [])
                         if accumulated_text:
                             if parts and isinstance(parts[0], Comp.Plain):
                                 parts[0] = Comp.Plain(accumulated_text + parts[0].text)
                             else:
                                 parts.insert(0, Comp.Plain(accumulated_text))
-                            llm_response.result_chain = MessageChain(chain=parts)
+                            chunk_response.result_chain = MessageChain(chain=parts)
+                            accumulated_text = ""
                         if accumulated_reasoning:
-                            # _process_content_parts already stored the reasoning
-                            # that came with the tool-call chunk itself, so append
-                            # to it instead of overwriting that part.
-                            llm_response.reasoning_content = accumulated_reasoning + (
-                                llm_response.reasoning_content or ""
+                            chunk_response.reasoning_content = accumulated_reasoning + (
+                                chunk_response.reasoning_content or ""
                             )
-                    llm_response.id = chunk.response_id
-                    request.mark_first_token()
-                    tool_response = llm_response
-                    finished = True
+                            accumulated_reasoning = ""
+                    chunk_response.id = chunk.response_id
+                    if tool_response is None:
+                        request.mark_first_token()
+                        tool_response = chunk_response
+                    else:
+                        tool_response.raw_completion = chunk
+                        if chunk.response_id:
+                            tool_response.id = chunk.response_id
+                        if chunk_response.role == "tool":
+                            tool_response.role = "tool"
+                        tool_response.tools_call_name.extend(
+                            chunk_response.tools_call_name
+                        )
+                        tool_response.tools_call_args.extend(
+                            chunk_response.tools_call_args
+                        )
+                        tool_response.tools_call_ids.extend(
+                            chunk_response.tools_call_ids
+                        )
+                        tool_response.tools_call_extra_content.update(
+                            chunk_response.tools_call_extra_content
+                        )
+                        if (
+                            chunk_response.result_chain
+                            and chunk_response.result_chain.chain
+                        ):
+                            merged_parts = list(tool_response.result_chain.chain or [])
+                            for comp in chunk_response.result_chain.chain:
+                                if (
+                                    isinstance(comp, Comp.Plain)
+                                    and merged_parts
+                                    and isinstance(merged_parts[-1], Comp.Plain)
+                                ):
+                                    merged_parts[-1] = Comp.Plain(
+                                        merged_parts[-1].text + comp.text
+                                    )
+                                else:
+                                    merged_parts.append(comp)
+                            tool_response.result_chain = MessageChain(
+                                chain=merged_parts
+                            )
+                        if chunk_response.reasoning_content:
+                            tool_response.reasoning_content = (
+                                tool_response.reasoning_content or ""
+                            ) + chunk_response.reasoning_content
+                        if chunk_response.reasoning_signature:
+                            tool_response.reasoning_signature = (
+                                chunk_response.reasoning_signature
+                            )
+                            if chunk_response.replay_origin:
+                                tool_response.replay_origin = (
+                                    chunk_response.replay_origin
+                                )
+                    if chunk.candidates[0].finish_reason:
+                        tool_finish_reason = chunk.candidates[0].finish_reason
+                        finished = True
                     continue
 
                 pending_server_side_parts.extend(
@@ -1197,8 +1282,44 @@ class ProviderGoogleGenAI(Provider):
                     yield llm_response
 
                 if chunk.candidates[0].finish_reason:
+                    if tool_response is not None:
+                        tool_finish_reason = chunk.candidates[0].finish_reason
+                        if chunk.candidates[0].content.parts:
+                            tail_response = LLMResponse("assistant", is_chunk=False)
+                            tail_response.raw_completion = chunk
+                            tail_response.result_chain = self._process_content_parts(
+                                chunk.candidates[0],
+                                tail_response,
+                                validate_output=False,
+                                replay_origin=replay_origin,
+                            )
+                            if tail_response.reasoning_signature:
+                                tool_response.reasoning_signature = (
+                                    tail_response.reasoning_signature
+                                )
+                                if tail_response.replay_origin:
+                                    tool_response.replay_origin = (
+                                        tail_response.replay_origin
+                                    )
+                            if (
+                                tail_response.result_chain
+                                and tail_response.result_chain.chain
+                            ):
+                                tail_non_plain = [
+                                    comp
+                                    for comp in tail_response.result_chain.chain
+                                    if not isinstance(comp, Comp.Plain)
+                                ]
+                                if tail_non_plain:
+                                    merged_parts = list(
+                                        tool_response.result_chain.chain or []
+                                    )
+                                    merged_parts.extend(tail_non_plain)
+                                    tool_response.result_chain = MessageChain(
+                                        chain=merged_parts
+                                    )
                     # Process the final chunk for potential tool calls or other content
-                    if chunk.candidates[0].content.parts:
+                    elif chunk.candidates[0].content.parts:
                         final_response = LLMResponse("assistant", is_chunk=False)
                         final_response.raw_completion = chunk
                         final_response.result_chain = self._process_content_parts(
@@ -1211,8 +1332,40 @@ class ProviderGoogleGenAI(Provider):
                     finished = True
 
         if tool_response is not None:
+            if pending_server_side_parts and tool_response.tools_call_ids:
+                google_extra = tool_response.tools_call_extra_content.setdefault(
+                    tool_response.tools_call_ids[-1], {}
+                ).setdefault("google", {})
+                google_extra["replay_origin"] = replay_origin
+                google_extra["server_parts"] = [
+                    *(google_extra.get("server_parts") or []),
+                    *pending_server_side_parts,
+                ]
+                pending_server_side_parts.clear()
+            if accumulated_reasoning:
+                tool_response.reasoning_content = (
+                    tool_response.reasoning_content or ""
+                ) + accumulated_reasoning
+            if accumulated_text:
+                parts = list(tool_response.result_chain.chain or [])
+                if parts and isinstance(parts[-1], Comp.Plain):
+                    parts[-1] = Comp.Plain(parts[-1].text + accumulated_text)
+                else:
+                    parts.append(Comp.Plain(accumulated_text))
+                tool_response.result_chain = MessageChain(chain=parts)
+            if tool_finish_reason is not None:
+                tool_response.finish_reason = self._normalize_finish_reason(
+                    tool_finish_reason
+                )
             tool_response.usage = request.usage
             tool_response.context_token_usage = context_token_usage
+            self._ensure_usable_response(
+                tool_response,
+                response_id=getattr(tool_response, "id", None),
+                finish_reason=(
+                    str(tool_finish_reason) if tool_finish_reason is not None else None
+                ),
+            )
             yield tool_response
             return
 
