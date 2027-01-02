@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from .caller import AgentCaller
     from .store import SubAgentStore
 
+_WAKEUP_TURNS = "_subagent_wakeup_turns"
+
 
 class AgentResultDelivery:
     """Deliver completed child turns once to each direct parent session."""
@@ -128,7 +130,7 @@ class AgentResultDelivery:
             parent: Stable parent runtime/session, never selected again from UMO.
         """
         queued = False
-        attempted: set[str] = set()
+        attempted: set[tuple[str, int]] = set()
         try:
             context = self.context
             if self._closing or context is None:
@@ -159,18 +161,12 @@ class AgentResultDelivery:
                     if turn.send_to_user
                     and turn.finished
                     and turn.delivery == DeliveryStage.PENDING
-                    and f"[subagent-result:{agent.agent_id}:{turn.turn_id}]"
-                    not in attempted
+                    and (agent.agent_id, turn.turn_id) not in attempted
                 ]
                 chat = context.agent.chat_for(active)
                 if chat is not None and chat.event.get_extra("_subagent_wakeup"):
                     # Observe an already queued delivery; never steer its own input back into it.
-                    body = chat.event.message_str
-                    attempted.update(
-                        f"[subagent-result:{agent.agent_id}:{turn.turn_id}]"
-                        for agent, turn in records
-                        if f"[subagent-result:{agent.agent_id}:{turn.turn_id}]" in body
-                    )
+                    attempted.update(chat.event.get_extra(_WAKEUP_TURNS, ()))
                     await chat.turn.result()
                     continue
                 if not records:
@@ -203,6 +199,10 @@ class AgentResultDelivery:
                     await active.result()
                     continue
                 event = self._wakeup_event(scope, parent, prompt)
+                event.set_extra(
+                    _WAKEUP_TURNS,
+                    [(agent.agent_id, turn.turn_id) for agent, turn in records],
+                )
                 await context.get_event_queue().put(event)
                 queued = True
                 return
@@ -298,27 +298,41 @@ class AgentResultDelivery:
         scope: AgentScope,
         parent: AgentSessionRef,
         history: str,
+        event: AgentWakeupEvent,
     ) -> bool:
-        """Release queued delivery and observe its real history commit through the turn.
+        """Check the queued batch against the parent's committed history.
+
+        The prompt contains the whole batch. Clear rejected turn IDs so an
+        observer of this wakeup can still queue the unread results.
 
         Args:
             scope: Ownership encoded by the wakeup.
             parent: Explicit session encoded by the wakeup.
             history: Committed parent history loaded for this execution.
+            event: Wakeup carrying the original batch of child turns.
 
         Returns:
-            Whether any result still needs this delivery input.
+            Whether every result in the queued prompt still needs delivery.
         """
-        self._notifications.pop((scope, parent), None)
-        await self.reconcile(scope, parent, history)
-        pending = any(
-            turn.finished and turn.delivery == DeliveryStage.PENDING
+        try:
+            await self.reconcile(scope, parent, history)
+        finally:
+            self._notifications.pop((scope, parent), None)
+        batch = event.get_extra(_WAKEUP_TURNS, ())
+        pending = {
+            (agent.agent_id, turn.turn_id)
             for agent in self.store.list(scope)
             if agent.parent == parent
             for turn in agent.turns
-        )
+            if turn.send_to_user
+            and turn.finished
+            and turn.delivery == DeliveryStage.PENDING
+        }
+        valid = bool(batch) and pending.issuperset(batch)
+        if not valid:
+            event.set_extra(_WAKEUP_TURNS, ())
         self.schedule(scope)
-        return pending
+        return valid
 
     async def close(self) -> None:
         """Cancel delivery tasks without changing committed parent history."""

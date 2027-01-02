@@ -83,7 +83,7 @@ async def apply_subagents(
             event.stop_event()
             return False
         if not await service.delivery.consume_wakeup(
-            scope, parent, json.dumps(req.contexts, ensure_ascii=False)
+            scope, parent, json.dumps(req.contexts, ensure_ascii=False), event
         ):
             event.stop_event()
             return False

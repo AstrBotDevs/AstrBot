@@ -117,6 +117,37 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     assert env.store.get(agent["agent_id"], env.scope).current.delivery == "pending"
 
 
+@pytest.mark.asyncio
+async def test_pending_follow_up_does_not_replay_a_committed_wakeup(environment):
+    env = environment
+    queue = env.context.get_event_queue()
+    agent = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First result"}], runtime="memory"
+    )
+    first = await asyncio.wait_for(queue.get(), 5)
+    agent_id = agent["agent_id"]
+    result = await env.service.result(env.root, agent_id)
+    history = [{"role": "tool", "content": json.dumps(result)}]
+    env.conversation.history = json.dumps(history)
+
+    await env.service.send(
+        env.root, agent_id, [{"type": "plain", "text": "Follow-up result"}]
+    )
+    await asyncio.wait_for(env.service._workers[agent_id], 5)
+
+    req = ProviderRequest(conversation=env.conversation, contexts=history)
+    assert not await subagent.apply_subagents(
+        req, env.context, first, service=env.service
+    )
+    follow_up = await asyncio.wait_for(queue.get(), 5)
+    assert result["receipt"] not in follow_up.message_str
+    assert result["result"] not in follow_up.message_str
+    assert "Follow-up result" in follow_up.message_str
+    assert await subagent.apply_subagents(
+        req, env.context, follow_up, service=env.service
+    )
+
+
 async def _restart_service(env) -> SubAgentService:
     """Rebind the chat and delegation services to the same fresh native runtime.
 
