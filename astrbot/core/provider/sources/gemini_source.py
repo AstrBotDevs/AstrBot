@@ -926,10 +926,22 @@ class ProviderGoogleGenAI(Provider):
         client = client if client is not None else self.client
         if client is None:
             raise RuntimeError("Gemini client is closed.")
-        system_instruction = next(
-            (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
-            None,
-        )
+        # Join every system message; later ones (e.g. file extracts) are
+        # otherwise dropped because the conversation only maps user/model turns.
+        system_texts = []
+        for msg in payloads["messages"]:
+            if msg["role"] != "system":
+                continue
+            content = msg["content"]
+            if isinstance(content, list):
+                content = "\n".join(
+                    part.get("text", "")
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            if content:
+                system_texts.append(content)
+        system_instruction = "\n\n".join(system_texts) or None
 
         model = payloads.get("model", self.get_model())
         replay_origin = self.get_replay_origin(model=model)
@@ -1045,10 +1057,22 @@ class ProviderGoogleGenAI(Provider):
         client = client if client is not None else self.client
         if client is None:
             raise RuntimeError("Gemini client is closed.")
-        system_instruction = next(
-            (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
-            None,
-        )
+        # Join every system message; later ones (e.g. file extracts) are
+        # otherwise dropped because the conversation only maps user/model turns.
+        system_texts = []
+        for msg in payloads["messages"]:
+            if msg["role"] != "system":
+                continue
+            content = msg["content"]
+            if isinstance(content, list):
+                content = "\n".join(
+                    part.get("text", "")
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            if content:
+                system_texts.append(content)
+        system_instruction = "\n\n".join(system_texts) or None
         model = payloads.get("model", self.get_model())
         replay_origin = self.get_replay_origin(model=model)
         conversation = await self._prepare_conversation(payloads)
