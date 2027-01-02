@@ -117,6 +117,8 @@ X-API-Key: abk_xxx
 | `record` | `attachment_id` | - | 音频附件段 |
 | `file` | `attachment_id` | - | 通用文件段 |
 | `video` | `attachment_id` | - | 视频附件段 |
+| `at` | `user_id` | - | 提及指定用户，仅限 IM 主动推送 |
+| `at_all` | - | - | 提及全体成员，仅限 IM 主动推送 |
 
 * reply 消息段目前仅适配 `/api/v1/chat`，不适用于 `POST /api/v1/im/messages`。
 
@@ -159,21 +161,23 @@ X-API-Key: abk_xxx
 }
 ```
 
-在支持提及的群聊中，用 `at` 指定用户。例如，向值班人员发送告警时，将 `qq_bot` 换成正在运行的机器人 ID，并替换群 ID 和用户 ID。
+在群聊中提及用户时，将下例中的机器人 ID、群 ID 和用户 ID 换成实际值。
 
 ```json
 {
   "umo": "qq_bot:GroupMessage:123456",
   "message": [
-    { "type": "at", "qq": "10001" },
+    { "type": "at", "user_id": "10001" },
     { "type": "plain", "text": " 服务异常，请检查日志。" }
   ]
 }
 ```
 
-用户 ID 使用目标平台的标识，字段名统一为 `qq`。可传非负整数或以英文字母、数字或下划线开头的字符串，后续还可包含点、冒号和短横线。请将长数字 ID 写成字符串，以免丢失精度。
+- `user_id` 可传非负整数或字符串。长数字 ID 建议用字符串，以免丢失精度。
+- 字符串 ID 须以英文字母、数字或下划线开头，后续还可包含 `.`、`:` 和 `-`。`all`、`everyone`、`here`、`channel` 和 `online` 为保留名称，不区分大小写。
+- 提及全体成员时，将第一段换成 `{ "type": "at_all" }`，不要附加其他字段。
 
-要提及全体成员，请单独使用 `{ "type": "at_all" }`，不要附加其他字段。`at` 不接受 `all`、`everyone`、`here`、`channel` 或 `online`（不区分大小写）。这两种消息段仅用于 IM 主动推送，实际提醒效果取决于平台和机器人权限。
+> 提醒效果取决于平台和机器人权限。部分平台会忽略提及，建议同时发送 `plain` 文本。
 
 ## 示例
 

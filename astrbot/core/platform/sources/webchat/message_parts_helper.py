@@ -4,6 +4,7 @@ import mimetypes
 import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -11,6 +12,7 @@ from astrbot.core.db.po import Attachment
 from astrbot.core.message import interactive_ui
 from astrbot.core.message.components import (
     ActionRow,
+    At,
     Button,
     ButtonInteraction,
     File,
@@ -171,6 +173,7 @@ async def parse_webchat_message_parts(
     current_depth: int = 0,
     max_reply_depth: int = 0,
     cast_reply_id_to_str: bool = True,
+    media_stack: AsyncExitStack | None = None,
 ) -> tuple[list, list[str], bool]:
     """Parse webchat message parts into components/text parts.
 
@@ -183,6 +186,11 @@ async def parse_webchat_message_parts(
     has_content = False
 
     for part in message_parts:
+        # IM mentions arrive prevalidated.
+        if isinstance(part, At):
+            components.append(part)
+            has_content = True
+            continue
         if not isinstance(part, dict):
             if strict:
                 raise ValueError("message part must be an object")
@@ -233,6 +241,7 @@ async def parse_webchat_message_parts(
                         current_depth=current_depth + 1,
                         max_reply_depth=max_reply_depth,
                         cast_reply_id_to_str=cast_reply_id_to_str,
+                        media_stack=media_stack,
                     )
                     reply_message_str = "".join(reply_text_parts)
 
@@ -304,11 +313,18 @@ async def parse_webchat_message_parts(
         if part_type == "image":
             components.append(Image.fromFileSystem(file_path_str))
         elif part_type == "record":
-            path_wav = await MediaResolver(
+            resolver = MediaResolver(
                 file_path_str,
                 media_type="audio",
                 default_suffix=".wav",
-            ).to_path(target_format="wav")
+            )
+            if media_stack is None:
+                path_wav = await resolver.to_path(target_format="wav")
+            else:
+                audio = await media_stack.enter_async_context(
+                    resolver.as_path(target_format="wav")
+                )
+                path_wav = str(audio.path.resolve())
             components.append(Record(file=path_wav, url=path_wav))
         elif part_type == "video":
             components.append(Video.fromFileSystem(file_path_str))
@@ -425,15 +441,44 @@ async def build_message_chain_from_payload(
     *,
     get_attachment_by_id: AttachmentGetter,
     strict: bool = True,
+    media_stack: AsyncExitStack | None = None,
 ) -> MessageChain:
-    message_parts = await build_webchat_message_parts(
-        message_payload,
-        get_attachment_by_id=get_attachment_by_id,
-        strict=strict,
-    )
+    """Build an outbound chain from text or message parts.
+
+    Args:
+        message_payload: Text or parts with prevalidated mentions.
+        get_attachment_by_id: Lookup for uploaded attachments.
+        strict: Reject malformed or empty messages.
+        media_stack: Owns temporary audio files when provided.
+
+    Returns:
+        Components in input order.
+
+    Raises:
+        ValueError: Strict validation failed.
+    """
+    message_parts: list[dict | At] = []
+    # Bare strings are valid only at the top level.
+    if isinstance(message_payload, list):
+        for part in message_payload:
+            if isinstance(part, At):
+                message_parts.append(part)
+                continue
+            message_parts.extend(
+                await build_webchat_message_parts(
+                    [part], get_attachment_by_id=get_attachment_by_id, strict=strict
+                )
+            )
+    else:
+        message_parts.extend(
+            await build_webchat_message_parts(
+                message_payload,
+                get_attachment_by_id=get_attachment_by_id,
+                strict=strict,
+            )
+        )
     components, _, has_content = await parse_webchat_message_parts(
-        message_parts,
-        strict=strict,
+        message_parts, strict=strict, media_stack=media_stack
     )
     if strict and (not components or not has_content):
         raise ValueError("Message content is empty (reply only is not allowed)")

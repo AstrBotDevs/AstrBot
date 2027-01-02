@@ -8637,7 +8637,7 @@
                       "type": "object",
                       "required": [
                         "type",
-                        "qq"
+                        "user_id"
                       ],
                       "additionalProperties": false,
                       "properties": {
@@ -8647,12 +8647,15 @@
                             "at"
                           ]
                         },
-                        "qq": {
+                        "user_id": {
                           "description": "Platform user ID. Broadcast names (all, everyone, here, channel, online) are reserved regardless of case.",
                           "oneOf": [
                             {
                               "type": "string",
-                              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:-]*$"
+                              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:-]*(?![\\s\\S])",
+                              "not": {
+                                "pattern": "^([aA][lL][lL]|[eE][vV][eE][rR][yY][oO][nN][eE]|[hH][eE][rR][eE]|[cC][hH][aA][nN][nN][eE][lL]|[oO][nN][lL][iI][nN][eE])$"
+                              }
                             },
                             {
                               "type": "integer",

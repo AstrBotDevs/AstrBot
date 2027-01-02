@@ -345,7 +345,7 @@ export type ImMessageRequest = {
     /**
      * Platform user ID. Broadcast names (all, everyone, here, channel, online) are reserved regardless of case.
      */
-    qq: (string | number);
+    user_id: (string | number);
 } | {
     type: 'at_all';
 })>);

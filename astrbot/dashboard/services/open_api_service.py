@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from itertools import groupby
 from typing import Any
 from uuid import uuid4
 
@@ -16,8 +16,6 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_session import MessageSesion
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
     build_message_chain_from_payload,
-    build_webchat_message_parts,
-    parse_webchat_message_parts,
     strip_message_parts_path_fields,
     webchat_message_parts_have_content,
 )
@@ -680,81 +678,64 @@ class OpenApiService:
         return {"configs": self.get_chat_config_list()}
 
     async def build_message_chain_from_payload(
-        self, message_payload: str | list
+        self, message_payload: str | list, *, media_stack: AsyncExitStack | None = None
     ) -> MessageChain:
-        """Build an outbound IM chain, keeping mentions out of the WebChat API.
+        """Validate IM mentions before resolving attachments.
 
         Args:
-            message_payload: Plain text or an ordered list of IM parts.
+            message_payload: Text or IM parts.
+            media_stack: Keeps converted audio alive through delivery.
 
         Returns:
-            The validated chain for the target platform.
+            The outbound message chain.
 
         Raises:
-            ValueError: A part is invalid or the chain has no content.
+            ValueError: The message is invalid or empty.
         """
-
-        def is_mention(part: object) -> bool:
-            return isinstance(part, dict) and part.get("type") in ("at", "at_all")
-
-        if not isinstance(message_payload, list) or not any(
-            map(is_mention, message_payload)
-        ):
-            return await build_message_chain_from_payload(
-                message_payload,
-                get_attachment_by_id=self.db.get_attachment_by_id,
-                strict=True,
-            )
-
-        components = []
-        for mentions, parts in groupby(message_payload, is_mention):
-            if not mentions:
-                # A reply can stand next to a mention without other text in this run.
-                normalized = await build_webchat_message_parts(
-                    list(parts),
-                    get_attachment_by_id=self.db.get_attachment_by_id,
-                    strict=True,
-                )
-                parsed, _, _ = await parse_webchat_message_parts(
-                    normalized, strict=True
-                )
-                components.extend(parsed)
-                continue
-
-            for part in parts:
+        if isinstance(message_payload, list):
+            message_payload = message_payload.copy()
+            for index, part in enumerate(message_payload):
+                if not isinstance(part, dict) or part.get("type") not in (
+                    "at",
+                    "at_all",
+                ):
+                    continue
                 if part["type"] == "at_all":
                     if part.keys() != {"type"}:
                         raise ValueError("at_all accepts only the type field")
-                    components.append(AtAll())
+                    message_payload[index] = AtAll()
                     continue
 
-                qq = part.get("qq")
-                if (
-                    part.keys() != {"type", "qq"}
-                    or isinstance(qq, bool)
-                    or not isinstance(qq, (str, int))
-                ):
-                    raise ValueError("at requires a user ID in qq")
-                # Some adapters interpolate IDs into markup or recognize broadcast names.
-                user_id = str(qq)
-                if not re.fullmatch(
-                    r"[A-Za-z0-9_][A-Za-z0-9_.:-]*", user_id
-                ) or user_id.lower() in {
+                user_id = part.get("user_id")
+                if part.keys() != {"type", "user_id"}:
+                    raise ValueError("at requires exactly type and user_id")
+                if isinstance(user_id, bool) or not isinstance(user_id, (str, int)):
+                    raise ValueError("at user_id must be a string or integer")
+
+                # Adapters may embed IDs in markup.
+                identifier = str(user_id)
+                if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:-]*", identifier):
+                    raise ValueError("Invalid at user_id format")
+                if identifier.lower() in {
                     "all",
                     "everyone",
                     "here",
                     "channel",
                     "online",
                 }:
-                    raise ValueError(
-                        "Invalid at user ID; use at_all for a group mention"
-                    )
-                mention = At(qq=qq)
-                # Pydantic v1 coerces IDs like "001" or "1_2" to integers.
-                mention.qq = qq
-                components.append(mention)
+                    raise ValueError("Reserved user_id; use at_all to mention everyone")
 
-        return MessageChain(chain=components)
+                mention = At(qq=identifier)
+                # Pydantic v1 converts IDs like "001" to integers.
+                mention.qq = identifier
+                message_payload[index] = mention
+
+        return await build_message_chain_from_payload(
+            message_payload,
+            get_attachment_by_id=self.db.get_attachment_by_id,
+            strict=True,
+            media_stack=media_stack,
+        )
 
     async def send_message(self, post_data: object) -> None:
         payload = post_data if isinstance(post_data, dict) else {}
@@ -786,8 +767,11 @@ class OpenApiService:
             )
 
         try:
-            message_chain = await self.build_message_chain_from_payload(message_payload)
-            await platform_inst.send_by_session(session, message_chain)
+            async with AsyncExitStack() as media_stack:
+                message_chain = await self.build_message_chain_from_payload(
+                    message_payload, media_stack=media_stack
+                )
+                await platform_inst.send_by_session(session, message_chain)
         except OpenApiServiceError:
             raise
         except ValueError as exc:

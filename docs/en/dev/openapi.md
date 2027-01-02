@@ -117,6 +117,8 @@ Supported `type` values:
 | `record` | `attachment_id` | - | Audio attachment segment |
 | `file` | `attachment_id` | - | Generic file segment |
 | `video` | `attachment_id` | - | Video attachment segment |
+| `at` | `user_id` | - | Mention a user (outbound IM only) |
+| `at_all` | - | - | Mention everyone (outbound IM only) |
 
 * The `reply` segment is currently only supported for `/api/v1/chat`, not for `POST /api/v1/im/messages`.
 
@@ -158,21 +160,23 @@ Notes:
 }
 ```
 
-Use `at` to notify a user in a group that supports mentions. For example, to alert an on-call engineer, replace `qq_bot` with a running bot ID and supply the group and user IDs.
+To mention a user in a group chat, replace the bot, group, and user IDs below.
 
 ```json
 {
   "umo": "qq_bot:GroupMessage:123456",
   "message": [
-    { "type": "at", "qq": "10001" },
+    { "type": "at", "user_id": "10001" },
     { "type": "plain", "text": " Service error. Please check the logs." }
   ]
 }
 ```
 
-Use the target platform’s user ID in `qq`. Pass a non-negative integer or a string starting with an ASCII letter, digit, or underscore. Subsequent characters can also include periods, colons, and hyphens. Use strings for long numeric IDs to preserve precision.
+- Pass `user_id` as a non-negative integer or a string. Use strings for long numeric IDs to preserve precision.
+- String IDs must start with an ASCII letter, digit, or underscore. Subsequent characters can also include `.`, `:`, and `-`. The names `all`, `everyone`, `here`, `channel`, and `online` are reserved regardless of case.
+- To mention everyone, replace the first part with `{ "type": "at_all" }` without additional fields.
 
-To mention everyone, use `{ "type": "at_all" }` with no other fields. The `at` part rejects `all`, `everyone`, `here`, `channel`, and `online` regardless of case. Both parts are specific to outbound IM messages. Notifications depend on platform support and bot permissions.
+> Notifications depend on the platform and bot permissions. Include `plain` text because some platforms ignore mentions.
 
 ## Example
 
