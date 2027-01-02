@@ -189,6 +189,9 @@ def convert_csv_to_xlsx(
             showColumnStripes=False,
         )
         worksheet.add_table(table)
+    else:
+        # A table has its own filter; Excel cannot open a file with both.
+        worksheet.auto_filter.ref = worksheet.dimensions
 
     for column_index in range(1, column_count + 1):
         width = max(
@@ -199,7 +202,6 @@ def convert_csv_to_xlsx(
             worksheet.cell(row=1, column=column_index).column_letter
         ].width = min(max(width + 2, 10), 48)
 
-    worksheet.auto_filter.ref = worksheet.dimensions
     workbook.calculation.fullCalcOnLoad = True
     workbook.calculation.forceFullCalc = True
     output_path.parent.mkdir(parents=True, exist_ok=True)
