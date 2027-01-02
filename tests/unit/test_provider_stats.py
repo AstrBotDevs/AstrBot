@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -120,6 +120,42 @@ async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_token
     assert stats["range_by_plugin"] == [
         {"plugin_id": plugin.plugin_id, "tokens": 18, "calls": 2},
     ]
+
+
+@pytest.mark.asyncio
+async def test_token_trend_groups_requests_by_model_across_providers(temp_db):
+    now = datetime.now(timezone.utc)
+    for provider, model, hours_ago, tokens in [
+        ("p1", "a", 2, 3),
+        ("p1", "b", 2, 5),
+        ("p2", "b", 26, 7),
+        ("p2", "future", -2, 99),
+    ]:
+        temp_db.chat_usage_writer.enqueue(
+            ChatRequestStat(
+                created_at=now - timedelta(hours=hours_ago),
+                provider_id=provider,
+                provider_model=model,
+                status="completed",
+                token_output=tokens,
+                duration=0.1,
+            )
+        )
+    await temp_db.chat_usage_writer.flush()
+
+    service = StatService(temp_db, MagicMock(), {}, demo_mode=False)
+    stats = await service.get_provider_token_stats(3)
+    assert stats["range_total_tokens"] == 15
+    assert stats["range_by_provider"] == [
+        {"provider_id": "p1", "tokens": 8},
+        {"provider_id": "p2", "tokens": 7},
+    ]
+    models = stats["trend"]["model_series"]
+    assert [(m["name"], m["total_tokens"]) for m in models] == [("b", 12), ("a", 3)]
+    assert [value for _, value in models[0]["data"] if value] == [7, 5]
+    for i, (timestamp, total) in enumerate(stats["trend"]["total_series"]):
+        assert all(m["data"][i][0] == timestamp for m in models)
+        assert sum(m["data"][i][1] for m in models) == total
 
 
 @pytest.mark.asyncio

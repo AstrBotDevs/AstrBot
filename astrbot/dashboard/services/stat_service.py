@@ -493,7 +493,10 @@ class StatService:
 
             async with self.db_helper.get_db() as session:
                 result = await session.execute(
-                    select(chat_usage).where(chat_usage.c.created_at >= query_start_utc)
+                    select(chat_usage).where(
+                        chat_usage.c.created_at >= query_start_utc,
+                        chat_usage.c.created_at <= now_local.astimezone(UTC),
+                    )
                 )
                 records = result.all()
 
@@ -506,7 +509,9 @@ class StatService:
             trend_by_provider: dict[str, dict[int, int]] = defaultdict(
                 lambda: defaultdict(int)
             )
-            total_by_provider: dict[str, int] = defaultdict(int)
+            trend_by_model: dict[str, dict[int, int]] = defaultdict(
+                lambda: defaultdict(int)
+            )
             total_by_umo: dict[str, int] = defaultdict(int)
             total_by_plugin: dict[str, int] = defaultdict(int)
             calls_by_plugin: dict[str, int] = defaultdict(int)
@@ -542,7 +547,7 @@ class StatService:
                     )
                     bucket_ts = int(bucket_local.timestamp() * 1000)
                     trend_by_provider[provider_id][bucket_ts] += token_total
-                    total_by_provider[provider_id] += token_total
+                    trend_by_model[provider_model][bucket_ts] += token_total
                     if record.umo:
                         total_by_umo[record.umo] += token_total
                     total_by_bucket[bucket_ts] += token_total
@@ -575,25 +580,24 @@ class StatService:
                     today_by_model[provider_model] += token_total
                     today_by_provider[provider_id] += token_total
 
-            sorted_provider_ids = sorted(
-                total_by_provider.keys(),
-                key=lambda item: total_by_provider[item],
-                reverse=True,
-            )
+            trend = {}
+            for key, trends in (
+                ("series", trend_by_provider),
+                ("model_series", trend_by_model),
+            ):
+                series = [
+                    {
+                        "name": name,
+                        "data": [[ts, buckets.get(ts, 0)] for ts in bucket_timestamps],
+                        "total_tokens": sum(buckets.values()),
+                    }
+                    for name, buckets in trends.items()
+                ]
+                trend[key] = sorted(
+                    series, key=lambda item: item["total_tokens"], reverse=True
+                )
 
-            series = [
-                {
-                    "name": provider_id,
-                    "data": [
-                        [bucket_ts, trend_by_provider[provider_id].get(bucket_ts, 0)]
-                        for bucket_ts in bucket_timestamps
-                    ],
-                    "total_tokens": total_by_provider[provider_id],
-                }
-                for provider_id in sorted_provider_ids
-            ]
-
-            total_series = [
+            trend["total_series"] = [
                 [bucket_ts, total_by_bucket.get(bucket_ts, 0)]
                 for bucket_ts in bucket_timestamps
             ]
@@ -615,12 +619,8 @@ class StatService:
                 )
             ]
             range_by_provider_data = [
-                {"provider_id": provider_id, "tokens": tokens}
-                for provider_id, tokens in sorted(
-                    total_by_provider.items(),
-                    key=lambda item: item[1],
-                    reverse=True,
-                )
+                {"provider_id": item["name"], "tokens": item["total_tokens"]}
+                for item in trend["series"]
             ]
             platform_type_by_id = {"webchat": "webchat"}
             for platform_config in self.config.get("platform", []):
@@ -652,10 +652,7 @@ class StatService:
 
             return {
                 "days": days,
-                "trend": {
-                    "series": series,
-                    "total_series": total_series,
-                },
+                "trend": trend,
                 "range_total_tokens": range_total_tokens,
                 "range_total_calls": range_total_calls,
                 "range_unknown_usage_calls": range_unknown_usage_calls,
