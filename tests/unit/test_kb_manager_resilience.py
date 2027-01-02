@@ -386,15 +386,11 @@ async def test_terminate_is_safe_before_and_after_initialization(
     new.close.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["lookup", "rerank"])
-async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
+@pytest.fixture
+def retrieval_manager(helper):
     from astrbot.core.knowledge_base.retrieval.manager import RetrievalManager
     from astrbot.core.knowledge_base.retrieval.rank_fusion import RankFusion
     from astrbot.core.knowledge_base.retrieval.sparse_retriever import SparseRetriever
-    from astrbot.core.provider.sources.xinference_rerank_source import (
-        XinferenceRerankProvider,
-    )
 
     kb, db = helper.kb, helper.kb_db
     kb.rerank_provider_id = "reranker"
@@ -405,6 +401,12 @@ async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
             "doc_id": "chunk",
             "text": "apple",
             "metadata": '{"kb_doc_id":"doc","chunk_index":0}',
+            "score": -2.0,
+        },
+        {
+            "doc_id": "chunk-2",
+            "text": "apple pie",
+            "metadata": '{"kb_doc_id":"doc","chunk_index":1}',
             "score": -1.0,
         }
     ]
@@ -413,6 +415,60 @@ async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
             "doc": {"document": MagicMock(doc_name="fruit"), "knowledge_base": kb}
         }
     )
+    return RetrievalManager(SparseRetriever(db), RankFusion(db), db)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_index", [-1, 2, 0, True])
+async def test_invalid_rerank_index_preserves_fused_results(
+    helper, retrieval_manager, invalid_index
+):
+    from astrbot.core.provider.entities import RerankResult
+
+    provider = AsyncMock()
+    provider.rerank.return_value = [
+        RerankResult(index=0, relevance_score=0.25),
+        RerankResult(index=invalid_index, relevance_score=0.9),
+    ]
+    helper.prov_mgr.get_provider_by_id.return_value = provider
+    kb_id = helper.kb.kb_id
+
+    results = await retrieval_manager.retrieve(
+        "apple", [kb_id], {kb_id: helper}, dense_weight=0.0
+    )
+
+    provider.rerank.assert_awaited_once()
+    assert [(r.content, r.score) for r in results] == [("apple", 1.0), ("apple pie", 0.0)]
+
+
+@pytest.mark.asyncio
+async def test_partial_rerank_accepts_integer_subclasses(helper, retrieval_manager):
+    from enum import IntEnum
+
+    from astrbot.core.provider.entities import RerankResult
+
+    class Candidate(IntEnum):
+        SECOND = 1
+
+    provider = AsyncMock()
+    provider.rerank.return_value = [RerankResult(index=Candidate.SECOND, relevance_score=0.8)]
+    helper.prov_mgr.get_provider_by_id.return_value = provider
+    kb_id = helper.kb.kb_id
+
+    results = await retrieval_manager.retrieve("apple", [kb_id], {kb_id: helper})
+
+    assert [(r.content, r.score) for r in results] == [("apple pie", 0.8)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["lookup", "rerank"])
+async def test_rerank_failures_do_not_log_credentials(
+    helper, retrieval_manager, failure, caplog
+):
+    from astrbot.core.provider.sources.xinference_rerank_source import (
+        XinferenceRerankProvider,
+    )
+
     error = RuntimeError(
         'HTTP 500: {"token": "private-token"} rejected Bearer test=private-suffix'
     )
@@ -425,8 +481,8 @@ async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
         provider.model.rerank.side_effect = error
         lookup.return_value = provider
 
-    manager = RetrievalManager(SparseRetriever(db), RankFusion(db), db)
-    results = await manager.retrieve("apple", [kb.kb_id], {kb.kb_id: helper})
+    kb_id = helper.kb.kb_id
+    results = await retrieval_manager.retrieve("apple", [kb_id], {kb_id: helper})
     assert results[0].content == "apple"
     assert "RuntimeError" in caplog.text
     if failure == "rerank":

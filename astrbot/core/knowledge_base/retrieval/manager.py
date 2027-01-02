@@ -3,7 +3,7 @@
 import re
 import time
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from astrbot import logger
 from astrbot.core.db.vec_db.base import BaseVecDB, Result
@@ -482,14 +482,24 @@ class RetrievalManager:
             documents=docs,
         )
 
-        # Replace fusion scores with the provider's relevance scores.
+        # Keep the fused scores intact if a later item invalidates the ranking.
+        seen_indices: set[int] = set()
         reranked_list = []
         for rerank_result in rerank_results:
             idx = rerank_result.index
-            if idx < len(results):
-                result = results[idx]
-                result.score = rerank_result.relevance_score
-                reranked_list.append(result)
+            if (
+                not isinstance(idx, int)
+                or isinstance(idx, bool)
+                or not 0 <= idx < len(results)
+                or idx in seen_indices
+            ):
+                raise ValueError(
+                    "Rerank provider returned an invalid or duplicate index"
+                )
+            seen_indices.add(idx)
+            reranked_list.append(
+                replace(results[idx], score=rerank_result.relevance_score)
+            )
 
         reranked_list.sort(key=lambda x: x.score, reverse=True)
 
