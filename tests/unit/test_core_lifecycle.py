@@ -809,6 +809,7 @@ class TestAstrBotCoreLifecycleRestart:
 
         def adapter(config, *_):
             return SimpleNamespace(
+                config=config,
                 client_self_id=config["id"],
                 meta=lambda: SimpleNamespace(id=config["id"], name="test"),
                 run=asyncio.Event().wait,
@@ -837,6 +838,140 @@ class TestAstrBotCoreLifecycleRestart:
             assert bot.status is PlatformStatus.STOPPED
             await reload
             assert not platforms.get_insts()
+
+    @pytest.mark.asyncio
+    async def test_overlapping_reloads_keep_one_adapter(self, platforms):
+        bot = platforms.get_insts()[0]
+
+        async def slow_terminate():
+            await asyncio.sleep(0.05)
+
+        bot.terminate.side_effect = slow_terminate
+        config = platforms.platforms_config[0]
+        await asyncio.gather(
+            platforms.reload({**config, "label": "first"}),
+            platforms.reload({**config, "label": "second"}),
+        )
+        insts = platforms.get_insts()
+        assert len(insts) == 1
+        assert insts[0] is platforms._inst_map["bot"]
+        assert insts[0].config["label"] == "second"
+        bot.terminate.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_reload_of_other_bot_not_blocked(self, platforms):
+        other_config = {**platforms.platforms_config[0], "id": "other"}
+        platforms.platforms_config.append(other_config)
+        await platforms.load_platform(other_config)
+        bot = platforms._inst_map["bot"]
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_terminate():
+            closing.set()
+            await release.wait()
+
+        bot.terminate.side_effect = slow_terminate
+        other = platforms._inst_map["other"]
+        reload_bot = asyncio.create_task(
+            platforms.reload(platforms.platforms_config[0])
+        )
+        try:
+            async with asyncio.timeout(2):
+                await closing.wait()
+                # A different bot's reload must not wait for bot's lock.
+                await platforms.reload({**other_config, "label": "reloaded"})
+        finally:
+            release.set()
+            await reload_bot
+        assert {inst.client_self_id for inst in platforms.get_insts()} == {
+            "bot",
+            "other",
+        }
+        assert len(platforms.get_insts()) == 2
+        # The other bot really was reloaded: old adapter terminated and a
+        # replacement with the new config installed.
+        other.terminate.assert_awaited_once()
+        assert platforms._inst_map["other"] is not other
+        assert platforms._inst_map["other"].config["label"] == "reloaded"
+
+    @pytest.mark.asyncio
+    async def test_terminate_platform_during_reload(self, platforms):
+        bot = platforms.get_insts()[0]
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_terminate():
+            closing.set()
+            await release.wait()
+
+        bot.terminate.side_effect = slow_terminate
+        reload_bot = asyncio.create_task(
+            platforms.reload(platforms.platforms_config[0])
+        )
+        async with asyncio.timeout(2):
+            await closing.wait()
+            terminate = asyncio.create_task(platforms.terminate_platform("bot"))
+            release.set()
+            await reload_bot
+            await terminate
+        assert not platforms.get_insts()
+        assert "bot" not in platforms._inst_map
+
+    @pytest.mark.asyncio
+    async def test_delete_lock_blocks_concurrent_reload(self, platforms):
+        """A reload racing a delete must not leave a deleted bot running."""
+        config = platforms.platforms_config[0]
+
+        async def delete():
+            # Mirror BotConfigService.delete_bot: hold the lifecycle lock
+            # across termination and config removal.
+            async with platforms.platform_lifecycle("bot"):
+                await platforms.terminate_platform("bot")
+                await asyncio.sleep(0.05)
+                platforms.platforms_config.remove(config)
+
+        await asyncio.gather(delete(), platforms.reload(config))
+        assert not platforms.get_insts()
+        assert "bot" not in platforms._inst_map
+
+    @pytest.mark.asyncio
+    async def test_loaded_handlers_run_outside_bot_lock(self, platforms, monkeypatch):
+        """OnPlatformLoaded handlers may call lifecycle ops for the same bot."""
+
+        async def handler():
+            await platforms.terminate_platform("bot")
+
+        monkeypatch.setattr(platforms, "_dispatch_platform_loaded_handlers", handler)
+        async with asyncio.timeout(2):
+            await platforms.reload(platforms.platforms_config[0])
+        assert not platforms.get_insts()
+
+    @pytest.mark.asyncio
+    async def test_stale_cleanup_waits_for_stale_bot_lock(self, platforms):
+        other_config = {**platforms.platforms_config[0], "id": "other"}
+        platforms.platforms_config.append(other_config)
+        await platforms.load_platform(other_config)
+        other = platforms._inst_map["other"]
+        platforms.platforms_config.remove(other_config)
+
+        async with platforms.platform_lifecycle("other"):
+            cleanup = asyncio.create_task(
+                platforms.reload(platforms.platforms_config[0])
+            )
+            await asyncio.sleep(0.05)
+            # Cleanup must wait for other's lock instead of terminating
+            # the adapter while its lifecycle operation is in flight.
+            assert not cleanup.done()
+            other.terminate.assert_not_awaited()
+        async with asyncio.timeout(2):
+            await cleanup
+        other.terminate.assert_awaited_once()
+        assert "other" not in platforms._inst_map
+
+    @pytest.mark.asyncio
+    async def test_idle_bot_lock_entry_is_removed(self, platforms):
+        await platforms.terminate_platform("bot")
+        assert "bot" not in platforms._bot_locks
+        assert "bot" not in platforms._bot_lock_owners
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])

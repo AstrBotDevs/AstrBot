@@ -6,6 +6,7 @@ import os
 import stat
 import time
 import zipfile
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -698,6 +699,10 @@ def fake_core_lifecycle():
     async def terminate_platform(platform_id: str) -> None:
         terminated_platform_ids.append(platform_id)
 
+    @asynccontextmanager
+    async def platform_lifecycle(platform_id: str):
+        yield
+
     demo_plugin = StarMetadata(
         name="astrbot_plugin_demo",
         module_path="data.plugins.astrbot_plugin_demo.main",
@@ -755,6 +760,7 @@ def fake_core_lifecycle():
             reload=reload_platform,
             load_platform=load_platform,
             terminate_platform=terminate_platform,
+            platform_lifecycle=platform_lifecycle,
             get_all_stats=lambda: {
                 "platforms": [{"id": "webchat-main", "status": "running"}]
             },

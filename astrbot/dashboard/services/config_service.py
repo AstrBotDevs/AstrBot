@@ -1725,25 +1725,31 @@ class BotConfigService:
         if targets - set(get_args(BotCleanupTarget)):
             raise ValueError("Invalid bot cleanup category")
         event_bus = getattr(self.core_lifecycle, "event_bus", None)
-        await self.core_lifecycle.platform_manager.terminate_platform(bot_id)
-        try:
-            if event_bus:
-                await event_bus.stop_platform(bot_id)
-            if targets:
-                await delete_bot_data(self.core_lifecycle, bot_id, targets)
-            self.config["platform"].remove(bot)
+        platform_manager = self.core_lifecycle.platform_manager
+        # Hold the per-bot lifecycle lock across the whole delete (adapter
+        # termination, cleanup, config removal, and rollback) so a
+        # concurrent reload/update cannot recreate the adapter midway and
+        # leave a deleted bot running or untracked.
+        async with platform_manager.platform_lifecycle(bot_id):
+            await platform_manager.terminate_platform(bot_id)
             try:
-                save_config(self.config, self.config, is_core=True)
+                if event_bus:
+                    await event_bus.stop_platform(bot_id)
+                if targets:
+                    await delete_bot_data(self.core_lifecycle, bot_id, targets)
+                self.config["platform"].remove(bot)
+                try:
+                    save_config(self.config, self.config, is_core=True)
+                except Exception:
+                    self.config["platform"].append(bot)
+                    raise
             except Exception:
-                self.config["platform"].append(bot)
+                # Keep the adapter available for inspection or retry.
+                if event_bus:
+                    event_bus.stopped_platforms.discard(bot_id)
+                if bot.get("enable"):
+                    await platform_manager.load_platform(bot)
                 raise
-        except Exception:
-            # Keep the adapter available for inspection or retry after a failure.
-            if event_bus:
-                event_bus.stopped_platforms.discard(bot_id)
-            if bot.get("enable"):
-                await self.core_lifecycle.platform_manager.load_platform(bot)
-            raise
 
     def list_platforms_for_dashboard(self) -> dict:
         return {"platforms": self.list_bots()["bots"]}
