@@ -37,6 +37,9 @@ class KnowledgeBase(BaseKBModel, table=True):
     # 分块配置参数
     chunk_size: int | None = Field(default=512, nullable=True)
     chunk_overlap: int | None = Field(default=50, nullable=True)
+    max_heading_depth: int = Field(
+        default=4, nullable=False, sa_column_kwargs={"server_default": "4"}
+    )
     # 检索配置参数
     top_k_dense: int | None = Field(default=50, nullable=True)
     top_k_sparse: int | None = Field(default=50, nullable=True)

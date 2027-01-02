@@ -1,6 +1,10 @@
+import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError  # type: ignore
+from sqlmodel import col
 
 from astrbot.core import logger
 from astrbot.core.provider.manager import ProviderManager
@@ -21,6 +25,11 @@ DB_PATH = Path(FILES_PATH) / "kb.db"
 CHUNKER = RecursiveCharacterChunker()
 
 
+def _validate_heading_depth(depth: int) -> None:
+    if type(depth) is not int or not 1 <= depth <= 6:
+        raise ValueError("max_heading_depth must be an integer from 1 to 6")
+
+
 class KnowledgeBaseManager:
     kb_db: KBSQLiteDatabase
     retrieval_manager: RetrievalManager
@@ -34,6 +43,7 @@ class KnowledgeBaseManager:
         self._session_deleted_callback_registered = False
 
         self.kb_insts: dict[str, KBHelper] = {}
+        self._update_lock = asyncio.Lock()
 
     async def initialize(self) -> None:
         """初始化知识库模块"""
@@ -96,8 +106,14 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        max_heading_depth: int = 4,
     ) -> KBHelper:
-        """创建新的知识库实例"""
+        """创建新的知识库实例.
+
+        Args:
+            max_heading_depth: Markdown heading split depth (1–6), default 4.
+        """
+        _validate_heading_depth(max_heading_depth)
         if embedding_provider_id is None:
             raise ValueError("创建知识库时必须提供embedding_provider_id")
         # 预先检查名称是否已存在，避免依赖异常字符串匹配
@@ -113,6 +129,7 @@ class KnowledgeBaseManager:
             rerank_provider_id=rerank_provider_id,
             chunk_size=chunk_size if chunk_size is not None else 512,
             chunk_overlap=chunk_overlap if chunk_overlap is not None else 50,
+            max_heading_depth=max_heading_depth,
             top_k_dense=top_k_dense if top_k_dense is not None else 50,
             top_k_sparse=top_k_sparse if top_k_sparse is not None else 50,
             top_m_final=top_m_final if top_m_final is not None else 5,
@@ -197,87 +214,96 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        max_heading_depth: int | None = None,
     ) -> KBHelper | None:
-        """更新知识库实例"""
-        kb_helper = await self.get_kb(kb_id)
-        if not kb_helper:
-            return None
+        """更新知识库实例.
 
-        kb = kb_helper.kb
-        previous_state = {
-            "kb_name": kb.kb_name,
-            "description": kb.description,
-            "emoji": kb.emoji,
-            "embedding_provider_id": kb.embedding_provider_id,
-            "rerank_provider_id": kb.rerank_provider_id,
-            "chunk_size": kb.chunk_size,
-            "chunk_overlap": kb.chunk_overlap,
-            "top_k_dense": kb.top_k_dense,
-            "top_k_sparse": kb.top_k_sparse,
-            "top_m_final": kb.top_m_final,
-        }
-        previous_init_error = kb_helper.init_error
+        Args:
+            max_heading_depth: Markdown heading split depth (1–6).
+                None leaves the setting unchanged; existing chunks are retained.
+        """
+        if max_heading_depth is not None:
+            _validate_heading_depth(max_heading_depth)
 
-        if kb_name is not None:
-            kb.kb_name = kb_name
-        if description is not None:
-            kb.description = description
-        if emoji is not None:
-            kb.emoji = emoji
-        if embedding_provider_id is not None:
-            kb.embedding_provider_id = embedding_provider_id
-        kb.rerank_provider_id = rerank_provider_id  # 允许设置为 None
-        if chunk_size is not None:
-            kb.chunk_size = chunk_size
-        if chunk_overlap is not None:
-            kb.chunk_overlap = chunk_overlap
-        if top_k_dense is not None:
-            kb.top_k_dense = top_k_dense
-        if top_k_sparse is not None:
-            kb.top_k_sparse = top_k_sparse
-        if top_m_final is not None:
-            kb.top_m_final = top_m_final
+        # Serialize competing settings updates so an old rollback cannot
+        # overwrite a newer setting.  Do not replace the helper for
+        # metadata/chunking changes: queued uploads hold this same object.
+        async with self._update_lock:
+            kb_helper = await self.get_kb(kb_id)
+            if not kb_helper:
+                return None
 
-        # Build a new helper first. Keep current vec_db alive until new init succeeds.
-        new_helper = KBHelper(
-            kb_db=self.kb_db,
-            kb=kb,
-            provider_manager=self.provider_manager,
-            kb_root_dir=FILES_PATH,
-            chunker=CHUNKER,
-        )
+            async with kb_helper._kb_settings_lock:
+                kb = kb_helper.kb
+                settings = {
+                    "kb_name": kb_name,
+                    "description": description,
+                    "emoji": emoji,
+                    "embedding_provider_id": embedding_provider_id,
+                    "rerank_provider_id": rerank_provider_id,
+                    "chunk_size": chunk_size,
+                    "chunk_overlap": chunk_overlap,
+                    "max_heading_depth": max_heading_depth,
+                    "top_k_dense": top_k_dense,
+                    "top_k_sparse": top_k_sparse,
+                    "top_m_final": top_m_final,
+                }
+                changes = {
+                    key: value
+                    for key, value in settings.items()
+                    if (value is not None or key == "rerank_provider_id")
+                    and getattr(kb, key) != value
+                }
+                if not changes:
+                    return kb_helper
 
-        try:
-            await new_helper.initialize()
-        except Exception as e:
-            # Roll back in-memory settings and keep current helper available.
-            kb.kb_name = previous_state["kb_name"]
-            kb.description = previous_state["description"]
-            kb.emoji = previous_state["emoji"]
-            kb.embedding_provider_id = previous_state["embedding_provider_id"]
-            kb.rerank_provider_id = previous_state["rerank_provider_id"]
-            kb.chunk_size = previous_state["chunk_size"]
-            kb.chunk_overlap = previous_state["chunk_overlap"]
-            kb.top_k_dense = previous_state["top_k_dense"]
-            kb.top_k_sparse = previous_state["top_k_sparse"]
-            kb.top_m_final = previous_state["top_m_final"]
-            kb_helper.init_error = previous_init_error
-            logger.error(
-                f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
-                exc_info=True,
-            )
-            return kb_helper
+                new_helper = None
+                if changes.keys() & {"embedding_provider_id", "rerank_provider_id"}:
+                    # The working helper must never observe uncommitted settings.
+                    candidate = KnowledgeBase.model_validate(
+                        {**kb.model_dump(), **changes}
+                    )
+                    new_helper = KBHelper(
+                        kb_db=self.kb_db,
+                        kb=candidate,
+                        provider_manager=self.provider_manager,
+                        kb_root_dir=FILES_PATH,
+                        chunker=CHUNKER,
+                    )
+                    try:
+                        await new_helper.initialize()
+                    except Exception as e:
+                        logger.error(
+                            f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
+                            exc_info=True,
+                        )
+                        return kb_helper
 
-        async with self.kb_db.get_db() as session:
-            session.add(kb)
-            await session.commit()
-            await session.refresh(kb)
+                changes["updated_at"] = datetime.now(UTC)
+                try:
+                    async with self.kb_db.get_db() as session:
+                        # Only persist changed settings, not counters that an
+                        # in-flight document upload may have updated separately.
+                        await session.execute(
+                            update(KnowledgeBase)
+                            .where(col(KnowledgeBase.kb_id) == kb_id)
+                            .values(**changes)
+                        )
+                        await session.commit()
+                except BaseException:
+                    if new_helper is not None:
+                        await new_helper.terminate()
+                    raise
 
-        old_helper = kb_helper
-        self.kb_insts[kb_id] = new_helper
-        await old_helper.terminate()
-        new_helper.init_error = None
-        return new_helper
+                if new_helper is None:
+                    for key, value in changes.items():
+                        setattr(kb_helper.kb, key, value)
+                    return kb_helper
+
+                new_helper.kb.updated_at = changes["updated_at"]
+                self.kb_insts[kb_id] = new_helper
+                await kb_helper.terminate()
+                return new_helper
 
     async def retrieve(
         self,

@@ -111,11 +111,13 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
     old_helper.init_error = None
     old_helper.vec_db = MagicMock()  # Simulate existing working vec_db
     old_helper.terminate = AsyncMock()
+    old_helper._kb_settings_lock = asyncio.Lock()
 
     # Create KBManager and inject the existing helper
     kb_mgr = KnowledgeBaseManager.__new__(KnowledgeBaseManager)
     kb_mgr.provider_manager = mock_provider_manager
     kb_mgr.kb_db = mock_kb_db
+    kb_mgr._update_lock = asyncio.Lock()
     kb_mgr.kb_insts = {mock_knowledge_base.kb_id: old_helper}
     kb_mgr.retrieval_manager = MagicMock()
 
@@ -128,6 +130,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
         result = await kb_mgr.update_kb(
             kb_id=mock_knowledge_base.kb_id,
             kb_name="updated_kb",
+            max_heading_depth=6,
             embedding_provider_id="new-embedding-provider",
         )
 
@@ -143,6 +146,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
         # Verify: failure does not replace the existing helper state
         assert result.init_error is None
         assert result.kb.kb_name == "test_kb"
+        assert result.kb.max_heading_depth == 4
         assert result.kb.embedding_provider_id == "test-embedding-provider"
 
 
@@ -174,22 +178,25 @@ async def test_update_kb_switches_instance_only_after_new_reinit_success(
     old_helper.init_error = None
     old_helper.vec_db = MagicMock()
     old_helper.terminate = AsyncMock()
+    old_helper._kb_settings_lock = asyncio.Lock()
 
     kb_mgr = KnowledgeBaseManager.__new__(KnowledgeBaseManager)
     kb_mgr.provider_manager = mock_provider_manager
     kb_mgr.kb_db = mock_kb_db
+    kb_mgr._update_lock = asyncio.Lock()
     kb_mgr.kb_insts = {mock_knowledge_base.kb_id: old_helper}
     kb_mgr.retrieval_manager = MagicMock()
 
     # Mock session context for database operations
     mock_session = MagicMock()
     mock_session.add = MagicMock()
+    mock_session.execute = AsyncMock()
     mock_session.commit = AsyncMock()
     mock_session.refresh = AsyncMock()
 
     mock_db_context = MagicMock()
     mock_db_context.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_db_context.__aexit__ = AsyncMock()
+    mock_db_context.__aexit__ = AsyncMock(return_value=False)
     mock_kb_db.get_db.return_value = mock_db_context
 
     # Mock KBHelper.initialize to succeed
@@ -384,6 +391,48 @@ async def test_terminate_is_safe_before_and_after_initialization(
     assert new is not old
     await helper.terminate()
     new.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_depth_commit_failure_keeps_active_helper_and_state(
+    stub_provider_manager_module, mock_kb_db, mock_knowledge_base, mock_provider_manager
+):
+    from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
+
+    old_helper = MagicMock()
+    old_helper.kb = mock_knowledge_base
+    old_helper._kb_settings_lock = asyncio.Lock()
+    old_helper.terminate = AsyncMock()
+    manager = KnowledgeBaseManager.__new__(KnowledgeBaseManager)
+    manager._update_lock = asyncio.Lock()
+    manager.kb_db = mock_kb_db
+    manager.kb_insts = {mock_knowledge_base.kb_id: old_helper}
+    manager.provider_manager = mock_provider_manager
+
+    session = MagicMock()
+    session.execute = AsyncMock()
+    session.commit = AsyncMock(side_effect=RuntimeError("commit failed"))
+    context = MagicMock()
+    context.__aenter__ = AsyncMock(return_value=session)
+    context.__aexit__ = AsyncMock(return_value=False)
+    mock_kb_db.get_db.return_value = context
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await manager.update_kb(
+            mock_knowledge_base.kb_id, "test_kb", max_heading_depth=6
+        )
+    assert old_helper.kb.max_heading_depth == 4
+    assert manager.kb_insts[mock_knowledge_base.kb_id] is old_helper
+    old_helper.terminate.assert_not_awaited()
+    for depth in (0, 7, 2.5, True):
+        with pytest.raises(ValueError, match="max_heading_depth"):
+            await manager.update_kb(
+                mock_knowledge_base.kb_id, "test_kb", max_heading_depth=depth
+            )
+        with pytest.raises(ValueError, match="max_heading_depth"):
+            await manager.create_kb(
+                "bad", embedding_provider_id="test", max_heading_depth=depth
+            )
 
 
 @pytest.mark.asyncio

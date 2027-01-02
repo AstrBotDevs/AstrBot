@@ -200,6 +200,7 @@ class KBHelper:
         self.chunker = chunker
         self.init_error = None
         self._vec_db_lock = asyncio.Lock()
+        self._kb_settings_lock = asyncio.Lock()
 
         self.kb_dir = Path(self.kb_root_dir) / self.kb.kb_id
         self.kb_medias_dir = Path(self.kb_dir) / "medias" / self.kb.kb_id
@@ -425,6 +426,7 @@ class KBHelper:
                         effective_chunker = MarkdownChunker(
                             chunk_size=chunk_size,
                             chunk_overlap=chunk_overlap,
+                            max_heading_depth=self.kb.max_heading_depth,
                         )
                         logger.info(
                             f"Using MarkdownChunker for structured document "
@@ -719,10 +721,11 @@ class KBHelper:
         await self.refresh_document(doc_id)
 
     async def refresh_kb(self) -> None:
-        if self.kb:
-            kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
-            if kb:
-                self.kb = kb
+        async with self._kb_settings_lock:
+            if self.kb:
+                kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
+                if kb:
+                    self.kb = kb
 
     async def refresh_document(self, doc_id: str) -> None:
         """更新文档的元数据"""
