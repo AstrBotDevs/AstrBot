@@ -2,7 +2,7 @@ from collections.abc import AsyncGenerator
 
 from astrbot.core import logger
 from astrbot.core.message.components import Reply
-from astrbot.core.message.message_event_result import MessageEventResult
+from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.utils.quoted_message.chain_parser import ReplyChainParser
 
@@ -44,13 +44,16 @@ class ContentSafetyCheckStage(Stage):
         ok, info = self.strategy_selector.check("\n".join(texts))
         if not ok:
             if event.is_at_or_wake_command:
-                event.set_result(
-                    MessageEventResult().message(
+                await event.send(
+                    MessageChain().message(
                         "Your message or the model response contains inappropriate "
                         "content and has been blocked.",
                     ),
                 )
-                yield
+            if hasattr(event, "clear_result"):
+                event.clear_result()
             event.stop_event()
             logger.info(f"Content safety check failed: {info}")
             return
+        if False:
+            yield
