@@ -1,4 +1,4 @@
 import logging
 
-__version__ = "4.30.5"
+__version__ = "4.31.0-beta.1"
 logger = logging.getLogger("astrbot")
