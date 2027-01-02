@@ -421,12 +421,14 @@ const speechHintKeys = {
   openai_tts_api: 'openaiTtsHints',
   deepseek_tts_api: 'deepseekTtsHints',
   deepseek_stt_api: 'deepseekSttHints',
-  stepfun_tts_api: 'stepfunTtsHints'
+  stepfun_tts_api: 'stepfunTtsHints',
+  volcengine_seed_tts: 'volcengineSeedTtsHints'
 }
 
 const speechModelHintTypes = new Set([
   'openai_tts_api',
-  'stepfun_tts_api'
+  'stepfun_tts_api',
+  'volcengine_seed_tts'
 ])
 
 const legacyConfigSchema = computed(() => {

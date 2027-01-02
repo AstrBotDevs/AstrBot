@@ -46,6 +46,7 @@ In addition to chat models, you can add other model types under **Providers** in
 
 - **Decision**: Used for quick yes/no, multiple-choice, or rating decisions (configure under **Providers → Decision**).
 - **Speech Recognition and Synthesis (STT / TTS)**: Lets the bot understand voice messages or reply with speech (such as [DeepSeek STT](./deepseek-stt.md), [DeepSeek TTS](./deepseek-tts.md), Whisper, Gemini, FishAudio, DashScope, and StepFun).
+  - For Volcengine Seed TTS 3.0, select **火山引擎 Seed TTS 3.0** under **Text to Speech** and enter an API key and a 3.0 voice ID. Existing V1 configurations still use `volcengine_tts`.
 - **Embedding and Rerank**: Mainly used for Knowledge Base search; configure them in their respective tabs.
 
 Related guides: [Custom LLM Integration](./llm.md), [Configure Custom Model Parameters](../config/model-config.md), and [Model input images](./image-formats.md).
