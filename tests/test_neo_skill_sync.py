@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer.neo_skill_sync import NeoSkillSyncManager
+from astrbot.integrations.shipyard_neo.release_sync import SkillReleaseManager
 
 
 class _FakeSkills:
@@ -56,17 +56,17 @@ def test_sync_release_writes_skill_and_map(monkeypatch, tmp_path: Path):
         calls["sandbox_sync"] += 1
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.neo_skill_sync.SkillManager.set_skill_active",
+        "astrbot.integrations.shipyard_neo.release_sync.SkillManager.set_skill_active",
         _fake_set_skill_active,
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.neo_skill_sync.sync_skills_to_active_sandboxes",
+        "astrbot.integrations.shipyard_neo.release_sync.sync_skills_to_active_sandboxes",
         _fake_sync_sandboxes,
     )
 
     skills_root = tmp_path / "skills"
     map_path = skills_root / "neo_skill_map.json"
-    mgr = NeoSkillSyncManager(skills_root=str(skills_root), map_path=str(map_path))
+    mgr = SkillReleaseManager(skills_root=str(skills_root), map_path=str(map_path))
 
     result = asyncio.run(
         mgr.sync_release(_FakeClient(), release_id="sr-1", require_stable=True)
@@ -112,15 +112,15 @@ def test_sync_release_rejects_non_stable(monkeypatch, tmp_path: Path):
         return
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.neo_skill_sync.sync_skills_to_active_sandboxes",
+        "astrbot.integrations.shipyard_neo.release_sync.sync_skills_to_active_sandboxes",
         _fake_sync_sandboxes,
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.neo_skill_sync.SkillManager.set_skill_active",
+        "astrbot.integrations.shipyard_neo.release_sync.SkillManager.set_skill_active",
         lambda self, name, active: None,
     )
 
-    mgr = NeoSkillSyncManager(
+    mgr = SkillReleaseManager(
         skills_root=str(tmp_path / "skills"),
         map_path=str(tmp_path / "skills" / "neo_skill_map.json"),
     )

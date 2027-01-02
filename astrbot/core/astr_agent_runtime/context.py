@@ -9,6 +9,8 @@ from astrbot.core.agent.runtime import (
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.agent_chat import ActiveChat
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
+from astrbot.core.computer import Computer
+from astrbot.core.execution_services import ExecutionContext
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.context import Context
@@ -26,6 +28,8 @@ class AstrAgentContext:
     """Customized extra data."""
     permissions: AgentPermissions | None = None
     """Authorization captured for this input; independent of the session owner."""
+    execution: ExecutionContext | None = None
+    """Core authorization for this dispatch, including delegated tasks."""
     plugin_tools: ToolSet | None = None
     """Core-authorized plugin tools, separate from native runtime capabilities."""
     plugin_skills: list[SkillInfo] | None = None
@@ -38,6 +42,13 @@ class AstrAgentContext:
     """Whether runtime-managed tools may deliver messages to platforms."""
     _output_chat: ActiveChat | None = None
     """Core delivery policy collecting prepared tool output, retained across native handoffs."""
+
+    @property
+    def computer(self) -> Computer:
+        """Return a lazy view that rechecks this input's permissions on use."""
+        from .computer_access import computer_for_context
+
+        return computer_for_context(ContextWrapper(context=self))
 
     def __post_init__(self) -> None:
         """Resolve legacy SDK callers through the same authorization boundary."""

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
+
+from astrbot.core.computer.providers.shipyard_neo import ShipyardNeoBooter
 
 # ═══════════════════════════════════════════════════════════════
 # ShipyardNeoBooter.capabilities
@@ -16,7 +18,7 @@ class TestShipyardNeoBooterCapabilities:
     """Test capabilities property on ShipyardNeoBooter."""
 
     def _make_booter(self, sandbox_caps: list[str] | None = None):
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer.providers.shipyard_neo import (
             ShipyardNeoBooter,
         )
 
@@ -81,7 +83,7 @@ class TestApplySandboxToolsConditional:
         req = _make_req()
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {},
         ):
             fn(config, req, "session-1")
@@ -101,7 +103,7 @@ class TestApplySandboxToolsConditional:
         )
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -114,10 +116,14 @@ class TestApplySandboxToolsConditional:
         fn = _import_apply_sandbox_tools()
         config = _make_config("shipyard_neo")
         req = _make_req()
-        fake_booter = SimpleNamespace(capabilities=["python", "shell", "filesystem"])
+        fake_booter = Mock(
+            spec=ShipyardNeoBooter,
+            capabilities=["python", "shell", "filesystem"],
+            services=ShipyardNeoBooter.services,
+        )
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -134,10 +140,14 @@ class TestApplySandboxToolsConditional:
         fn = _import_apply_sandbox_tools()
         config = _make_config("shipyard_neo")
         req = _make_req()
-        fake_booter = SimpleNamespace(capabilities=["python"])
+        fake_booter = Mock(
+            spec=ShipyardNeoBooter,
+            capabilities=["python"],
+            services=ShipyardNeoBooter.services,
+        )
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -156,7 +166,7 @@ class TestResolveProfile:
     """Test smart profile selection logic."""
 
     def _make_booter(self, profile: str = ""):
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer.providers.shipyard_neo import (
             ShipyardNeoBooter,
         )
 
@@ -264,13 +274,13 @@ class TestBaseComputerBooter:
     """Verify base class defaults."""
 
     def test_capabilities_default_none(self):
-        from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+        from astrbot.core.computer.base import ComputerBooter
 
         booter = ComputerBooter()
         assert booter.capabilities is None
 
     def test_browser_default_none(self):
-        from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+        from astrbot.core.computer.base import ComputerBooter
 
         booter = ComputerBooter()
         assert booter.browser is None

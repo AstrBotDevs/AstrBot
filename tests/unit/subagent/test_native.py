@@ -189,32 +189,39 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
 
 
 @pytest.mark.asyncio
-async def test_native_runtime_owns_computer_initialization_and_shutdown(
+async def test_core_prepares_computers_independently_of_native_runtime(
     environment, monkeypatch
 ):
-    from astrbot.core.astr_agent_runtime import runtime as native_runtime
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     env = environment
     order = []
     setup = MagicMock(side_effect=lambda: order.append("setup"))
     monkeypatch.setitem(
         sys.modules,
-        "astrbot.core.astr_agent_runtime.computer.process_sandbox.windows_setup",
+        "astrbot.core.computer.process_sandbox.windows_setup",
         SimpleNamespace(initialize_windows_sandbox=setup),
     )
-    monkeypatch.setattr(native_runtime, "sys", SimpleNamespace(platform="win32"))
-    env.context.astrbot_config_mgr = SimpleNamespace(
-        confs={"default": {"provider_settings": {"computer_use_runtime": "local"}}}
+    monkeypatch.setattr(computer_client, "sys", SimpleNamespace(platform="win32"))
+    profiles = [{"provider_settings": {"computer_use_runtime": "sandbox"}}]
+    await computer_client.initialize_computers(profiles)
+    setup.assert_not_called()
+    profiles.append(
+        {
+            "agent": {"runtime": "worker"},
+            "provider_settings": {"computer_use_runtime": "local"},
+        }
     )
+    await computer_client.initialize_computers(profiles)
+    setup.assert_called_once_with()
     env.native._sessions[("main", "test")] = SimpleNamespace(
         close=AsyncMock(side_effect=lambda: order.append("session"))
     )
     shutdown = AsyncMock(side_effect=lambda: order.append("computer"))
     monkeypatch.setattr(computer_client, "shutdown_local_booter", shutdown)
-    await env.native.initialize()
     await env.native.close()
-    assert order == ["setup", "session", "computer"]
+    assert order == ["setup", "session"]
+    shutdown.assert_not_awaited()
 
 
 @pytest.mark.asyncio

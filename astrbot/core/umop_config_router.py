@@ -149,3 +149,6 @@ class UmopConfigRouter:
             },
         )
         self.umop_to_conf_id = dict(new_routing)
+        from astrbot.core.execution_services import refresh_execution_services
+
+        await refresh_execution_services()

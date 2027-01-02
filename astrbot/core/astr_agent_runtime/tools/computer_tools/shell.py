@@ -1,9 +1,7 @@
 import json
-import os
 import shlex
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from time import monotonic
 from typing import Any
 
@@ -11,21 +9,16 @@ from astrbot.api import FunctionTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import ToolExecResult
-from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
-from astrbot.core.astr_agent_runtime.computer.computer_client import (
-    get_booter,
-    get_local_booter,
-)
-from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
-
-from .fs import _read_allowed_roots, _write_allowed_roots
-from .util import (
+from astrbot.core.astr_agent_runtime.computer_access import (
     LOCAL_NETWORK_POLICY_NOTICE,
     check_local_execution_permission,
-    get_local_permission_policy,
+    computer_for_context,
     is_local_runtime,
-    workspace_root_for_context,
+)
+from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+from astrbot.core.computer.components.shell import ShellSessions
+from astrbot.core.computer.computer_client import (
+    get_local_booter,
 )
 
 
@@ -35,32 +28,6 @@ def _shell_failed(result: dict[str, Any]) -> bool:
         status not in {"terminated", "output_limited"}
         and result.get("exit_code") not in (None, 0)
     )
-
-
-def _quote_redirect_path(path: str, *, local_runtime: bool) -> str:
-    if local_runtime and os.name == "nt":
-        escaped_path = path.replace('"', '""')
-    else:
-        escaped_path = path.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped_path}"'
-
-
-def _build_background_output_path(*, local_runtime: bool) -> str:
-    file_name = f"astrbot_shell_stdout_{uuid.uuid4().hex[:8]}.log"
-    if local_runtime:
-        output_dir = Path(get_astrbot_system_tmp_path()) / "shell"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        return str((output_dir / file_name).resolve(strict=False))
-    return f"/tmp/{file_name}"
-
-
-def _redirect_background_stdout_command(
-    command: str,
-    *,
-    output_path: str,
-    local_runtime: bool,
-) -> str:
-    return f"({command}) > {_quote_redirect_path(output_path, local_runtime=local_runtime)} 2>&1"
 
 
 @dataclass
@@ -111,80 +78,20 @@ class ExecuteShellTool(FunctionTool):
         )
         if permission_error:
             return permission_error
-        sandboxed = bool(local_policy and local_policy.requires_sandbox)
-
-        sb = await get_booter(
-            context.context.context,
-            context.context.event.unified_msg_origin,
-        )
         try:
-            cwd: str | None = None
-            local_runtime = is_local_runtime(context)
-            if local_runtime:
-                current_workspace_root = await workspace_root_for_context(context)
-                current_workspace_root.mkdir(parents=True, exist_ok=True)
-                cwd = str(current_workspace_root)
-
-            env = dict(env or {})
-            if local_runtime:
-                if local_policy is None or not isinstance(
-                    sb.shell, LocalShellComponent
-                ):
-                    return (
-                        "Error executing command: local shell component is unavailable."
-                    )
-                permissions = get_agent_permissions(context)
-                creator_id = permissions.resource_owner
-                if not creator_id:
-                    return "Error executing command: sender identity is unavailable."
-                creator_is_admin = permissions.is_admin
-                sandbox_roots = {}
-                if local_policy and local_policy.filesystem_scope == "workspace":
-                    umo = context.context.event.unified_msg_origin
-                    sandbox_roots = {
-                        "readable_roots": _read_allowed_roots(
-                            umo,
-                            current_workspace_root,
-                            getattr(context.context, "plugin_skills", None),
-                        ),
-                        "writable_roots": _write_allowed_roots(
-                            umo,
-                            current_workspace_root,
-                            include_installed_skills=creator_is_admin,
-                        ),
-                    }
+            computer = computer_for_context(context)
+            if local_policy is not None or isinstance(self, LocalExecuteShellTool):
                 started_at = monotonic()
-                result = await sb.shell.exec_managed(
+                result = await computer.exec(
                     command,
-                    owner_id=context.context.event.unified_msg_origin,
-                    creator_id=creator_id,
-                    creator_is_admin=creator_is_admin,
-                    sandboxed=sandboxed,
-                    command_mode=local_policy.shell_command_mode,
-                    commands=local_policy.shell_commands,
-                    permission_check=lambda: (
-                        is_local_runtime(context)
-                        and get_local_permission_policy(context) == local_policy
-                        # The original event role does not reflect admin removal.
-                        and (
-                            not creator_is_admin
-                            or str(creator_id)
-                            in context.context.context.get_config(
-                                umo=context.context.event.unified_msg_origin
-                            ).get("admins_id", [])
-                        )
-                    ),
-                    allow_network=local_policy.allow_network,
-                    filesystem_scope=local_policy.filesystem_scope,
-                    cwd=cwd,
                     env=env,
-                    timeout=min(timeout or 300, 300) if sandboxed else timeout,
-                    yield_time_ms=0 if background else yield_time_ms,
-                    **sandbox_roots,
+                    timeout=timeout,
+                    background=background,
+                    yield_time_ms=yield_time_ms,
                 )
                 elapsed_seconds = monotonic() - started_at
-                network_restricted = bool(
-                    local_policy and not local_policy.allow_network
+                network_restricted = (
+                    local_policy is not None and not local_policy.allow_network
                 )
                 if result.get("session_closed") and result.get("status") in {
                     "completed",
@@ -209,18 +116,11 @@ class ExecuteShellTool(FunctionTool):
 
             stdout_file: str | None = None
             if effective_background:
-                stdout_file = _build_background_output_path(
-                    local_runtime=local_runtime,
-                )
-                command = _redirect_background_stdout_command(
-                    command,
-                    output_path=stdout_file,
-                    local_runtime=local_runtime,
-                )
+                stdout_file = f"/tmp/astrbot_shell_stdout_{uuid.uuid4().hex[:8]}.log"
+                command = f'({command}) > "{stdout_file}" 2>&1'
 
-            result = await sb.shell.exec(
+            result = await computer.exec(
                 command,
-                cwd=cwd,
                 background=effective_background,
                 env=env,
                 timeout=timeout or 300,
@@ -314,7 +214,7 @@ class LocalExecuteShellTool(ExecuteShellTool):
 
 @dataclass
 class ShellSessionTool(FunctionTool):
-    """Manage shell sessions created by the local shell execution tool."""
+    """Manage sessions created by the current shell."""
 
     name: str = "astrbot_shell_session"
     description: str = (
@@ -385,7 +285,7 @@ class ShellSessionTool(FunctionTool):
         yield_time_ms: int = 5_000,
         max_output_chars: int = 10_000,
     ) -> ToolExecResult:
-        """Perform an identity-scoped local shell session operation.
+        """Perform an identity-scoped shell session operation.
 
         Args:
             context: Current agent tool context.
@@ -403,24 +303,33 @@ class ShellSessionTool(FunctionTool):
             context,
             "Shell session management",
         )
-        if permission_error and action != "terminate":
+        host = is_local_runtime(context)
+        if permission_error and not (host and action == "terminate"):
             return permission_error
-        if not is_local_runtime(context) and action != "terminate":
-            return "Error managing shell session: only local runtime is supported."
 
         try:
-            sb = get_local_booter()
-            if not isinstance(sb.shell, LocalShellComponent):
-                return "Error managing shell session: local shell component is unavailable."
-
             owner_id = context.context.event.unified_msg_origin
-            permissions = get_agent_permissions(context)
+            execution = getattr(context.context, "execution", None)
+            if execution is not None:
+                _, permissions = execution._authorization(owner_id)
+                owner_id = execution.session_id
+                sessions = await execution.computer.sessions()
+            elif host:
+                permissions = get_agent_permissions(context)
+                sessions = get_local_booter().shell
+                if not isinstance(sessions, ShellSessions):
+                    return (
+                        "Error managing shell session: shell sessions are unavailable."
+                    )
+            else:
+                permissions = get_agent_permissions(context)
+                sessions = await computer_for_context(context).sandbox_sessions()
             requester_id = permissions.resource_owner
             if not requester_id:
                 return "Error managing shell session: sender identity is unavailable."
             requester_is_admin = permissions.is_admin
             if action == "list":
-                result = await sb.shell.list_sessions(
+                result = await sessions.list_sessions(
                     owner_id=owner_id,
                     requester_id=requester_id,
                     requester_is_admin=requester_is_admin,
@@ -447,14 +356,14 @@ class ShellSessionTool(FunctionTool):
                             raise ValueError(
                                 "`cursor` must be greater than or equal to 0."
                             )
-                        written = await sb.shell.write_session(
+                        written = await sessions.write_session(
                             owner_id=owner_id,
                             requester_id=requester_id,
                             requester_is_admin=requester_is_admin,
                             session_id=session_id,
                             chars=f"{chars}\n" if action == "write_line" else chars,
                         )
-                    result = await sb.shell.poll_session(
+                    result = await sessions.poll_session(
                         owner_id=owner_id,
                         requester_id=requester_id,
                         requester_is_admin=requester_is_admin,
@@ -466,7 +375,7 @@ class ShellSessionTool(FunctionTool):
                     if written is not None:
                         result["written_chars"] = written["written_chars"]
                 elif action == "interrupt":
-                    result = await sb.shell.interrupt_session(
+                    result = await sessions.interrupt_session(
                         owner_id=owner_id,
                         requester_id=requester_id,
                         requester_is_admin=requester_is_admin,
@@ -475,7 +384,7 @@ class ShellSessionTool(FunctionTool):
                         max_output_chars=max_output_chars,
                     )
                 elif action == "terminate":
-                    result = await sb.shell.terminate_session(
+                    result = await sessions.terminate_session(
                         owner_id=owner_id,
                         requester_id=requester_id,
                         requester_is_admin=requester_is_admin,

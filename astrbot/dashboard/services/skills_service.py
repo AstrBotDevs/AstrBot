@@ -11,14 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from astrbot.core import logger
-from astrbot.core.astr_agent_runtime.computer.computer_client import (
-    _discover_bay_credentials,
-    sync_skills_to_active_sandboxes,
-)
-from astrbot.core.astr_agent_runtime.computer.neo_skill_sync import NeoSkillSyncManager
+from astrbot.core.computer.providers.bay_credentials import _discover_bay_credentials
 from astrbot.core.resource_settings import update_setting
+from astrbot.core.skills.sandbox_sync import sync_skills_to_active_sandboxes
 from astrbot.core.skills.skill_manager import SkillManager
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.integrations.shipyard_neo.release_sync import SkillReleaseManager
 
 _SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SKILL_FILE_MAX_BYTES = 512 * 1024
@@ -869,7 +867,7 @@ class SkillsService:
             )
 
         async def _do(client):
-            sync_mgr = NeoSkillSyncManager()
+            sync_mgr = SkillReleaseManager()
             result = await sync_mgr.promote_with_optional_sync(
                 client,
                 candidate_id=candidate_id,
@@ -939,7 +937,7 @@ class SkillsService:
             )
 
         async def _do(client):
-            sync_mgr = NeoSkillSyncManager()
+            sync_mgr = SkillReleaseManager()
             result = await sync_mgr.sync_release(
                 client,
                 release_id=release_id,

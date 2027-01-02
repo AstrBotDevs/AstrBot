@@ -10,8 +10,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer import computer_client
-from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+from astrbot.core.computer import computer_client
+from astrbot.core.computer.base import ComputerBooter
+from astrbot.core.skills import sandbox_sync
 from tests.test_plugin_manager import resource_preferences as resource_preferences
 
 
@@ -45,6 +46,8 @@ class _FakeShell:
 
 
 class _FakeBooter:
+    capabilities = ("filesystem","shell","upload","skill_sync")
+
     def __init__(self, sync_payload_json: str):
         self.shell = _FakeShell(sync_payload_json)
         self.uploads: list[tuple[str, str]] = []
@@ -80,7 +83,7 @@ def test_sync_skills_keeps_builtin_skills_when_local_is_empty(
         captured["skills"] = skills
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.skills.sandbox_sync.get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
@@ -88,18 +91,18 @@ def test_sync_skills_keeps_builtin_skills_when_local_is_empty(
         lambda: str(plugins_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
+        "astrbot.core.skills.sandbox_sync.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.SkillManager.set_sandbox_skills_cache",
+        "astrbot.core.skills.sandbox_sync.SkillManager.set_sandbox_skills_cache",
         _fake_set_cache,
     )
 
     booter = _FakeBooter(
         '{"skills":[{"name":"python-sandbox","description":"ship","path":"skills/python-sandbox/SKILL.md"}]}'
     )
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    asyncio.run(sandbox_sync.sync_skills_to_sandbox(cast(ComputerBooter, booter)))
 
     assert booter.uploads == []
     assert any(cmd == "rm -f skills/skills.zip" for cmd in booter.shell.commands)
@@ -129,22 +132,22 @@ def test_sync_skills_uses_managed_strategy_instead_of_wiping_all(
         captured["skills"] = skills
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.skills.sandbox_sync.get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
+        "astrbot.core.skills.sandbox_sync.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.SkillManager.set_sandbox_skills_cache",
+        "astrbot.core.skills.sandbox_sync.SkillManager.set_sandbox_skills_cache",
         _fake_set_cache,
     )
 
     booter = _FakeBooter(
         '{"skills":[{"name":"custom-agent-skill","description":"","path":"skills/custom-agent-skill/SKILL.md"}]}'
     )
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    asyncio.run(sandbox_sync.sync_skills_to_sandbox(cast(ComputerBooter, booter)))
 
     assert len(booter.uploads) == 1
     assert booter.uploads[0][1] == "skills/skills.zip"
@@ -212,8 +215,8 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         '{"managed_skills":["old-managed-skill"]}', encoding="utf-8"
     )
 
-    monkeypatch.setattr(computer_client, "get_astrbot_skills_path", lambda: skills_root)
-    monkeypatch.setattr(computer_client, "get_astrbot_temp_path", lambda: temp_root)
+    monkeypatch.setattr(sandbox_sync, "get_astrbot_skills_path", lambda: skills_root)
+    monkeypatch.setattr(sandbox_sync, "get_astrbot_temp_path", lambda: temp_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_skills_path", lambda: skills_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_plugin_path", lambda: plugins_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_data_path", lambda: tmp_path)
@@ -251,7 +254,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     assert len(legacy_skills) == 4
     assert all(not skill.sandbox_exists for skill in legacy_skills if skill.plugin_id)
 
-    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    await sandbox_sync.sync_skills_to_sandbox(cast(ComputerBooter, booter))
 
     skills = manager.list_skills(runtime="sandbox", include_same_names=True)
     assert len(skills) == 5
@@ -305,7 +308,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
             )
 
     active_plugins[0].activated = False
-    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    await sandbox_sync.sync_skills_to_sandbox(cast(ComputerBooter, booter))
     selected = by_description["Alice skill"]
     assert not Path(selected.path).exists()
     assert all(Path(skill.path).exists() for skill in skills if skill != selected)
@@ -324,7 +327,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
 
     # A reconnect can revoke a Skill after the current turn was prepared.
     remote.skills = None
-    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    await sandbox_sync.sync_skills_to_sandbox(cast(ComputerBooter, booter))
     assert not script.exists()
     req = ProviderRequest(system_prompt="")
     await apply_skills(
@@ -354,7 +357,7 @@ def test_sync_skills_skips_inactive_plugin_provided_skills(
     plugin_skill_dir.joinpath("SKILL.md").write_text("# demo", encoding="utf-8")
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.skills.sandbox_sync.get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
@@ -362,7 +365,7 @@ def test_sync_skills_skips_inactive_plugin_provided_skills(
         lambda: str(plugins_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
+        "astrbot.core.skills.sandbox_sync.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
     monkeypatch.setattr(
@@ -378,14 +381,14 @@ def test_sync_skills_skips_inactive_plugin_provided_skills(
     )
 
     booter = _FakeBooter('{"skills":[]}')
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    asyncio.run(sandbox_sync.sync_skills_to_sandbox(cast(ComputerBooter, booter)))
 
     assert booter.uploads == []
     assert any(cmd == "rm -f skills/skills.zip" for cmd in booter.shell.commands)
 
 
 def test_build_scan_command_embedded_python_is_syntax_valid():
-    command = computer_client._build_scan_command()
+    command = sandbox_sync._build_scan_command()
     script = _extract_embedded_python(command)
 
     compile(script, "<scan_script>", "exec")

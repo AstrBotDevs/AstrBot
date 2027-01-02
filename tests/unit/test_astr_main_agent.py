@@ -19,6 +19,9 @@ from astrbot.core.agent.runners.base import AgentState
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import main_agent as ama
+from astrbot.core.astr_agent_runtime.computer_access import (
+    LOCAL_NETWORK_POLICY_NOTICE,
+)
 from astrbot.core.astr_agent_runtime.main_agent import builder as builder_build
 from astrbot.core.astr_agent_runtime.main_agent import (
     computer_use as computer_use_build,
@@ -31,10 +34,6 @@ from astrbot.core.astr_agent_runtime.main_agent import providers as providers_bu
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
 from astrbot.core.astr_agent_runtime.main_agent import runner as native_execution
 from astrbot.core.astr_agent_runtime.main_agent import web_search as web_search_build
-from astrbot.core.astr_agent_runtime.main_agent import workspace as workspace_build
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    LOCAL_NETWORK_POLICY_NOTICE,
-)
 from astrbot.core.config.agent_runner import resolve_context_compression_config
 from astrbot.core.conversation_mgr import Conversation
 from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
@@ -53,6 +52,7 @@ from astrbot.core.star.context import Context
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.workspace import resolver as workspace_build
 
 
 async def _apply_persona_capabilities(req, cfg, context, event):
@@ -1613,7 +1613,7 @@ class TestEnsurePersonaAndSkills:
         isolation_status,
     ):
         monkeypatch.setattr(
-            "astrbot.core.astr_agent_runtime.tools.computer_tools.util.get_process_sandbox_status",
+            "astrbot.core.astr_agent_runtime.computer_access.get_process_sandbox_status",
             lambda: {"status": isolation_status},
         )
         persona = {"name": "locked", "prompt": "No tools.", "tools": []}
@@ -3624,16 +3624,18 @@ async def test_feature_composition_preserves_tool_scope_and_instruction_order(
         "<skills_instructions>",
         "**selected-skill**",
         "</skills_instructions>",
-        "Workspace marker",
+        *(["Workspace marker"] if runtime == "local" else []),
         "Local computer tools are available"
         if runtime == "local"
         else "CUA Desktop Control"
         if booter == "cua"
-        else "Shipyard Neo File Path Rule",
+        else "Workspace paths",
     ]
     if runtime == "local":
         markers.append(f"Current workspace: `{workspace_root}`")
         assert LOCAL_NETWORK_POLICY_NOTICE not in req.system_prompt
+    else:
+        assert "Workspace marker" not in req.system_prompt
     markers.append(web_search_build.WEB_SEARCH_CITATION_PROMPT)
     positions = [req.system_prompt.index(marker) for marker in markers]
     assert positions == sorted(positions)

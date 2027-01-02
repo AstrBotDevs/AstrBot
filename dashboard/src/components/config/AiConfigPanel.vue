@@ -322,7 +322,6 @@ const localTabGroups = computed(() => {
       : [],
     capabilities: [
       'websearch',
-      'agent_computer_use',
       'subagents',
       'knowledgebase',
       'proactive_capability'
@@ -351,6 +350,9 @@ const thirdPartyRunnerGroup = computed(() => {
 });
 
 const commonGroups = computed(() => [
+  props.metadata?.agent_computer_use
+    ? { key: 'agent_computer_use', metadata: props.metadata.agent_computer_use }
+    : null,
   filterMetadataGroup(
     'ai',
     (itemKey) => !itemKey.startsWith('agent.config.'),

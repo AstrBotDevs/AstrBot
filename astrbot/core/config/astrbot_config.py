@@ -102,9 +102,9 @@ class AstrBotConfig(dict):
             and "computer_use_local_permissions" not in provider_settings
         ):
             # Preserve legacy execution grants when migrating to role policies.
-            permissions = copy.deepcopy(
-                default_provider_settings["computer_use_local_permissions"]
-            )
+            from .default import get_local_permission_defaults
+
+            permissions = get_local_permission_defaults()
             permissions["member"]["allow_execution"] = permissions["member"][
                 "filesystem_scope"
             ] != "none" and not provider_settings.get(
@@ -113,6 +113,32 @@ class AstrBotConfig(dict):
             permissions["admin"]["filesystem_scope"] = "host"
             provider_settings["computer_use_local_permissions"] = permissions
             config_migrated = True
+        if default_config is DEFAULT_CONFIG and isinstance(provider_settings, dict):
+            permissions = provider_settings.get("computer_use_local_permissions", {})
+            if isinstance(permissions, dict):
+                for role in ("admin", "member"):
+                    policy = permissions.setdefault(role, {})
+                    if not isinstance(policy, dict):
+                        continue
+                    if "workspace_access" not in policy:
+                        local = provider_settings.get("computer_use_runtime") == "local"
+                        enabled = local and policy.get(
+                            "filesystem_scope", "workspace"
+                        ) in ("host", "workspace")
+                        policy["workspace_access"] = "read_write" if enabled else "off"
+                        if enabled and role == "admin":
+                            policy.setdefault("allow_execution", True)
+                            policy.setdefault("allow_network", True)
+                        config_migrated = True
+                    if policy.get("workspace_access") != "read_write":
+                        for key in (
+                            "allow_execution",
+                            "allow_network",
+                            "allow_sandbox_execution",
+                        ):
+                            if policy.get(key):
+                                policy[key] = False
+                                config_migrated = True
         # 检查配置完整性，并插入
         has_new = self.check_config_integrity(default_config, conf, schema=schema)
         has_new |= config_migrated

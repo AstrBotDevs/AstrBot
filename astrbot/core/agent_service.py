@@ -37,6 +37,7 @@ from astrbot.core.agent.runtime import (
 from astrbot.core.agent_chat import ActiveChat, bind_chat_event
 from astrbot.core.agent_input import prepare_agent_input
 from astrbot.core.agent_output import deliver_agent_turn
+from astrbot.core.execution_services import ExecutionServices
 from astrbot.core.log import log_context
 from astrbot.core.message import components as Comp
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
@@ -275,6 +276,27 @@ class AgentService:
         """
         self.context = context
         self._runtimes = runtimes
+
+        def live_config(umo: str) -> dict:
+            manager = getattr(context, "astrbot_config_mgr", None)
+            if manager is not None and hasattr(manager, "get_live_conf"):
+                return manager.get_live_conf(umo)
+            return context.get_config(umo=umo) if context is not None else {}
+
+        async def initialize(provider):
+            from astrbot.core.skills.sandbox_sync import sync_skills_to_sandbox
+
+            await sync_skills_to_sandbox(provider)
+
+        self._execution = ExecutionServices(
+            live_config,
+            runtimes,
+            db=getattr(context, "_db", None),
+            initialize=initialize,
+        )
+        for name, runtime in runtimes.items():
+            if isinstance(runtime, AgentRuntime):
+                runtime.services = self._execution.for_runtime(name)
         self.subagents: SubAgentService | None = None
         self._opening = SessionLockManager()
         self._sessions: dict[AgentSessionRef, _SessionBinding] = {}
@@ -307,6 +329,7 @@ class AgentService:
         if not isinstance(runtime, AgentRuntime):
             raise TypeError("runtime must implement AgentRuntime")
         self._runtimes[name] = runtime
+        runtime.services = self._execution.for_runtime(name)
 
     async def open_session(
         self, *, runtime: str, options: dict | None = None
@@ -450,28 +473,29 @@ class AgentService:
                             raise asyncio.CancelledError
                         if not admitted:
                             return TurnResult(reason="skipped")
-                        if native:
-                            from astrbot.core.astr_agent_runtime.main_agent.chat import (
-                                run_native_chat,
-                            )
+                        async with self._execution.turn(turn, event.unified_msg_origin):
+                            if native:
+                                from astrbot.core.astr_agent_runtime.main_agent.chat import (
+                                    run_native_chat,
+                                )
 
-                            result = await run_native_chat(
-                                self.context,
-                                session,
-                                chat,
-                                subagents=self.subagents,
-                                use_event_content=use_event_content,
-                            )
-                        elif self.context is not None:
-                            from astrbot.core.astr_agent_runtime.hooks import (
-                                run_chat_with_hooks,
-                            )
+                                result = await run_native_chat(
+                                    self.context,
+                                    session,
+                                    chat,
+                                    subagents=self.subagents,
+                                    use_event_content=use_event_content,
+                                )
+                            elif self.context is not None:
+                                from astrbot.core.astr_agent_runtime.hooks import (
+                                    run_chat_with_hooks,
+                                )
 
-                            result = await run_chat_with_hooks(
-                                chat, self.context, self.subagents
-                            )
-                        else:
-                            result = await chat.execute()
+                                result = await run_chat_with_hooks(
+                                    chat, self.context, self.subagents
+                                )
+                            else:
+                                result = await chat.execute()
                     chat.publish_reply(result)
                     return result
                 finally:

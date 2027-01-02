@@ -8,12 +8,13 @@ from unittest.mock import ANY, AsyncMock
 import pytest
 
 from astrbot.core.agent.runtime import AgentPermissions, Principal, PrincipalType
-from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
+from astrbot.core.astr_agent_runtime import computer_access as computer_util
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
     ExecuteShellTool,
     LocalExecuteShellTool,
     ShellSessionTool,
 )
+from astrbot.core.computer.providers.local import LocalBooter, LocalShellComponent
 from astrbot.core.config.default import DEFAULT_SHELL_BLOCKLIST
 from astrbot.core.provider import func_tool_manager as ftm
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
@@ -93,7 +94,8 @@ async def test_local_execute_shell_manages_running_and_closed_results(
         shell as shell_tools,
     )
 
-    shell = LocalShellComponent()
+    booter = LocalBooter()
+    shell = booter.shell
     shell.exec_managed = AsyncMock(
         return_value={
             "session_id": "sh_test",
@@ -104,15 +106,10 @@ async def test_local_execute_shell_manages_running_and_closed_results(
         }
     )
 
-    class FakeBooter:
-        pass
-
-    booter = FakeBooter()
-    booter.shell = shell
-
     class FakeConfig:
         def get_config(self, umo):
             return {
+                "admins_id": ["admin-user"],
                 "provider_settings": {
                     "computer_use_runtime": "local",
                     "computer_use_local_permissions": {
@@ -139,9 +136,9 @@ async def test_local_execute_shell_manages_running_and_closed_results(
     async def fake_get_booter(context, session_id):
         return booter
 
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     monkeypatch.setattr(
-        shell_tools,
+        computer_util,
         "workspace_root_for_context",
         AsyncMock(return_value=tmp_path),
     )
@@ -220,19 +217,10 @@ async def test_local_shell_tools_fail_closed_without_sender_identity(
     monkeypatch,
     tmp_path,
 ):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
-
-    shell = LocalShellComponent()
+    booter = LocalBooter()
+    shell = booter.shell
     shell.exec_managed = AsyncMock()
     shell.list_sessions = AsyncMock()
-
-    class FakeBooter:
-        pass
-
-    booter = FakeBooter()
-    booter.shell = shell
 
     class FakeConfig:
         def get_config(self, umo):
@@ -256,9 +244,9 @@ async def test_local_shell_tools_fail_closed_without_sender_identity(
     async def fake_get_booter(context, session_id):
         return booter
 
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     monkeypatch.setattr(
-        shell_tools,
+        computer_util,
         "workspace_root_for_context",
         AsyncMock(return_value=tmp_path),
     )
@@ -288,14 +276,8 @@ async def test_local_member_shell_uses_sandbox_backend(
     monkeypatch,
     tmp_path,
 ):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        util as computer_util,
-    )
-
-    shell = LocalShellComponent()
+    booter = LocalBooter()
+    shell = booter.shell
     shell.exec_managed = AsyncMock(
         return_value={
             "session_id": "sh_test",
@@ -305,7 +287,6 @@ async def test_local_member_shell_uses_sandbox_backend(
             "exit_code": None,
         }
     )
-    booter = type("FakeBooter", (), {"shell": shell})()
 
     class FakeConfig:
         def get_config(self, umo):
@@ -341,9 +322,9 @@ async def test_local_member_shell_uses_sandbox_backend(
     monkeypatch.setattr(
         computer_util, "get_process_sandbox_status", lambda: {"status": "detected"}
     )
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     monkeypatch.setattr(
-        shell_tools,
+        computer_util,
         "workspace_root_for_context",
         AsyncMock(return_value=tmp_path),
     )
@@ -377,9 +358,6 @@ async def test_local_member_shell_uses_sandbox_backend(
 
 @pytest.mark.asyncio
 async def test_local_member_shell_is_denied_without_supported_sandbox(monkeypatch):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        util as computer_util,
-    )
 
     class FakeConfig:
         def get_config(self, umo):
@@ -420,7 +398,7 @@ async def test_local_member_shell_is_denied_without_supported_sandbox(monkeypatc
     assert "Shell execution was blocked" in result
     assert "1. Keep the configured restrictions:" in result
     assert "2. Allow execution without Local isolation:" in result
-    assert "Local Permission Policies" in result
+    assert "Workspace and execution permissions" in result
     assert "Do not bypass" not in result
 
 
@@ -468,16 +446,11 @@ async def test_shell_session_tool_lists_sessions_for_current_owner(monkeypatch):
         shell as shell_tools,
     )
 
-    shell = LocalShellComponent()
+    booter = LocalBooter()
+    shell = booter.shell
     shell.list_sessions = AsyncMock(
         return_value={"sessions": [{"session_id": "sh_test", "status": "running"}]}
     )
-
-    class FakeBooter:
-        pass
-
-    booter = FakeBooter()
-    booter.shell = shell
 
     class FakeConfig:
         def get_config(self, umo):
@@ -533,7 +506,8 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
         shell as shell_tools,
     )
 
-    shell = LocalShellComponent()
+    booter = LocalBooter()
+    shell = booter.shell
     operation = AsyncMock(return_value={"session_id": "sh_test", "status": "running"})
     setattr(shell, f"{component_action}_session", operation)
     if component_action == "write":
@@ -543,12 +517,6 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
         shell.poll_session = AsyncMock(
             return_value={"session_id": "sh_test", "stdout": "reply", "status": "running"}
         )
-
-    class FakeBooter:
-        pass
-
-    booter = FakeBooter()
-    booter.shell = shell
 
     class FakeConfig:
         def get_config(self, umo):
@@ -631,6 +599,27 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
         operation.assert_not_awaited()
 
 
+@pytest.fixture
+def sandbox_shell_context():
+    settings = {
+        "computer_use_runtime": "sandbox",
+        "computer_use_local_permissions": {
+            "admin": {
+                "workspace_access": "read_write",
+                "allow_sandbox_execution": True,
+            }
+        },
+    }
+    return SimpleNamespace(
+        context=SimpleNamespace(
+            context=SimpleNamespace(
+                get_config=lambda umo: {"provider_settings": settings}
+            ),
+            event=SimpleNamespace(unified_msg_origin="umo", role="admin"),
+        )
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("command", "background"),
@@ -649,11 +638,8 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
     ],
 )
 async def test_execute_shell_handles_detached_background_commands(
-    monkeypatch, command, background
+    monkeypatch, command, background, sandbox_shell_context
 ):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
 
     calls = []
 
@@ -665,43 +651,27 @@ async def test_execute_shell_handles_detached_background_commands(
             return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
 
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
 
     call_kwargs = {"command": command}
     if background is not None:
         call_kwargs["background"] = background
-    result = await ExecuteShellTool().call(FakeWrapper(), **call_kwargs)
+    result = await ExecuteShellTool().call(sandbox_shell_context, **call_kwargs)
 
     assert json.loads(result)["success"] is True
     assert calls == [{"command": command, "background": False}]
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
-
+async def test_execute_shell_uses_fresh_default_env_per_call(
+    monkeypatch, sandbox_shell_context
+):
     calls = []
 
     class FakeShell:
@@ -713,31 +683,17 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
             return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
 
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     tool = ExecuteShellTool()
 
-    await tool.call(FakeWrapper(), command="first")
-    await tool.call(FakeWrapper(), command="second")
+    await tool.call(sandbox_shell_context, command="first")
+    await tool.call(sandbox_shell_context, command="second")
 
     assert calls[0] is not calls[1]
     assert calls[0]["MUTATED_BY_FAKE_SHELL"] == "first"
@@ -745,11 +701,9 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
-
+async def test_execute_shell_copies_user_env_before_execution(
+    monkeypatch, sandbox_shell_context
+):
     calls = []
 
     class FakeShell:
@@ -761,30 +715,18 @@ async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
             return {"success": True, "stdout": "", "stderr": "", "exit_code": 0}
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
 
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     original_env = {"FOO": "bar"}
 
-    await ExecuteShellTool().call(FakeWrapper(), command="first", env=original_env)
+    await ExecuteShellTool().call(
+        sandbox_shell_context, command="first", env=original_env
+    )
 
     assert original_env == {"FOO": "bar"}
     assert calls == [{"FOO": "bar", "MUTATED_BY_FAKE_SHELL": "first"}]
@@ -811,11 +753,9 @@ def test_is_self_detached_command_handles_quotes_and_comments(command, expected)
 
 
 @pytest.mark.asyncio
-async def test_execute_shell_reports_blank_exception_type(monkeypatch):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        shell as shell_tools,
-    )
-
+async def test_execute_shell_reports_blank_exception_type(
+    monkeypatch, sandbox_shell_context
+):
     class BlankError(Exception):
         def __str__(self):
             return ""
@@ -827,29 +767,15 @@ async def test_execute_shell_reports_blank_exception_type(monkeypatch):
             raise BlankError()
 
     class FakeBooter:
+        capabilities = ("shell",)
         shell = FakeShell()
-
-    class FakeConfig:
-        def get_config(self, umo):
-            return {"provider_settings": {"computer_use_runtime": "sandbox"}}
-
-    class FakeEvent:
-        unified_msg_origin = "umo"
-        role = "admin"
-
-    class FakeAstrContext:
-        context = FakeConfig()
-        event = FakeEvent()
-
-    class FakeWrapper:
-        context = FakeAstrContext()
 
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
-    monkeypatch.setattr(shell_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
 
-    result = await ExecuteShellTool().call(FakeWrapper(), command="firefox")
+    result = await ExecuteShellTool().call(sandbox_shell_context, command="firefox")
 
     assert result == "Error executing command: BlankError"
 

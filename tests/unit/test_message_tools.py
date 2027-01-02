@@ -452,7 +452,7 @@ async def test_non_admin_can_send_workspace_file(tmp_path, monkeypatch, scope):
     workspace_file.parent.mkdir(parents=True)
     workspace_file.write_text("result", encoding="utf-8")
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.util.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspace_root),
     )
 
@@ -516,6 +516,7 @@ async def test_send_message_downloads_windows_sandbox_file_with_original_name(
             file.write("report")
 
     booter = SimpleNamespace(
+        capabilities=("download", "filesystem"),
         shell=SimpleNamespace(exec=AsyncMock(side_effect=_exec)),
         download_file=AsyncMock(side_effect=_download_file),
     )
@@ -562,6 +563,7 @@ async def test_send_message_downloads_trailing_slash_sandbox_file_with_basename(
             file.write("export")
 
     booter = SimpleNamespace(
+        capabilities=("download", "filesystem"),
         shell=SimpleNamespace(exec=AsyncMock(side_effect=_exec)),
         download_file=AsyncMock(side_effect=_download_file),
     )

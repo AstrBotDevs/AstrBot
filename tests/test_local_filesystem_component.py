@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import locale
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer import process_sandbox
-from astrbot.core.astr_agent_runtime.computer.booters import local as local_booter
-from astrbot.core.astr_agent_runtime.computer.booters.local import (
+from astrbot.core.computer import host_files, process_sandbox
+from astrbot.core.computer.providers import local as local_booter
+from astrbot.core.computer.host_files import (
     LocalFileSystemComponent,
 )
 
@@ -23,9 +24,9 @@ def test_local_file_system_component_prefers_utf8_before_windows_locale(
     tmp_path: Path,
 ):
     _allow_tmp_root(monkeypatch, tmp_path)
-    monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
+    monkeypatch.setattr(host_files.os, "name", "nt", raising=False)
     monkeypatch.setattr(
-        local_booter.locale,
+        locale,
         "getpreferredencoding",
         lambda _do_setlocale=False: "cp936",
     )
@@ -45,9 +46,9 @@ def test_local_file_system_component_falls_back_to_gbk_on_windows(
     tmp_path: Path,
 ):
     _allow_tmp_root(monkeypatch, tmp_path)
-    monkeypatch.setattr(local_booter.os, "name", "nt", raising=False)
+    monkeypatch.setattr(host_files.os, "name", "nt", raising=False)
     monkeypatch.setattr(
-        local_booter.locale,
+        locale,
         "getpreferredencoding",
         lambda _do_setlocale=False: "cp1252",
     )
@@ -75,12 +76,12 @@ def test_local_file_system_component_searches_with_rg_glob_and_context(monkeypat
         )
 
     monkeypatch.setattr(
-        local_booter.shutil,
+        host_files.shutil,
         "which",
         lambda _executable: r"C:\tools\rg.exe",
     )
-    monkeypatch.setattr(local_booter.sys, "version_info", (3, 14))
-    monkeypatch.setattr(local_booter.subprocess, "run", fake_run)
+    monkeypatch.setattr(host_files.sys, "version_info", (3, 14))
+    monkeypatch.setattr(host_files.subprocess, "run", fake_run)
 
     result = asyncio.run(
         LocalFileSystemComponent().search_files(
@@ -119,10 +120,10 @@ def test_local_file_system_component_searches_with_rg_glob_and_context(monkeypat
 
 
 def test_local_file_system_component_treats_rg_no_match_as_success(monkeypatch):
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _executable: "/bin/rg")
-    monkeypatch.setattr(local_booter.sys, "version_info", (3, 14))
+    monkeypatch.setattr(host_files.shutil, "which", lambda _executable: "/bin/rg")
+    monkeypatch.setattr(host_files.sys, "version_info", (3, 14))
     monkeypatch.setattr(
-        local_booter.subprocess,
+        host_files.subprocess,
         "run",
         lambda command, **_kwargs: subprocess.CompletedProcess(
             command,
@@ -141,10 +142,10 @@ def test_local_file_system_component_truncates_rg_long_lines_after_search(
     monkeypatch,
 ):
     long_line = b"result.py:1:" + (b"x" * 1200) + b"\n"
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _executable: "/bin/rg")
-    monkeypatch.setattr(local_booter.sys, "version_info", (3, 14))
+    monkeypatch.setattr(host_files.shutil, "which", lambda _executable: "/bin/rg")
+    monkeypatch.setattr(host_files.sys, "version_info", (3, 14))
     monkeypatch.setattr(
-        local_booter.subprocess,
+        host_files.subprocess,
         "run",
         lambda command, **_kwargs: subprocess.CompletedProcess(
             command,
@@ -163,10 +164,10 @@ def test_local_file_system_component_truncates_rg_long_lines_after_search(
 def test_local_file_system_component_requires_rg_on_python_314(monkeypatch):
     calls = []
 
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _executable: None)
-    monkeypatch.setattr(local_booter.sys, "version_info", (3, 14))
+    monkeypatch.setattr(host_files.shutil, "which", lambda _executable: None)
+    monkeypatch.setattr(host_files.sys, "version_info", (3, 14))
     monkeypatch.setattr(
-        local_booter.subprocess,
+        host_files.subprocess,
         "run",
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
@@ -191,10 +192,10 @@ def test_local_file_system_component_preserves_python_ripgrep_before_314(monkeyp
         calls.append(kwargs)
         return ["技能内容\n"]
 
-    monkeypatch.setattr(local_booter.sys, "version_info", (3, 13))
-    monkeypatch.setattr(local_booter, "search", fake_search)
+    monkeypatch.setattr(host_files.sys, "version_info", (3, 13))
+    monkeypatch.setattr(host_files, "search", fake_search)
     monkeypatch.setattr(
-        local_booter.subprocess,
+        host_files.subprocess,
         "run",
         lambda *_args, **_kwargs: pytest.fail("subprocess should not be used"),
     )
@@ -250,15 +251,15 @@ def test_local_file_system_component_runs_restricted_search_in_read_only_sandbox
                 stderr=b"",
             )
 
-    monkeypatch.setattr(local_booter.sys, "version_info", (3, 13))
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _name: "/usr/bin/rg")
+    monkeypatch.setattr(host_files.sys, "version_info", (3, 13))
+    monkeypatch.setattr(host_files.shutil, "which", lambda _name: "/usr/bin/rg")
     monkeypatch.setattr(
-        local_booter,
+        host_files,
         "create_process_sandbox",
         lambda: FakeSandbox(),
     )
     monkeypatch.setattr(
-        local_booter,
+        host_files,
         "search",
         lambda **_kwargs: pytest.fail(
             "Restricted search must not use host python-ripgrep."
@@ -275,14 +276,14 @@ def test_local_file_system_component_runs_restricted_search_in_read_only_sandbox
     )
 
     site_packages = str(
-        Path(local_booter.python_ripgrep.__file__).resolve().parent.parent
+        Path(host_files.python_ripgrep.__file__).resolve().parent.parent
     )
     expected_search_command = [
-        local_booter.sys.executable,
+        host_files.sys.executable,
         "-I",
         "-S",
         "-c",
-        local_booter._SANDBOXED_PYTHON_RIPGREP,
+        host_files._SANDBOXED_PYTHON_RIPGREP,
         site_packages,
         "needle",
         str(tmp_path / "target.txt"),
@@ -307,9 +308,9 @@ def test_local_file_system_component_handles_search_timeout(monkeypatch):
     def fake_run(command, **kwargs):
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
-    monkeypatch.setattr(local_booter.shutil, "which", lambda _executable: "/bin/rg")
-    monkeypatch.setattr(local_booter.sys, "version_info", (3, 14))
-    monkeypatch.setattr(local_booter.subprocess, "run", fake_run)
+    monkeypatch.setattr(host_files.shutil, "which", lambda _executable: "/bin/rg")
+    monkeypatch.setattr(host_files.sys, "version_info", (3, 14))
+    monkeypatch.setattr(host_files.subprocess, "run", fake_run)
 
     result = asyncio.run(LocalFileSystemComponent().search_files("needle"))
 

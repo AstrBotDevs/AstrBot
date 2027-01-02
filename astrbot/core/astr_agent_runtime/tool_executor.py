@@ -4,7 +4,7 @@ import typing as T
 import uuid
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from copy import copy
 from urllib.parse import urlsplit
 
@@ -21,20 +21,8 @@ from astrbot.core.agent.tool_executor import BaseFunctionToolExecutor
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-    CuaKeyboardTypeTool,
-    CuaMouseClickTool,
-    CuaScreenshotTool,
-    ExecuteShellTool,
-    FileDownloadTool,
-    FileEditTool,
-    FileReadTool,
-    FileUploadTool,
-    FileWriteTool,
-    GrepTool,
-    LocalExecuteShellTool,
-    LocalPythonTool,
-    PythonTool,
     ShellSessionTool,
+    build_computer_tools,
 )
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.message.components import Image
@@ -268,12 +256,13 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
 
             async def _run_in_background() -> None:
                 try:
-                    await cls._execute_background(
-                        tool=tool,
-                        run_context=run_context,
-                        task_id=task_id,
-                        **tool_args,
-                    )
+                    async with cls._background_context(run_context):
+                        await cls._execute_background(
+                            tool=tool,
+                            run_context=run_context,
+                            task_id=task_id,
+                            **tool_args,
+                        )
                 except Exception as e:  # noqa: BLE001
                     logger.error(
                         f"Background task {task_id} failed: {e!s}",
@@ -297,62 +286,39 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                     yield r
             return
 
-    @classmethod
+    @staticmethod
+    @asynccontextmanager
+    async def _background_context(run_context):
+        agent = run_context.context
+        parent = getattr(agent, "execution", None)
+        if parent is None:
+            yield
+            return
+        grant = parent._grant
+        services = agent.context.agent._execution
+        stop = active_event_registry.get_background_stop_signal(agent.event)
+        async with services.dispatch(
+            grant.runtime,
+            grant.umo,
+            grant.permissions,
+            active=lambda: grant.owner_active() and not stop.is_set(),
+            skills=grant.skills,
+        ) as source:
+            async with services.for_runtime(grant.runtime).open_context(source) as ctx:
+                run_context.context = copy(agent)
+                run_context.context.execution = ctx
+                yield
+
+    @staticmethod
     def _get_runtime_computer_tools(
-        cls,
         runtime: str,
         booter: str | None = None,
+        *,
+        session_id: str | None = None,
     ) -> dict[str, FunctionTool]:
-        booter = "" if booter is None else str(booter).lower()
-        if runtime == "sandbox":
-            shell_tool = ExecuteShellTool()
-            python_tool = PythonTool()
-            upload_tool = FileUploadTool()
-            download_tool = FileDownloadTool()
-            read_tool = FileReadTool()
-            write_tool = FileWriteTool()
-            edit_tool = FileEditTool()
-            grep_tool = GrepTool()
-            tools = {
-                shell_tool.name: shell_tool,
-                python_tool.name: python_tool,
-                upload_tool.name: upload_tool,
-                download_tool.name: download_tool,
-                read_tool.name: read_tool,
-                write_tool.name: write_tool,
-                edit_tool.name: edit_tool,
-                grep_tool.name: grep_tool,
-            }
-            if booter == "cua":
-                screenshot_tool = CuaScreenshotTool()
-                mouse_click_tool = CuaMouseClickTool()
-                keyboard_type_tool = CuaKeyboardTypeTool()
-                tools.update(
-                    {
-                        screenshot_tool.name: screenshot_tool,
-                        mouse_click_tool.name: mouse_click_tool,
-                        keyboard_type_tool.name: keyboard_type_tool,
-                    }
-                )
-            return tools
-        if runtime == "local":
-            shell_tool = LocalExecuteShellTool()
-            shell_session_tool = ShellSessionTool()
-            python_tool = LocalPythonTool()
-            read_tool = FileReadTool()
-            write_tool = FileWriteTool()
-            edit_tool = FileEditTool()
-            grep_tool = GrepTool()
-            return {
-                shell_tool.name: shell_tool,
-                shell_session_tool.name: shell_session_tool,
-                python_tool.name: python_tool,
-                read_tool.name: read_tool,
-                write_tool.name: write_tool,
-                edit_tool.name: edit_tool,
-                grep_tool.name: grep_tool,
-            }
-        return {}
+        return build_computer_tools(
+            runtime, booter, session_id=session_id, for_handoff=True
+        )
 
     @classmethod
     def _build_handoff_toolset(
@@ -384,9 +350,13 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
             if hasattr(ctx, "get_llm_tool_manager")
             else llm_tools
         )
-        runtime_computer_tools = cls._get_runtime_computer_tools(
+        runtime_computer_tools = build_computer_tools(
             runtime,
-            provider_settings.get("sandbox", {}).get("booter"),
+            for_handoff=True,
+            settings=provider_settings,
+            role=get_agent_permissions(run_context).role,
+            booter=provider_settings.get("sandbox", {}).get("booter"),
+            session_id=event.unified_msg_origin,
         )
 
         # Keep persona semantics aligned with the main agent: tools=None means
@@ -481,6 +451,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 permissions=getattr(run_context.context, "permissions", None),
                 send_to_user=getattr(run_context.context, "send_to_user", True),
                 _output_chat=getattr(run_context.context, "_output_chat", None),
+                execution=getattr(run_context.context, "execution", None),
             ),
         )
         yield mcp.types.CallToolResult(
@@ -511,12 +482,13 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
 
         async def _run_handoff_in_background() -> None:
             try:
-                await cls._do_handoff_background(
-                    tool=tool,
-                    run_context=run_context,
-                    task_id=task_id,
-                    **tool_args,
-                )
+                async with cls._background_context(run_context):
+                    await cls._do_handoff_background(
+                        tool=tool,
+                        run_context=run_context,
+                        task_id=task_id,
+                        **tool_args,
+                    )
             except Exception as e:  # noqa: BLE001
                 logger.error(
                     f"Background handoff {task_id} ({tool.name}) failed: {e!s}",

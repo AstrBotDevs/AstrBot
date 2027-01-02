@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills import (
+from astrbot.core.computer.providers.shipyard_neo import ShipyardNeoBooter
+from astrbot.integrations.shipyard_neo.tools import (
     PromoteSkillCandidateTool,
 )
 
@@ -33,26 +35,20 @@ class _FakeClient:
         self.skills = _FakeSkills()
 
 
-class _FakeBooter:
-    def __init__(self):
-        self.bay_client = _FakeClient()
-        self.sandbox = object()
-
-
 def test_promote_stable_sync_failure_auto_rolls_back(monkeypatch):
     async def _fake_get_booter(_ctx, _session_id):
-        return _FakeBooter()
+        return Mock(spec=ShipyardNeoBooter, bay_client=_FakeClient(), sandbox=Mock())
 
     async def _fake_sync_release(self, client, **kwargs):
         _ = self, client, kwargs
         raise ValueError("sync failed")
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills.get_booter",
+        "astrbot.core.astr_agent_runtime.computer_access.get_booter",
         _fake_get_booter,
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills.NeoSkillSyncManager.sync_release",
+        "astrbot.integrations.shipyard_neo.tools.SkillReleaseManager.sync_release",
         _fake_sync_release,
     )
 
@@ -65,6 +61,7 @@ def test_promote_stable_sync_failure_auto_rolls_back(monkeypatch):
         context=SimpleNamespace(
             get_config=lambda umo: {  # noqa: ARG005
                 "provider_settings": {
+                    "computer_use_runtime": "sandbox",
                     "computer_use_require_admin": True,
                 }
             }

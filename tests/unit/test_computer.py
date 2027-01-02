@@ -7,12 +7,14 @@ filesystem operations, Python execution, shell execution, and security restricti
 import os
 import shlex
 import sys
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
-from astrbot.core.astr_agent_runtime.computer.booters.local import (
+from astrbot.core.astr_agent_runtime import computer_access
+from astrbot.core.computer.base import ComputerBooter
+from astrbot.core.computer.providers.local import (
     LocalBooter,
     LocalFileSystemComponent,
     LocalPythonComponent,
@@ -163,7 +165,7 @@ class TestLocalShellComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -258,7 +260,7 @@ class TestLocalFileSystemComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -276,7 +278,7 @@ class TestLocalFileSystemComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -292,7 +294,7 @@ class TestLocalFileSystemComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -309,7 +311,7 @@ class TestLocalFileSystemComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -327,7 +329,7 @@ class TestLocalFileSystemComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -346,7 +348,7 @@ class TestLocalFileSystemComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -368,7 +370,7 @@ class TestLocalFileSystemComponent:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.local.get_astrbot_root",
+                "astrbot.core.computer.providers.local.get_astrbot_root",
                 return_value=str(tmp_path),
             ),
         ):
@@ -383,7 +385,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_shell_unwraps_bay_exec_response(self):
         """Bay exec responses keep shell output under the data field."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardShellWrapper,
         )
 
@@ -416,7 +418,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_shell_keeps_flat_exec_response_compatible(self):
         """Flat shell responses remain compatible with ShipyardShellWrapper."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardShellWrapper,
         )
 
@@ -450,7 +452,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_shell_maps_nonzero_return_code(self):
         """A non-zero Bay return_code is exposed as exit_code and failure."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardShellWrapper,
         )
 
@@ -478,7 +480,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_shell_failure_without_success_field(self):
         """A nonzero return code without `success` is reported as a failure."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardShellWrapper,
         )
 
@@ -495,7 +497,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_shell_keeps_envelope_error(self):
         """A nested `data.error = None` must not hide the envelope error."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardShellWrapper,
         )
 
@@ -523,7 +525,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_file_tools_unwrap_bay_exec_response(self):
         """Bay file responses keep their payload under the data field too."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardFileSystemWrapper,
         )
 
@@ -587,7 +589,7 @@ class TestShipyardBooter:
         self, method, kwargs, inner
     ):
         """Every fs wrapper flattens the envelope, not only read_file/list_dir."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardFileSystemWrapper,
         )
 
@@ -608,7 +610,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_shell_envelope_failure_wins_over_data_success(self):
         """A failed request is not reported as a success by data.success."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardShellWrapper,
         )
 
@@ -635,7 +637,7 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_shell_envelope_failure_without_data(self):
         """A request-level failure carrying no `data` is still a failure."""
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardShellWrapper,
         )
 
@@ -658,8 +660,8 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_booter_init(self):
         """Test ShipyardBooter initialization."""
-        with patch("astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient"):
-            from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        with patch("astrbot.core.computer.providers.shipyard.ShipyardClient"):
+            from astrbot.core.computer.providers.shipyard import (
                 ShipyardBooter,
             )
 
@@ -685,10 +687,10 @@ class TestShipyardBooter:
         mock_client.create_ship = AsyncMock(return_value=mock_ship)
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient",
+            "astrbot.core.computer.providers.shipyard.ShipyardClient",
             return_value=mock_client,
         ):
-            from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+            from astrbot.core.computer.providers.shipyard import (
                 ShipyardBooter,
             )
 
@@ -709,10 +711,10 @@ class TestShipyardBooter:
         mock_client.get_ship = AsyncMock(return_value={"status": 1})
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient",
+            "astrbot.core.computer.providers.shipyard.ShipyardClient",
             return_value=mock_client,
         ):
-            from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+            from astrbot.core.computer.providers.shipyard import (
                 ShipyardBooter,
             )
 
@@ -736,10 +738,10 @@ class TestShipyardBooter:
         mock_client.get_ship = AsyncMock(return_value={"status": 0})
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient",
+            "astrbot.core.computer.providers.shipyard.ShipyardClient",
             return_value=mock_client,
         ):
-            from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+            from astrbot.core.computer.providers.shipyard import (
                 ShipyardBooter,
             )
 
@@ -761,7 +763,7 @@ class TestComputerClient:
     @pytest.mark.parametrize("runtime", [None, "none", "local"])
     async def test_get_booter_requires_explicit_runtime(self, runtime):
         """An omitted runtime must not start or reuse a computer environment."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.computer import computer_client
 
         provider_settings = {} if runtime is None else {"computer_use_runtime": runtime}
         context = MagicMock()
@@ -781,7 +783,7 @@ class TestComputerClient:
 
     def test_get_local_booter(self):
         """Test get_local_booter returns singleton LocalBooter."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.computer import computer_client
 
         # Clear the global booter to test singleton
         computer_client.local_booter = None
@@ -798,7 +800,7 @@ class TestComputerClient:
     @pytest.mark.asyncio
     async def test_shutdown_local_booter_clears_singleton(self):
         """Test local managed resources are released during lifecycle shutdown."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.computer import computer_client
 
         booter = MagicMock(spec=LocalBooter)
         booter.shutdown = AsyncMock()
@@ -812,7 +814,7 @@ class TestComputerClient:
     @pytest.mark.asyncio
     async def test_get_booter_unknown_type(self):
         """Test get_booter with unknown booter type raises ValueError."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.computer import computer_client
 
         computer_client.session_booter.clear()
 
@@ -835,8 +837,8 @@ class TestComputerClient:
     @pytest.mark.asyncio
     async def test_get_booter_reuses_existing(self):
         """Test get_booter reuses existing booter for same session."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer import computer_client
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardBooter,
         )
 
@@ -865,15 +867,15 @@ class TestComputerClient:
         with (
             patch.object(ShipyardBooter, "boot", new=AsyncMock()),
             patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
             # Pre-set the booter
             computer_client.session_booter["test-session"] = mock_booter
 
-            booter1 = await computer_client.get_booter(mock_context, "test-session")
-            booter2 = await computer_client.get_booter(mock_context, "test-session")
+            booter1 = await computer_access.get_booter(mock_context, "test-session")
+            booter2 = await computer_access.get_booter(mock_context, "test-session")
             assert booter1 is booter2
             assert booter1 is mock_booter
 
@@ -881,10 +883,76 @@ class TestComputerClient:
         computer_client.session_booter.clear()
 
     @pytest.mark.asyncio
+    async def test_switch_provider_preserves_neo_workspace(self, monkeypatch):
+        """A live Neo session must not supply CUA tools or lose its Cargo."""
+        from astrbot.core.computer import computer_client
+        from astrbot.core.computer.providers.cua import CuaBooter
+        from astrbot.core.computer.providers.shipyard_neo import ShipyardNeoBooter
+
+        neo = ShipyardNeoBooter(endpoint_url="http://bay", access_token="test")
+        neo._sandbox = SimpleNamespace(capabilities=("filesystem",))
+        neo.available = AsyncMock(return_value=True)
+        neo.shutdown = AsyncMock()
+        neo.reset_workspace = AsyncMock()
+        monkeypatch.setitem(computer_client.session_booter, "switch", neo)
+        monkeypatch.setattr(CuaBooter, "boot", AsyncMock())
+        monkeypatch.setattr("astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", AsyncMock())
+        settings = {"computer_use_runtime": "sandbox", "sandbox": {"booter": "cua"}}
+        context = SimpleNamespace(
+            get_config=lambda umo: {"provider_settings": settings}
+        )
+
+        cached = computer_client.get_cached_capabilities
+        assert cached("switch", "shipyard_neo") == {"filesystem"} | neo.services
+        assert cached("switch", "cua") is None
+        computer = await computer_access.get_booter(context, "switch")
+        assert isinstance(computer, CuaBooter)
+        assert computer.capabilities is not None
+        assert cached("switch", "cua") == set(computer.capabilities) | computer.services
+        assert cached("switch", "shipyard_neo") is None
+        neo.available.assert_not_awaited()
+        neo.shutdown.assert_awaited_once_with()
+        neo.reset_workspace.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_sandbox_commands_ignore_previous_provider(self, monkeypatch):
+        """Inspecting or resetting CUA must leave the previous Neo Cargo alone."""
+        from astrbot.builtin_stars.builtin_commands.commands.sandbox import (
+            SandboxCommand,
+        )
+        from astrbot.core.computer import computer_client
+
+        neo = SimpleNamespace(
+            provider_name="shipyard_neo",
+            get_workspace_status=AsyncMock(return_value={"workspace_id": "old-cargo"}),
+            reset_workspace=AsyncMock(return_value="old-cargo"),
+            shutdown=AsyncMock(),
+        )
+        monkeypatch.setitem(computer_client.session_booter, "switch", neo)
+        settings = {"computer_use_runtime": "sandbox", "sandbox": {"booter": "cua"}}
+        context = SimpleNamespace(
+            get_config=lambda umo: {"provider_settings": settings},
+            get_locale=AsyncMock(return_value="en-US"),
+        )
+        replies = []
+        event = SimpleNamespace(
+            unified_msg_origin="switch",
+            is_admin=lambda: True,
+            set_result=lambda result: replies.append(result.get_plain_text()),
+        )
+        command = SandboxCommand(context)
+        await command.sandbox(event, "status")
+        assert "not connected" in replies[-1] and "old-cargo" not in replies[-1]
+        await command.sandbox(event, "reset")
+        assert "No active sandbox" in replies[-1]
+        neo.reset_workspace.assert_not_awaited()
+        neo.shutdown.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_get_booter_rebuild_unavailable(self):
         """Test get_booter rebuilds when existing booter is unavailable."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
+        from astrbot.core.computer import computer_client
+        from astrbot.core.computer.providers.shipyard import (
             ShipyardBooter,
         )
 
@@ -912,11 +980,11 @@ class TestComputerClient:
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardBooter",
+                "astrbot.core.computer.providers.shipyard.ShipyardBooter",
                 return_value=mock_new_booter,
             ) as mock_booter_cls,
             patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
@@ -925,7 +993,7 @@ class TestComputerClient:
             computer_client.session_booter[session_id] = mock_unavailable_booter
 
             # get_booter should detect the booter is unavailable and create a new one
-            new_booter_instance = await computer_client.get_booter(
+            new_booter_instance = await computer_access.get_booter(
                 mock_context, session_id
             )
 
@@ -945,21 +1013,22 @@ class TestSyncSkillsToSandbox:
     @pytest.mark.asyncio
     async def test_sync_skills_no_skills_dir(self):
         """Test sync does nothing when skills directory doesn't exist."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.skills import sandbox_sync
 
         mock_booter = MagicMock()
+        mock_booter.capabilities = ("filesystem", "shell", "upload", "skill_sync")
         mock_booter.shell.exec = AsyncMock()
         mock_booter.upload_file = AsyncMock(return_value={"success": True})
 
         with (
             patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+                "astrbot.core.skills.sandbox_sync.get_astrbot_skills_path",
                 return_value="/nonexistent/path",
             ),
             patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.isdir",
+                "os.path.isdir",
                 return_value=False,
             ),
         ):
-            await computer_client._sync_skills_to_sandbox(mock_booter)
+            await sandbox_sync.sync_skills_to_sandbox(mock_booter)
             mock_booter.upload_file.assert_not_called()

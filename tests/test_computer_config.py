@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer.computer_client import (
+from astrbot.core.computer.providers.bay_credentials import (
     _discover_bay_credentials,
 )
 from astrbot.core.config.default import CONFIG_METADATA_2
@@ -306,7 +306,7 @@ class TestDiscoverBayCredentials:
         result = _discover_bay_credentials("http://127.0.0.1:8114")
         assert result == ""
 
-    @patch("astrbot.core.astr_agent_runtime.computer.computer_client.logger")
+    @patch("astrbot.core.computer.providers.bay_credentials.logger")
     def test_endpoint_mismatch_still_returns_key(
         self, mock_logger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -336,7 +336,7 @@ class TestDiscoverBayCredentials:
         )
         monkeypatch.setenv("BAY_DATA_DIR", str(data_dir))
 
-        with patch("astrbot.core.astr_agent_runtime.computer.computer_client.logger") as mock_logger:
+        with patch("astrbot.core.computer.providers.bay_credentials.logger") as mock_logger:
             result = _discover_bay_credentials("http://127.0.0.1:8114")
 
         assert result == "sk-bay-match"
@@ -367,7 +367,7 @@ class TestDiscoverBayCredentials:
         )
         monkeypatch.setenv("BAY_DATA_DIR", str(data_dir))
 
-        with patch("astrbot.core.astr_agent_runtime.computer.computer_client.logger") as mock_logger:
+        with patch("astrbot.core.computer.providers.bay_credentials.logger") as mock_logger:
             result = _discover_bay_credentials("http://127.0.0.1:8114")
 
         assert result == "sk-bay-slash"

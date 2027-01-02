@@ -3,12 +3,14 @@ import base64
 import json
 import shlex
 from pathlib import Path
+from types import SimpleNamespace
 
 import mcp
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
+from astrbot.core.astr_agent_runtime import computer_access as computer_util
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+from astrbot.core.computer.providers.cua import CuaShellComponent
 from astrbot.core.config.default import CONFIG_METADATA_3
 
 
@@ -22,7 +24,7 @@ class FakeContext:
 
 def _clear_cua_session_state(computer_client, session_id: str) -> None:
     computer_client.session_booter.pop(session_id, None)
-    state = getattr(computer_client, "cua_idle_state", {}).pop(session_id, None)
+    state = getattr(computer_client, "idle_state", {}).pop(session_id, None)
     if state is not None and not state.task.done():
         state.task.cancel()
 
@@ -176,7 +178,7 @@ def _agent_computer_use_items():
 
 @pytest.mark.asyncio
 async def test_get_booter_creates_cua_booter(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     created = []
 
@@ -199,12 +201,12 @@ async def test_get_booter_creates_cua_booter(monkeypatch):
             return True
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setitem(computer_client.session_booter, "cua-test", None)
     computer_client.session_booter.pop("cua-test", None)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.booters.cua.CuaBooter",
+        "astrbot.core.computer.providers.cua.CuaBooter",
         FakeCuaBooter,
         raising=False,
     )
@@ -226,14 +228,14 @@ async def test_get_booter_creates_cua_booter(monkeypatch):
         }
     )
 
-    booter = await computer_client.get_booter(ctx, "cua-test")
+    booter = await computer_util.get_booter(ctx, "cua-test")
 
     assert isinstance(booter, FakeCuaBooter)
     assert created == [("linux", "linux", 120, False, True, "")]
 
 
 def test_cua_ephemeral_kwargs_include_local_when_supported():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaBooter
+    from astrbot.core.computer.providers.cua import CuaBooter
 
     def ephemeral(image, ttl=None, telemetry_enabled=None, local=None):
         return image, ttl, telemetry_enabled, local
@@ -246,7 +248,7 @@ def test_cua_ephemeral_kwargs_include_local_when_supported():
 
 
 def test_cua_ephemeral_kwargs_include_api_key_for_cloud_when_supported():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaBooter
+    from astrbot.core.computer.providers.cua import CuaBooter
 
     def ephemeral(image, local=None, api_key=None):
         return image, local, api_key
@@ -259,7 +261,7 @@ def test_cua_ephemeral_kwargs_include_api_key_for_cloud_when_supported():
 
 
 def test_cua_default_config_matches_booter_defaults():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CUA_DEFAULT_CONFIG,
         CuaBooter,
     )
@@ -288,7 +290,7 @@ def test_cua_default_config_matches_booter_defaults():
 
 @pytest.mark.asyncio
 async def test_cua_config_log_does_not_include_api_key(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     log_messages = []
 
@@ -303,12 +305,12 @@ async def test_cua_config_log_does_not_include_api_key(monkeypatch):
             return True
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setitem(computer_client.session_booter, "cua-log-test", None)
     computer_client.session_booter.pop("cua-log-test", None)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.booters.cua.CuaBooter",
+        "astrbot.core.computer.providers.cua.CuaBooter",
         FakeCuaBooter,
         raising=False,
     )
@@ -327,7 +329,7 @@ async def test_cua_config_log_does_not_include_api_key(monkeypatch):
         }
     )
 
-    await computer_client.get_booter(ctx, "cua-log-test")
+    await computer_util.get_booter(ctx, "cua-log-test")
 
     assert log_messages
     assert all("sk-secret-value" not in message for message in log_messages)
@@ -336,7 +338,7 @@ async def test_cua_config_log_does_not_include_api_key(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_get_booter_shuts_down_client_when_skill_sync_fails(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     shutdowns = []
 
@@ -353,11 +355,11 @@ async def test_get_booter_shuts_down_client_when_skill_sync_fails(monkeypatch):
     async def fail_sync(booter):
         raise RuntimeError("sync failed")
 
-    monkeypatch.setattr(computer_client, "_sync_skills_to_sandbox", fail_sync)
+    monkeypatch.setattr("astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", fail_sync)
     monkeypatch.setitem(computer_client.session_booter, "cua-sync-fail", None)
     computer_client.session_booter.pop("cua-sync-fail", None)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.booters.cua.CuaBooter",
+        "astrbot.core.computer.providers.cua.CuaBooter",
         FakeCuaBooter,
         raising=False,
     )
@@ -372,7 +374,7 @@ async def test_get_booter_shuts_down_client_when_skill_sync_fails(monkeypatch):
     )
 
     with pytest.raises(RuntimeError, match="sync failed"):
-        await computer_client.get_booter(ctx, "cua-sync-fail")
+        await computer_util.get_booter(ctx, "cua-sync-fail")
 
     assert len(shutdowns) == 1
     assert "cua-sync-fail" not in computer_client.session_booter
@@ -380,7 +382,7 @@ async def test_get_booter_shuts_down_client_when_skill_sync_fails(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cua_idle_timeout_shuts_down_session_proactively(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     shutdowns = []
 
@@ -398,10 +400,10 @@ async def test_cua_idle_timeout_shuts_down_session_proactively(monkeypatch):
             shutdowns.append(self.session_id)
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.booters.cua.CuaBooter",
+        "astrbot.core.computer.providers.cua.CuaBooter",
         FakeCuaBooter,
         raising=False,
     )
@@ -419,7 +421,7 @@ async def test_cua_idle_timeout_shuts_down_session_proactively(monkeypatch):
         }
     )
 
-    booter = await computer_client.get_booter(ctx, "cua-idle-expire")
+    booter = await computer_util.get_booter(ctx, "cua-idle-expire")
     await asyncio.sleep(0.2)
 
     assert shutdowns == [booter.session_id]
@@ -428,7 +430,7 @@ async def test_cua_idle_timeout_shuts_down_session_proactively(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cua_idle_timeout_refreshes_on_reuse(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     shutdowns = []
 
@@ -446,10 +448,10 @@ async def test_cua_idle_timeout_refreshes_on_reuse(monkeypatch):
             shutdowns.append(self.session_id)
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.booters.cua.CuaBooter",
+        "astrbot.core.computer.providers.cua.CuaBooter",
         FakeCuaBooter,
         raising=False,
     )
@@ -467,9 +469,9 @@ async def test_cua_idle_timeout_refreshes_on_reuse(monkeypatch):
         }
     )
 
-    booter1 = await computer_client.get_booter(ctx, "cua-idle-refresh")
+    booter1 = await computer_util.get_booter(ctx, "cua-idle-refresh")
     await asyncio.sleep(0.05)
-    booter2 = await computer_client.get_booter(ctx, "cua-idle-refresh")
+    booter2 = await computer_util.get_booter(ctx, "cua-idle-refresh")
     await asyncio.sleep(0.05)
 
     assert booter2 is booter1
@@ -483,7 +485,7 @@ async def test_cua_idle_timeout_refreshes_on_reuse(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cua_idle_timeout_zero_disables_proactive_shutdown(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     shutdowns = []
 
@@ -501,10 +503,10 @@ async def test_cua_idle_timeout_zero_disables_proactive_shutdown(monkeypatch):
             shutdowns.append(self.session_id)
 
     monkeypatch.setattr(
-        computer_client, "_sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
+        "astrbot.core.skills.sandbox_sync.sync_skills_to_sandbox", lambda booter: asyncio.sleep(0)
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.booters.cua.CuaBooter",
+        "astrbot.core.computer.providers.cua.CuaBooter",
         FakeCuaBooter,
         raising=False,
     )
@@ -522,17 +524,17 @@ async def test_cua_idle_timeout_zero_disables_proactive_shutdown(monkeypatch):
         }
     )
 
-    await computer_client.get_booter(ctx, "cua-idle-disabled")
+    await computer_util.get_booter(ctx, "cua-idle-disabled")
     await asyncio.sleep(0.05)
 
     assert shutdowns == []
     assert "cua-idle-disabled" in computer_client.session_booter
-    assert "cua-idle-disabled" not in computer_client.cua_idle_state
+    assert "cua-idle-disabled" not in computer_client.idle_state
 
 
 @pytest.mark.asyncio
 async def test_non_cua_booter_does_not_schedule_idle_cleanup(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.computer import computer_client
 
     class FakeShipyardBooter:
         async def available(self):
@@ -555,15 +557,15 @@ async def test_non_cua_booter_does_not_schedule_idle_cleanup(monkeypatch):
         }
     )
 
-    booter = await computer_client.get_booter(ctx, "shipyard-session")
+    booter = await computer_util.get_booter(ctx, "shipyard-session")
 
     assert isinstance(booter, FakeShipyardBooter)
-    assert "shipyard-session" not in computer_client.cua_idle_state
+    assert "shipyard-session" not in computer_client.idle_state
 
 
 @pytest.mark.asyncio
 async def test_cua_components_map_sdk_results(tmp_path):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
         CuaGUIComponent,
         CuaPythonComponent,
@@ -599,7 +601,7 @@ async def test_cua_components_map_sdk_results(tmp_path):
 
 @pytest.mark.asyncio
 async def test_cua_list_dir_returns_entries_list_for_shell_fallback():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -615,7 +617,7 @@ async def test_cua_list_dir_returns_entries_list_for_shell_fallback():
 
 @pytest.mark.asyncio
 async def test_cua_shell_filesystem_fallback_shell_quotes_paths():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -635,7 +637,7 @@ async def test_cua_shell_filesystem_fallback_shell_quotes_paths():
 
 @pytest.mark.asyncio
 async def test_cua_write_file_shell_fallback_uses_python_base64_decoder():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -651,7 +653,7 @@ async def test_cua_write_file_shell_fallback_uses_python_base64_decoder():
 
 @pytest.mark.asyncio
 async def test_cua_write_file_shell_fallback_creates_parent_directory():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -666,7 +668,7 @@ async def test_cua_write_file_shell_fallback_creates_parent_directory():
 
 @pytest.mark.asyncio
 async def test_cua_write_file_shell_fallback_chunks_large_payloads():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -684,7 +686,7 @@ async def test_cua_write_file_shell_fallback_chunks_large_payloads():
 
 @pytest.mark.asyncio
 async def test_cua_create_file_reports_mode_as_informational():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -699,7 +701,7 @@ async def test_cua_create_file_reports_mode_as_informational():
 
 @pytest.mark.asyncio
 async def test_cua_write_file_shell_fallback_propagates_shell_failure():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -717,7 +719,7 @@ async def test_cua_write_file_shell_fallback_propagates_shell_failure():
 
 @pytest.mark.asyncio
 async def test_cua_edit_file_propagates_write_failure():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -749,7 +751,7 @@ async def test_cua_edit_file_propagates_write_failure():
 
 @pytest.mark.asyncio
 async def test_cua_list_dir_shell_fallback_returns_filename_only_entries():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -765,7 +767,7 @@ async def test_cua_list_dir_shell_fallback_returns_filename_only_entries():
 
 @pytest.mark.asyncio
 async def test_cua_shell_filesystem_fallback_rejects_non_posix_os_type():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -787,7 +789,7 @@ async def test_cua_shell_filesystem_fallback_rejects_non_posix_os_type():
 
 @pytest.mark.asyncio
 async def test_cua_shell_and_python_accept_sync_sdk_methods():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaPythonComponent,
         CuaShellComponent,
     )
@@ -805,7 +807,7 @@ async def test_cua_shell_and_python_accept_sync_sdk_methods():
 
 @pytest.mark.asyncio
 async def test_cua_filesystem_prefers_native_files_interface():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -824,7 +826,7 @@ async def test_cua_filesystem_prefers_native_files_interface():
 
 @pytest.mark.asyncio
 async def test_cua_filesystem_uses_legacy_filesystem_when_files_lacks_method():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaFileSystemComponent,
     )
 
@@ -871,7 +873,7 @@ async def test_cua_filesystem_uses_legacy_filesystem_when_files_lacks_method():
     ],
 )
 async def test_cua_shell_normalizes_output_shapes(shell_factory, command, expected):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
+    from astrbot.core.computer.providers.cua import CuaShellComponent
 
     sandbox = FakeSandbox()
     sandbox.shell = shell_factory()
@@ -883,7 +885,7 @@ async def test_cua_shell_normalizes_output_shapes(shell_factory, command, expect
 
 @pytest.mark.asyncio
 async def test_cua_shell_prefers_returncode_when_exit_code_is_none():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
+    from astrbot.core.computer.providers.cua import CuaShellComponent
 
     class ShellWithMixedExitCode:
         async def run(self, command: str, **kwargs):
@@ -905,7 +907,7 @@ async def test_cua_shell_prefers_returncode_when_exit_code_is_none():
 
 @pytest.mark.asyncio
 async def test_cua_python_fallback_preserves_shell_command_result_stdout():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaPythonComponent
+    from astrbot.core.computer.providers.cua import CuaPythonComponent
 
     sandbox = SandboxWithoutFilesystem()
     sandbox.shell = CommandResultShapeShell(stdout="from python fallback\n")
@@ -920,7 +922,7 @@ async def test_cua_python_fallback_preserves_shell_command_result_stdout():
 
 @pytest.mark.asyncio
 async def test_cua_shell_background_wrapper_detaches_via_python_subprocess():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
+    from astrbot.core.computer.providers.cua import CuaShellComponent
 
     sandbox = FakeSandbox()
 
@@ -942,7 +944,7 @@ async def test_cua_shell_background_wrapper_detaches_via_python_subprocess():
 
 @pytest.mark.asyncio
 async def test_cua_shell_background_rejects_non_posix_os_type():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
+    from astrbot.core.computer.providers.cua import CuaShellComponent
 
     sandbox = FakeSandbox()
 
@@ -961,7 +963,7 @@ async def test_cua_shell_background_rejects_non_posix_os_type():
 
 @pytest.mark.asyncio
 async def test_cua_upload_file_fallback_rejects_non_posix_os_type(tmp_path):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -991,7 +993,7 @@ async def test_cua_upload_file_fallback_rejects_non_posix_os_type(tmp_path):
 
 @pytest.mark.asyncio
 async def test_cua_upload_file_prefers_native_files_upload(tmp_path):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1022,7 +1024,7 @@ async def test_cua_upload_file_prefers_native_files_upload(tmp_path):
 
 @pytest.mark.asyncio
 async def test_cua_upload_file_uses_native_write_bytes_when_upload_missing(tmp_path):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1061,7 +1063,7 @@ async def test_cua_upload_file_uses_native_write_bytes_when_upload_missing(tmp_p
 
 @pytest.mark.asyncio
 async def test_cua_upload_file_propagates_native_upload_failure_result(tmp_path):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1096,7 +1098,7 @@ async def test_cua_upload_file_propagates_native_upload_failure_result(tmp_path)
 
 @pytest.mark.asyncio
 async def test_cua_download_file_shell_quotes_remote_path(tmp_path):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1136,7 +1138,7 @@ async def test_cua_download_file_shell_quotes_remote_path(tmp_path):
 
 @pytest.mark.asyncio
 async def test_cua_download_file_fallback_rejects_non_posix_os_type(tmp_path):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1164,7 +1166,7 @@ async def test_cua_download_file_fallback_rejects_non_posix_os_type(tmp_path):
 
 @pytest.mark.asyncio
 async def test_cua_boot_cleans_up_sandbox_when_component_setup_fails(monkeypatch):
-    from astrbot.core.astr_agent_runtime.computer.booters import cua as cua_booter
+    from astrbot.core.computer.providers import cua as cua_booter
 
     closed = []
 
@@ -1215,7 +1217,7 @@ async def test_cua_boot_cleans_up_sandbox_when_component_setup_fails(monkeypatch
 
 @pytest.mark.asyncio
 async def test_cua_shell_background_reports_missing_python3_requirement():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaShellComponent
+    from astrbot.core.computer.providers.cua import CuaShellComponent
 
     sandbox = FakeSandbox()
     sandbox.shell = FailingShell()
@@ -1229,7 +1231,7 @@ async def test_cua_shell_background_reports_missing_python3_requirement():
 
 @pytest.mark.asyncio
 async def test_cua_python_fallback_reports_missing_python3_requirement():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaPythonComponent
+    from astrbot.core.computer.providers.cua import CuaPythonComponent
 
     sandbox = SandboxWithoutFilesystem()
     sandbox.shell = FailingShell()
@@ -1244,7 +1246,7 @@ async def test_cua_python_fallback_reports_missing_python3_requirement():
 
 @pytest.mark.asyncio
 async def test_cua_gui_reports_missing_mouse_or_keyboard():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaGUIComponent
+    from astrbot.core.computer.providers.cua import CuaGUIComponent
 
     class SandboxWithoutGuiDevices:
         async def screenshot(self):
@@ -1264,7 +1266,7 @@ async def test_cua_gui_reports_missing_mouse_or_keyboard():
 
 @pytest.mark.asyncio
 async def test_cua_gui_press_error_lists_probed_methods():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaGUIComponent
+    from astrbot.core.computer.providers.cua import CuaGUIComponent
 
     class SandboxWithoutPress:
         keyboard = object()
@@ -1282,7 +1284,7 @@ async def test_cua_gui_press_error_lists_probed_methods():
 
 @pytest.mark.asyncio
 async def test_cua_gui_caches_component_methods_after_initialization():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaGUIComponent
+    from astrbot.core.computer.providers.cua import CuaGUIComponent
 
     class CountingMouse:
         def __init__(self):
@@ -1313,7 +1315,7 @@ async def test_cua_gui_caches_component_methods_after_initialization():
 
 
 def test_cua_capabilities_reflect_initialized_sandbox_gui_devices():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1359,7 +1361,7 @@ def test_cua_capabilities_reflect_initialized_sandbox_gui_devices():
 
 @pytest.mark.asyncio
 async def test_cua_shutdown_clears_cached_components():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1393,7 +1395,7 @@ async def test_cua_shutdown_clears_cached_components():
 
 @pytest.mark.asyncio
 async def test_cua_available_checks_shell_health():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1425,7 +1427,7 @@ async def test_cua_available_checks_shell_health():
 
 @pytest.mark.asyncio
 async def test_cua_available_rejects_unknown_health_exit_code():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1453,7 +1455,7 @@ async def test_cua_available_rejects_unknown_health_exit_code():
 
 @pytest.mark.asyncio
 async def test_cua_available_returns_false_when_shell_health_fails():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1483,7 +1485,7 @@ async def test_cua_available_returns_false_when_shell_health_fails():
 
 @pytest.mark.asyncio
 async def test_cua_available_propagates_cancellation():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1514,7 +1516,7 @@ async def test_cua_available_propagates_cancellation():
 
 @pytest.mark.asyncio
 async def test_cua_available_allows_shell_health_warning_on_stderr():
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import (
+    from astrbot.core.computer.providers.cua import (
         CuaBooter,
         CuaFileSystemComponent,
         CuaGUIComponent,
@@ -1610,11 +1612,11 @@ async def test_screenshot_tool_normalizes_supported_screenshot_shapes(
     tmp_path,
     screenshot_shape,
 ):
-    from astrbot.core.astr_agent_runtime.computer.booters.cua import CuaGUIComponent
     from astrbot.core.astr_agent_runtime.tools.computer_tools import cua as cua_tools
     from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
         CuaScreenshotTool,
     )
+    from astrbot.core.computer.providers.cua import CuaGUIComponent
 
     sent_messages = []
 
@@ -1661,12 +1663,13 @@ async def test_screenshot_tool_normalizes_supported_screenshot_shapes(
             return {"base64": base64.b64encode(_PNG_BYTES).decode()}
 
     class FakeBooter:
+        capabilities = ("screenshot",)
         gui = CuaGUIComponent(FakeSandbox())
 
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
-    monkeypatch.setattr(cua_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     monkeypatch.setattr(cua_tools, "get_astrbot_temp_path", lambda: str(tmp_path))
 
     result = await CuaScreenshotTool().call(FakeWrapper(), send_to_user=True)
@@ -1715,22 +1718,21 @@ async def test_screenshot_tool_can_control_llm_image_content(
         context = FakeAstrContext()
 
     class FakeGUI:
-        async def screenshot(self, path: str):
-            Path(path).write_bytes(b"fake-png")
+        async def screenshot(self):
             return {
                 "success": True,
-                "path": path,
                 "mime_type": "image/png",
                 "base64": base64.b64encode(b"fake-png").decode(),
             }
 
     class FakeBooter:
+        capabilities = ("screenshot",)
         gui = FakeGUI()
 
     async def fake_get_booter(context, session_id):
         return FakeBooter()
 
-    monkeypatch.setattr(cua_tools, "get_booter", fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
     monkeypatch.setattr(cua_tools, "get_astrbot_temp_path", lambda: str(tmp_path))
 
     result = await CuaScreenshotTool().call(
@@ -1772,11 +1774,11 @@ async def test_cua_tools_return_permission_error_without_gui_lookup(monkeypatch)
     class FakeWrapper:
         context = FakeAstrContext()
 
-    async def fail_gui_lookup(context):
+    def fail_gui_lookup(context):
         raise AssertionError("GUI lookup should not run after permission failure")
 
     monkeypatch.setattr(cua_tools, "check_admin_permission", lambda *args: "denied")
-    monkeypatch.setattr(cua_tools, "_get_gui_component", fail_gui_lookup)
+    monkeypatch.setattr(cua_tools, "computer_for_context", fail_gui_lookup)
 
     assert await CuaScreenshotTool().call(FakeWrapper()) == "denied"
     assert await CuaMouseClickTool().call(FakeWrapper(), x=1, y=2) == "denied"
@@ -1786,7 +1788,6 @@ async def test_cua_tools_return_permission_error_without_gui_lookup(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_cua_tools_include_exception_type_for_blank_error(monkeypatch):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import cua as cua_tools
     from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
         CuaMouseClickTool,
     )
@@ -1808,10 +1809,10 @@ async def test_cua_tools_include_exception_type_for_blank_error(monkeypatch):
     class FakeWrapper:
         context = FakeAstrContext()
 
-    async def fail_gui_lookup(context):
+    async def fail_gui_lookup(context, session_id):
         raise BlankError()
 
-    monkeypatch.setattr(cua_tools, "_get_gui_component", fail_gui_lookup)
+    monkeypatch.setattr(computer_util, "get_booter", fail_gui_lookup)
 
     assert await CuaMouseClickTool().call(FakeWrapper(), x=1, y=2) == (
         "Error clicking CUA desktop: BlankError"
@@ -1822,7 +1823,6 @@ async def test_cua_tools_include_exception_type_for_blank_error(monkeypatch):
 async def test_cua_mouse_click_tool_happy_path_forwards_args_and_serializes_json(
     monkeypatch,
 ):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import cua as cua_tools
     from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
         CuaMouseClickTool,
     )
@@ -1852,12 +1852,13 @@ async def test_cua_mouse_click_tool_happy_path_forwards_args_and_serializes_json
     get_gui_called = {"value": False}
     wrapper = FakeWrapper()
 
-    async def fake_get_gui_component(context):
+    async def fake_get_booter(context, session_id):
         get_gui_called["value"] = True
-        assert context is wrapper
-        return fake_gui
+        assert context is wrapper.context.context
+        assert session_id == wrapper.context.event.unified_msg_origin
+        return SimpleNamespace(gui=fake_gui, capabilities=("mouse",))
 
-    monkeypatch.setattr(cua_tools, "_get_gui_component", fake_get_gui_component)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
 
     result = await CuaMouseClickTool().call(wrapper, x=10, y=20, button="right")
 
@@ -1875,7 +1876,6 @@ async def test_cua_mouse_click_tool_happy_path_forwards_args_and_serializes_json
 async def test_cua_keyboard_type_tool_happy_path_forwards_args_and_serializes_json(
     monkeypatch,
 ):
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import cua as cua_tools
     from astrbot.core.astr_agent_runtime.tools.computer_tools.cua import (
         CuaKeyboardTypeTool,
     )
@@ -1905,12 +1905,13 @@ async def test_cua_keyboard_type_tool_happy_path_forwards_args_and_serializes_js
     get_gui_called = {"value": False}
     wrapper = FakeWrapper()
 
-    async def fake_get_gui_component(context):
+    async def fake_get_booter(context, session_id):
         get_gui_called["value"] = True
-        assert context is wrapper
-        return fake_gui
+        assert context is wrapper.context.context
+        assert session_id == wrapper.context.event.unified_msg_origin
+        return SimpleNamespace(gui=fake_gui, capabilities=("keyboard",))
 
-    monkeypatch.setattr(cua_tools, "_get_gui_component", fake_get_gui_component)
+    monkeypatch.setattr(computer_util, "get_booter", fake_get_booter)
 
     result = await CuaKeyboardTypeTool().call(wrapper, text="Hello CUA")
 

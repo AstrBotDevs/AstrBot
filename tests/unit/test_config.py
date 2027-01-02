@@ -205,7 +205,12 @@ class TestAstrBotConfigLoad:
 
         loaded = AstrBotConfig(config_path=str(config_path))
 
-        disabled = {**get_local_permission_defaults()["member"], **disabled}
+        disabled = {
+            **get_local_permission_defaults()["member"],
+            **disabled,
+            "workspace_access": "off",
+            "allow_sandbox_execution": False,
+        }
         expected = {
             **disabled,
             "filesystem_scope": (
@@ -266,15 +271,20 @@ class TestAstrBotConfigLoad:
         config_path = tmp_path / "custom.json"
         config = copy.deepcopy(DEFAULT_CONFIG)
         config["config_version"] = 4
+        config["provider_settings"]["computer_use_runtime"] = "local"
         config["provider_settings"]["computer_use_local_permissions"]["member"] = member
         config_path.write_text(json.dumps(config), encoding="utf-8")
 
         loaded = AstrBotConfig(config_path=str(config_path))
 
-        assert (
-            loaded["provider_settings"]["computer_use_local_permissions"]["member"]
-            == {**get_local_permission_defaults()["member"], **member}
-        )
+        assert loaded["provider_settings"]["computer_use_local_permissions"][
+            "member"
+        ] == {
+            **get_local_permission_defaults()["member"],
+            **member,
+            "workspace_access": "read_write",
+            "allow_sandbox_execution": False,
+        }
 
     def test_first_deploy_flag(self, temp_config_path, minimal_default_config):
         """Test first_deploy flag is set for new config."""

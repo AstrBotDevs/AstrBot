@@ -387,7 +387,7 @@
           ]
         },
         "computer_use_local_permissions": {
-          "description": "ローカル権限ポリシー"
+          "description": "ワークスペースと実行権限"
         },
         "computer_use_require_admin": {
           "description": "サンドボックスに管理者権限を必須にする",
@@ -456,6 +456,10 @@
         }
       },
       "local_permissions": {
+        "workspaceAccess": "永続ワークスペース",
+        "workspaceModes": {"off": "無効", "read_only": "読み取り専用", "read_write": "読み書き"},
+        "workspaceHint": "実行環境がなくてもファイルを使用できます。コードの実行には読み書きと実行権限が必要です。実行中のタスクは権限変更後も継続します。",
+        "sandboxHint": "未マウントの場合、ファイルツールはサンドボックスのみを使用します。更新後は読み書き、実行、管理者設定を確認してください。",
         "role": "ユーザー区分",
         "execution": "コード実行を許可",
         "shellCommands": "シェルコマンドの制限",

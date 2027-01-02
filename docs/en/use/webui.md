@@ -17,6 +17,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Conversation Management / Conversations | Data & Logs → Conversations |
 | Logs / Console | Data & Logs → Logs |
 | Trace | Data & Logs → Trace |
+| Config → AI → Capabilities → Agent Computer Use → Local Permission Policies | Config → AI → Common Settings → Agent Computer Use → [Workspace and execution permissions](./astrbot-agent-sandbox.md#workspace-and-execution-permissions) |
 | Config → Normal Config | Config → Select a profile |
 | Config → System Config | System Settings → General, Appearance, Network, or Security, depending on the setting |
 | Gear and update icons on plugin cards | Installed → **Configure** or **Update to** at the bottom of the card |
@@ -132,7 +133,8 @@ To return to the model configured in the selected profile, open the model select
 Select `Config` in the sidebar, then choose the profile to edit from the selector at the top. Sections appear in this order: `AI`, `Platforms & Messages`, `Access Control`, `Plugin`, and `Ext.`. Use the search control at the top to find a setting. The profile selector, search button, and section navigation stay fixed while only the configuration pane on the right scrolls.
 
 - In `AI`, built-in AI settings have `Model`, `Persona`, `Capabilities`, and `Advanced` tabs. Use `… → Change execution mode` beside the AI heading to connect a third-party agent.
-- In `AI → Capabilities`, settings appear in this order: Web Search, Agent Computer Use, Subagents, Knowledge Base, and Proactive Agent.
+- In `AI → Capabilities`, settings appear in this order: Web Search, Subagents, Knowledge Base, and Proactive Agent.
+- Under `AI → Common Settings → Agent Computer Use`, choose workspace access and execution permissions for each role. This section is available with both built-in and third-party agent runtimes.
 - `Access Control` contains administrator IDs and the session whitelist, including whitelist logs and administrator exemptions.
 - `Platforms & Messages` contains message-trigger, session-isolation, and delivery settings.
 - `Plugin` selects the plugins enabled for this profile. To edit an individual plugin's parameters, open `Extensions → Installed` and click `Configure` on the plugin card.

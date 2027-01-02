@@ -2,11 +2,13 @@
 
 from astrbot.api import logger, star
 from astrbot.api.event import AstrMessageEvent, MessageEventResult
-from astrbot.core.astr_agent_runtime.computer.computer_client import (
+from astrbot.core.computer.computer_client import (
     create_session_booter,
+    get_cached_booter,
     reset_session_sandbox,
-    session_booter,
+    session_key,
 )
+from astrbot.core.computer.providers.registry import DEFAULT_SANDBOX
 
 from ..i18n import translate
 
@@ -21,7 +23,9 @@ class SandboxCommand:
         """Inspect or reset the current session's sandbox and persistent workspace."""
         umo = event.unified_msg_origin
         locale = await self.context.get_locale(umo)
-        ps = self.context.get_config(umo=umo).get("provider_settings", {})
+        config = self.context.get_config(umo=umo)
+        ps = config.get("provider_settings", {})
+        key = session_key(config.get("agent", {}).get("runtime", "astrbot"), umo)
         normalized = str(action or "").strip().lower()
 
         if ps.get("computer_use_runtime", "none") != "sandbox":
@@ -30,14 +34,15 @@ class SandboxCommand:
             msg = translate("sandbox_admin_required", locale)
         elif normalized in {"", "status"}:
             sandbox_cfg = ps.get("sandbox", {})
-            active_booter = session_booter.get(umo)
-            booter = active_booter or create_session_booter(sandbox_cfg, umo)
-            meta = await booter.get_workspace_status(umo)
+            provider = sandbox_cfg.get("booter", DEFAULT_SANDBOX).lower()
+            active_booter = get_cached_booter(key, provider)
+            booter = active_booter or create_session_booter(sandbox_cfg, key)
+            meta = await booter.get_workspace_status(key)
             empty = translate("empty", locale)
             msg = translate(
                 "sandbox_status",
                 locale,
-                booter=sandbox_cfg.get("booter", "shipyard_neo"),
+                booter=provider,
                 profile=meta.get("profile") or empty,
                 state=translate(
                     "sandbox_state_active" if active_booter else "sandbox_state_idle",
@@ -48,7 +53,9 @@ class SandboxCommand:
             )
         elif normalized == "reset":
             try:
-                had_any, workspace_id = await reset_session_sandbox(self.context, umo)
+                had_any, workspace_id = await reset_session_sandbox(
+                    self.context, key, umo=umo
+                )
             except Exception as exc:
                 status = getattr(exc, "status_code", None)
                 logger.warning(

@@ -41,6 +41,7 @@ from .events import (
 
 if TYPE_CHECKING:
     from astrbot.core.agent.tool import ToolSet
+    from astrbot.core.execution_services import ExecutionContext, RuntimeServices
     from astrbot.core.skills.skill_manager import SkillInfo
 
 
@@ -133,6 +134,7 @@ class AgentTurn:
         self.session = session
         self.input = input
         self.hooks = AgentTurnHooks()
+        self.context: ExecutionContext | None = None
         self._events: list[RuntimeEvent | _RecordedDelta] = []
         self._deltas = DeltaBuffer()
         self._changed = asyncio.Event()
@@ -617,6 +619,9 @@ class AgentSession(ABC):
 
 class AgentRuntime(ABC):
     """Host integration boundary; implementations own sessions and history."""
+
+    services: RuntimeServices | None = None
+    """Core services for admitted tasks, bound at registration."""
 
     uses_conversation_store = False
     """Whether the host allocates chat IDs through its conversation store."""

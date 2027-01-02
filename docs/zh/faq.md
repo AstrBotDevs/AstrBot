@@ -117,13 +117,12 @@ astrbot password
 
 ### 如何让 AstrBot 控制我的 Mac / Windows / Linux 电脑？
 
-1. 在 AstrBot WebUI 的 `配置文件` 中选择机器人使用的配置文件，进入 `AI → 能力 → 使用电脑能力`，将 `运行环境` 设为 `local`。此处需要使用 AstrBot 内置 AI。
+1. 在 AstrBot WebUI 的 `配置文件` 中选择机器人使用的配置文件，进入 `AI → 通用设置 → 使用电脑能力`，将 `运行环境` 设为 `local`。为对应角色选择工作区“读写”并授权执行代码。
 2. 在同一配置文件的 `访问控制 → 管理员 → 管理员 ID` 中添加你的用户 ID（可以通过 `/sid` 指令获取）。
 3. 点击右下角的 `保存配置` 按钮。
 
 > [!TIP]
-> AstrBot 为了安全起见，运行环境选择 `local` 时，默认仅允许 AstrBot 管理员使用电脑能力。
-> 运行环境可以选择 `sandbox`，此时所有用户都可以使用电脑能力（在一个隔离的沙箱中）。详情请看 [AstrBot 沙箱环境](./use/astrbot-agent-sandbox.md)
+> 新配置中两个角色默认都不能执行代码。只有需要使用管理员权限时才添加管理员 ID。[沙箱执行](./use/astrbot-agent-sandbox.md) 也要单独授权，还可能受管理员限制。
 
 ### 通过 AstrBot 桌面客户端安装的 AstrBot，data 目录在哪？
 

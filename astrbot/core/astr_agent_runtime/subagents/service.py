@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
 from time import time
 from typing import TYPE_CHECKING, Any
@@ -663,15 +663,23 @@ class SubAgentService:
                 chat = ActiveChat(handle, caller.event, turn.send_to_user)
                 self._active[agent.agent_id] = chat
                 try:
-                    if agent.runtime != "astrbot":
-                        return await chat.execute()
-                    from .native import run_native_child
+                    services = getattr(
+                        getattr(caller.context, "agent", None), "_execution", None
+                    )
+                    async with (
+                        services.turn(handle, caller.scope.umo)
+                        if services
+                        else nullcontext()
+                    ):
+                        if agent.runtime != "astrbot":
+                            return await chat.execute()
+                        from .native import run_native_child
 
-                    async with session_lock_manager.acquire_lock(session.id):
-                        with bind_chat_event(caller.event):
-                            return await run_native_child(
-                                session, caller, chat, turn.turn_id
-                            )
+                        async with session_lock_manager.acquire_lock(session.id):
+                            with bind_chat_event(caller.event):
+                                return await run_native_child(
+                                    session, caller, chat, turn.turn_id
+                                )
                 finally:
                     self._active.pop(agent.agent_id, None)
 
@@ -854,4 +862,8 @@ class SubAgentService:
             )
             await self.store.save(agent)
         for runtime in self.runtimes.values():
-            await runtime.close()
+            try:
+                await runtime.close()
+            finally:
+                if isinstance(runtime, AgentRuntime) and runtime.services is not None:
+                    await runtime.services.close()

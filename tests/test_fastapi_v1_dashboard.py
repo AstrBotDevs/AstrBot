@@ -921,7 +921,7 @@ async def test_version_routes_return_startup_runtime_snapshot(
     platform = SimpleNamespace(
         system=Mock(return_value="Linux"), machine=Mock(return_value="aarch64")
     )
-    from astrbot.core.astr_agent_runtime.computer import process_sandbox
+    from astrbot.core.computer import process_sandbox
 
     process_sandbox.get_process_sandbox_status.cache_clear()
     monkeypatch.setattr(process_sandbox, "platform", platform)
@@ -1787,14 +1787,15 @@ async def test_config_update_revokes_only_affected_shell_sessions(
     asgi_app, fake_core_lifecycle, monkeypatch, tmp_path, change
 ):
     from astrbot.core.agent.run_context import ContextWrapper
-    from astrbot.core.astr_agent_runtime.computer import computer_client
-    from astrbot.core.astr_agent_runtime.computer.booters.local import (
-        LocalBooter,
-        LocalShellComponent,
-    )
+    from astrbot.core.astr_agent_runtime import computer_access as computer_util
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.astr_agent_runtime.tools.computer_tools import (
         shell as shell_tools,
+    )
+    from astrbot.core.computer import computer_client
+    from astrbot.core.computer.providers.local import (
+        LocalBooter,
+        LocalShellComponent,
     )
 
     config = fake_core_lifecycle.astrbot_config
@@ -1815,7 +1816,7 @@ async def test_config_update_revokes_only_affected_shell_sessions(
     booter = LocalBooter()
     monkeypatch.setattr(computer_client, "local_booter", booter)
     monkeypatch.setattr(
-        shell_tools, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
+        computer_util, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
     )
     shell = booter.shell
     assert isinstance(shell, LocalShellComponent)
@@ -1861,7 +1862,18 @@ async def test_config_update_revokes_only_affected_shell_sessions(
             ] = False
             revoked_index = 0
         await service.update_profile("default", payload)
-        assert sessions[revoked_index].process.returncode is not None
+        revoked = sessions[revoked_index]
+        assert revoked.process.returncode is None
+        with pytest.raises(ValueError, match="permission change"):
+            await shell.write_session(
+                owner_id=revoked.owner_id, requester_id=revoked.creator_id,
+                requester_is_admin=revoked.creator_is_admin, session_id=revoked.session_id, chars="blocked",
+            )
+        # Simulate the already running program finishing without another tool poll.
+        revoked.process.stdin.write(b"\n")
+        await asyncio.wait_for(asyncio.shield(revoked.retirement), 5)
+        assert revoked.process.returncode == 0
+        assert revoked.output_file.closed
         assert all(
             session.process.returncode is None
             for index, session in enumerate(sessions)
@@ -1883,8 +1895,8 @@ async def test_config_update_revokes_only_affected_shell_sessions(
         payload = copy.deepcopy(config)
         payload["provider_settings"]["computer_use_runtime"] = "none"
         await service.update_profile("default", payload)
-        assert all(session.process.returncode is not None for session in sessions)
-        assert not shell._sessions
+        assert all(session.retirement is not None for session in sessions)
+        assert all(session.process.returncode is None for session in shell._sessions.values())
     finally:
         await booter.shutdown()
 

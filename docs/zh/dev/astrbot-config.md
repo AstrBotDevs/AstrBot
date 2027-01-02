@@ -105,13 +105,17 @@ AstrBot 默认配置如下：
         "computer_use_runtime": "none",
         "computer_use_local_permissions": {
             "member": {
+                "workspace_access": "off",
+                "allow_sandbox_execution": false,
                 "allow_execution": false,
                 "allow_network": false,
                 "filesystem_scope": "workspace"
             },
             "admin": {
-                "allow_execution": true,
-                "allow_network": true,
+                "workspace_access": "off",
+                "allow_sandbox_execution": false,
+                "allow_execution": false,
+                "allow_network": false,
                 "filesystem_scope": "host"
             }
         },
@@ -569,6 +573,7 @@ Agent 电脑使用与沙箱运行配置：
 
 - `computer_use_runtime`: 可选 `none`（默认）、`local`（本机环境）、`sandbox`（第三方沙箱环境）。
 - `computer_use_local_permissions`: 按 `member` 和 `admin` 分别配置本机 `allow_execution`、`allow_network` 和 `filesystem_scope`（`none` / `workspace` / `host`）。
+- 每个角色的 `workspace_access` 可设为 `off`、`read_only` 或 `read_write`。执行代码需要 `read_write`，还要按环境单独启用 `allow_execution`（本机）或 `allow_sandbox_execution`（沙箱）。
 - `computer_use_require_admin`: 使用远程沙箱能力是否需要 AstrBot 管理员权限，默认为 `true`。
 - `sandbox`: 第三方沙箱驱动设置，`booter` 默认为 `"shipyard_neo"`（还支持 `"shipyard"`、`"cua"`），并包含各驱动的端点、凭证、TTL 等配置。详见 [Agent 沙盒环境](../use/astrbot-agent-sandbox.md)。
 

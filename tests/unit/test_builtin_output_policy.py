@@ -9,6 +9,7 @@ import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent_chat import ActiveChat
+from astrbot.core.astr_agent_runtime import computer_access as util
 from astrbot.core.astr_agent_runtime.tools.computer_tools import cua, fs, python
 from astrbot.core.utils.media_utils import file_uri_to_path
 
@@ -23,26 +24,35 @@ async def test_builtin_media_is_prepared_without_sending(kind, monkeypatch, tmp_
         send=AsyncMock(),
         get_platform_name=lambda: "webchat",
     )
-    output_turn = SimpleNamespace(
-        done=False, emit=MagicMock()
-    )
+    output_turn = SimpleNamespace(done=False, emit=MagicMock())
+    settings = {
+        "computer_use_runtime": "sandbox",
+        "computer_use_local_permissions": {
+            "admin": {
+                "workspace_access": "read_write",
+                "allow_sandbox_execution": True,
+            }
+        },
+    }
     context = ContextWrapper(
         context=SimpleNamespace(
             event=event,
             send_to_user=False,
             _output_chat=ActiveChat(output_turn, event, False),
-            context=SimpleNamespace(get_config=lambda **kwargs: {}),
+            context=SimpleNamespace(
+                get_config=lambda **kwargs: {"provider_settings": settings}
+            ),
         )
     )
 
-    async def screenshot(path):
-        Path(path).write_bytes(b"png")
+    async def screenshot():
         return {"base64": "cG5n", "mime_type": "image/png"}
 
     async def download(remote_path, local_path):
         Path(local_path).write_bytes(b"downloaded")
 
     booter = SimpleNamespace(
+        capabilities=("screenshot", "filesystem", "download", "python"),
         gui=SimpleNamespace(screenshot=screenshot),
         download_file=download,
         python=SimpleNamespace(
@@ -51,9 +61,9 @@ async def test_builtin_media_is_prepared_without_sending(kind, monkeypatch, tmp_
             )
         ),
     )
-    module = {"screenshot": cua, "download": fs, "python": python}[kind]
-    monkeypatch.setattr(module, "get_booter", AsyncMock(return_value=booter))
+    monkeypatch.setattr(util, "get_booter", AsyncMock(return_value=booter))
     if kind != "python":
+        module = cua if kind == "screenshot" else fs
         monkeypatch.setattr(module, "get_astrbot_temp_path", lambda: str(tmp_path))
 
     if kind == "screenshot":

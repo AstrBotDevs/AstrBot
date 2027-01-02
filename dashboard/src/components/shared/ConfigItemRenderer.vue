@@ -65,6 +65,8 @@
       <LocalPermissionMatrix
         :model-value="modelValue"
         :default-blocklist="itemMeta.default_shell_blocklist"
+        :environment="configRoot?.provider_settings?.computer_use_runtime"
+        :require-admin="configRoot?.provider_settings?.computer_use_require_admin"
         @update:model-value="emitUpdate"
       />
     </template>

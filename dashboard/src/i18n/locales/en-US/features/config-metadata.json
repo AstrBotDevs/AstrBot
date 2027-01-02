@@ -295,7 +295,7 @@
           "labels": ["No environment", "Local machine", "Third-party sandbox"]
         },
         "computer_use_local_permissions": {
-          "description": "Local Permission Policies"
+          "description": "Workspace and execution permissions"
         },
         "computer_use_require_admin": {
           "description": "Require Admin Permission for Sandbox",
@@ -364,6 +364,10 @@
         }
       },
       "local_permissions": {
+        "workspaceAccess": "Persistent workspace",
+        "workspaceModes": {"off": "Off", "read_only": "Read only", "read_write": "Read and write"},
+        "workspaceHint": "Workspace files remain available without a computer. To run code, select Read and write, then enable execution. Lowering access blocks new operations. Running tasks may still write files.",
+        "sandboxHint": "Without a mount, file tools use only sandbox files. If execution paused after an upgrade, check workspace access, code execution and the sandbox administrator requirement.",
         "role": "Role",
         "execution": "Allow code execution",
         "shellCommands": "Shell commands",

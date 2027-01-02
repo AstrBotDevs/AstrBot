@@ -183,7 +183,7 @@ class SDKPluginRuntime:
         self.metadata.skills = directories
         if (previous or {}) == (directories or {}):
             return
-        from astrbot.core.astr_agent_runtime.computer.computer_client import (
+        from astrbot.core.skills.sandbox_sync import (
             sync_skills_to_active_sandboxes,
         )
 

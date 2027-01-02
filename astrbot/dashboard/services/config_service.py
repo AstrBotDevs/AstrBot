@@ -12,8 +12,6 @@ from typing import Any, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from astrbot.core import file_token_service, logger
-from astrbot.core.astr_agent_runtime.computer import computer_client
-from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
 from astrbot.core.config.agent import normalize_agent
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import (
@@ -445,7 +443,14 @@ def validate_config(
                         f"Local computer permissions for {role} must be an object."
                     )
                     continue
-                for key in ("allow_execution", "allow_network"):
+                access = policy.get("workspace_access", "off")
+                if access not in ("off", "read_only", "read_write"):
+                    errors.append(f"Invalid workspace access for {role}.")
+                for key in (
+                    "allow_execution",
+                    "allow_network",
+                    "allow_sandbox_execution",
+                ):
                     if key in policy and not isinstance(policy[key], bool):
                         errors.append(
                             f"Local permission {role}.{key} must be a boolean."
@@ -468,6 +473,10 @@ def validate_config(
                     errors.append(
                         f"Invalid local filesystem scope for {role}: {scope}."
                     )
+                if "workspace_access" in policy and access != "read_write":
+                    policy["allow_sandbox_execution"] = False
+                    policy["allow_execution"] = False
+                    policy["allow_network"] = False
                 if scope == "none":
                     policy["allow_execution"] = False
                     policy["allow_network"] = False
@@ -612,7 +621,7 @@ async def _validate_neo_connectivity(post_config: dict) -> str | None:
 
     access_token = sandbox.get("shipyard_neo_access_token", "")
     if not access_token:
-        from astrbot.core.astr_agent_runtime.computer.computer_client import (
+        from astrbot.core.computer.providers.bay_credentials import (
             _discover_bay_credentials,
         )
 
@@ -991,9 +1000,9 @@ class ConfigProfileService:
             save_config(config, latest_config, is_core=True, runtime=self.runtime)
         if config_id == "default" and protected_2fa_changed:
             set_pending_totp_secret(None)
-        booter = computer_client.local_booter
-        if booter is not None and isinstance(booter.shell, LocalShellComponent):
-            await booter.shell.shutdown_sessions(invalid_only=True)
+        from astrbot.core.execution_services import refresh_execution_services
+
+        await refresh_execution_services()
         if protected_2fa_changed and self.db is not None:
             await revoke_user_trusted_devices(self.db)
         await self.core_lifecycle.reload_pipeline_scheduler(config_id)

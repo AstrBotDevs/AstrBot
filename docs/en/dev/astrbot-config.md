@@ -105,13 +105,17 @@ The default AstrBot configuration is as follows:
         "computer_use_runtime": "none",
         "computer_use_local_permissions": {
             "member": {
+                "workspace_access": "off",
+                "allow_sandbox_execution": false,
                 "allow_execution": false,
                 "allow_network": false,
                 "filesystem_scope": "workspace"
             },
             "admin": {
-                "allow_execution": true,
-                "allow_network": true,
+                "workspace_access": "off",
+                "allow_sandbox_execution": false,
+                "allow_execution": false,
+                "allow_network": false,
                 "filesystem_scope": "host"
             }
         },
@@ -569,6 +573,7 @@ Agent Computer Use and sandbox settings:
 
 - `computer_use_runtime`: Options are `none` (default), `local` (local machine), and `sandbox` (third-party sandbox).
 - `computer_use_local_permissions`: Per-role (`member` and `admin`) settings for `allow_execution`, `allow_network`, and `filesystem_scope` (`none`, `workspace`, `host`).
+- Each role has a `workspace_access` value of `off`, `read_only` or `read_write`. Code execution requires `read_write` and the corresponding `allow_execution` (Local) or `allow_sandbox_execution` (sandbox) flag.
 - `computer_use_require_admin`: Whether AstrBot administrator permission is required to use remote sandbox capabilities, default `true`.
 - `sandbox`: Third-party sandbox driver settings; `booter` defaults to `"shipyard_neo"` (also supports `"shipyard"` and `"cua"`), along with driver endpoints, credentials, and TTL options. See [Agent Sandbox](../use/astrbot-agent-sandbox.md).
 

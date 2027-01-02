@@ -5,15 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from astrbot.core import logger
-from astrbot.core.db import BaseDatabase
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
-from astrbot.core.utils.astrbot_path import get_astrbot_workspaces_path
-from astrbot.core.workspace import (
-    normalize_umo_for_workspace,
-    resolve_workspace_root_for_umo,
-)
+from astrbot.core.workspace import Workspace, resolve_session_root
 
 
 async def resolve_workspace_path(umo: str, plugin_context: Context) -> Path:
@@ -26,16 +21,7 @@ async def resolve_workspace_path(umo: str, plugin_context: Context) -> Path:
     Returns:
         Workspace path used as cwd.
     """
-    fallback_root = (
-        Path(get_astrbot_workspaces_path()) / normalize_umo_for_workspace(umo)
-    ).resolve(strict=False)
-    db = getattr(plugin_context, "_db", None)
-    if not isinstance(db, BaseDatabase):
-        return fallback_root
-    try:
-        return await resolve_workspace_root_for_umo(umo, db)
-    except Exception:
-        return fallback_root
+    return await resolve_session_root(umo, getattr(plugin_context, "_db", None))
 
 
 async def apply_workspace_instructions(
@@ -58,7 +44,9 @@ async def apply_workspace_instructions(
     extra_prompt_path = workspace_root / "EXTRA_PROMPT.md"
     if extra_prompt_path.is_file():
         try:
-            extra_prompt = extra_prompt_path.read_text(encoding="utf-8").strip()
+            extra_prompt = (
+                await Workspace.local(workspace_root).read("EXTRA_PROMPT.md")
+            ).strip()
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Failed to read workspace extra prompt for umo=%s from %s: %s",

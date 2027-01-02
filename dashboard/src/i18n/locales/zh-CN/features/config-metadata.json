@@ -311,7 +311,7 @@
           "labels": ["不允许任何环境", "本机环境", "第三方沙箱环境"]
         },
         "computer_use_local_permissions": {
-          "description": "本地权限策略"
+          "description": "工作区与执行权限"
         },
         "computer_use_require_admin": {
           "description": "沙箱能力需要 AstrBot 管理员权限",
@@ -380,6 +380,10 @@
         }
       },
       "local_permissions": {
+        "workspaceAccess": "持久工作区",
+        "workspaceModes": {"off": "关闭", "read_only": "只读", "read_write": "读写"},
+        "workspaceHint": "关闭执行环境后仍可使用工作区。执行代码需要先选“读写”，再单独勾选执行权限。调低权限只阻止新操作，已启动的任务仍可能写入文件。",
+        "sandboxHint": "未挂载工作区时，文件工具仅访问沙箱。升级后若代码执行暂停，请核对工作区权限、执行权限和沙箱管理员限制。",
         "role": "用户身份",
         "execution": "允许执行代码",
         "shellCommands": "Shell 命令限制",

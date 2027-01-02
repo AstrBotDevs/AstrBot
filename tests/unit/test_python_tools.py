@@ -6,11 +6,11 @@ from unittest.mock import ANY, AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.astr_agent_runtime.computer.booters.local import LocalPythonComponent
 from astrbot.core.astr_agent_runtime.tools.computer_tools.python import (
     LocalPythonTool,
     PythonTool,
 )
+from astrbot.core.computer.providers.local import LocalBooter
 
 
 def test_python_tool_description_contains_os():
@@ -49,10 +49,10 @@ async def test_local_python_tool_rejects_nonlocal_runtime(
     get_local_booter = MagicMock()
     workspace_root = AsyncMock()
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.python.get_local_booter", get_local_booter
+        "astrbot.core.astr_agent_runtime.computer_access.get_booter", get_local_booter
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.python.workspace_root_for_context",
+        "astrbot.core.astr_agent_runtime.computer_access.workspace_root_for_context",
         workspace_root,
     )
     context = ContextWrapper(
@@ -86,23 +86,24 @@ async def test_local_python_tool_uses_session_workspace(tmp_path, monkeypatch):
     python_exec = AsyncMock(
         return_value={"data": {"output": {"text": "ok", "images": []}, "error": ""}}
     )
-    local_python = LocalPythonComponent()
-    local_python.exec = python_exec
+    booter = LocalBooter()
+    monkeypatch.setattr(booter.python, "exec", python_exec)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.python.get_local_booter",
-        lambda: SimpleNamespace(python=local_python),
+        "astrbot.core.astr_agent_runtime.computer_access.get_booter",
+        AsyncMock(return_value=booter),
     )
 
     async def fake_workspace_root_for_context(context):
         return tmp_path / context.context.event.unified_msg_origin.replace(":", "_")
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.python.workspace_root_for_context",
+        "astrbot.core.astr_agent_runtime.computer_access.workspace_root_for_context",
         fake_workspace_root_for_context,
     )
 
     event = SimpleNamespace(
         unified_msg_origin="onebot:GroupMessage:12345",
+        get_sender_id=lambda: "admin-user",
         role="admin",
         get_platform_name=lambda: "onebot",
     )
@@ -111,6 +112,7 @@ async def test_local_python_tool_uses_session_workspace(tmp_path, monkeypatch):
             event=event,
             context=SimpleNamespace(
                 get_config=lambda **_kwargs: {
+                    "admins_id": ["admin-user"] if event.role == "admin" else [],
                     "provider_settings": {
                         "computer_use_runtime": "local",
                         "computer_use_require_admin": True,
@@ -145,9 +147,7 @@ async def test_local_python_uses_sandbox_backend(
     role,
 ):
     """Preserve Python output and errors without repeating the network policy."""
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        util as computer_util,
-    )
+    from astrbot.core.astr_agent_runtime import computer_access as computer_util
 
     python_exec = AsyncMock(
         return_value={
@@ -157,22 +157,23 @@ async def test_local_python_uses_sandbox_backend(
             }
         },
     )
-    local_python = LocalPythonComponent()
-    local_python.exec = python_exec
+    booter = LocalBooter()
+    monkeypatch.setattr(booter.python, "exec", python_exec)
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.python.get_local_booter",
-        lambda: SimpleNamespace(python=local_python),
+        "astrbot.core.astr_agent_runtime.computer_access.get_booter",
+        AsyncMock(return_value=booter),
     )
     monkeypatch.setattr(
         computer_util, "get_process_sandbox_status", lambda: {"status": "detected"}
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.python.workspace_root_for_context",
+        "astrbot.core.astr_agent_runtime.computer_access.workspace_root_for_context",
         AsyncMock(return_value=tmp_path),
     )
 
     event = SimpleNamespace(
         unified_msg_origin="onebot:GroupMessage:12345",
+        get_sender_id=lambda: "admin-user",
         role=role,
         get_platform_name=lambda: "onebot",
     )
@@ -181,6 +182,7 @@ async def test_local_python_uses_sandbox_backend(
             event=event,
             context=SimpleNamespace(
                 get_config=lambda **_kwargs: {
+                    "admins_id": ["admin-user"] if event.role == "admin" else [],
                     "provider_settings": {
                         "computer_use_runtime": "local",
                         "computer_use_require_admin": False,
@@ -230,16 +232,14 @@ async def test_local_python_uses_sandbox_backend(
 @pytest.mark.asyncio
 async def test_local_member_python_is_denied_without_supported_sandbox(monkeypatch):
     """Local member Python execution should fail without a sandbox backend."""
-    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
-        util as computer_util,
-    )
+    from astrbot.core.astr_agent_runtime import computer_access as computer_util
 
     monkeypatch.setattr(
         computer_util, "get_process_sandbox_status", lambda: {"status": "unsupported"}
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.python.get_local_booter",
-        lambda: pytest.fail("Local Python must not start without an OS sandbox"),
+        "astrbot.core.astr_agent_runtime.computer_access.get_booter",
+        AsyncMock(side_effect=AssertionError("Local Python must not start without an OS sandbox")),
     )
     event = SimpleNamespace(
         unified_msg_origin="onebot:GroupMessage:12345",
@@ -272,5 +272,5 @@ async def test_local_member_python_is_denied_without_supported_sandbox(monkeypat
     assert "Python execution was blocked" in result
     assert "1. Keep the configured restrictions:" in result
     assert "2. Allow execution without Local isolation:" in result
-    assert "Local Permission Policies" in result
+    assert "Workspace and execution permissions" in result
     assert "Do not bypass" not in result
