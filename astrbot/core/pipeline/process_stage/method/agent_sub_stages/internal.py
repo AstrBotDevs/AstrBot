@@ -174,12 +174,18 @@ class InternalAgentSubStage(Stage):
                             event,
                         ),
                         max_pending_turns=_MAX_PENDING_QUEUE_TURNS
-                        if follow_up_mode == "queue" and not is_wakeup
+                        if (follow_up_mode == "queue" or chat is not None)
+                        and not is_wakeup
                         else None,
                     )
                 except asyncio.QueueFull:
                     logger.debug("Skipped new Agent turn: session queue is full")
                     return
+            if capture is not None and capture.release_on_enqueue:
+                await finalize_follow_up_capture(
+                    capture, activated=activated, consumed_marked=consumed
+                )
+                capture = None
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"

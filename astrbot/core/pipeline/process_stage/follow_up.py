@@ -10,6 +10,7 @@ from astrbot.core.agent.runtime import (
     InputReceipt,
 )
 from astrbot.core.agent_chat import ActiveChat
+from astrbot.core.message.components import Image, Reply
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
@@ -29,8 +30,9 @@ class FollowUpCapture:
     umo: str
     receipt: InputReceipt
     order_seq: int
-    monitor_task: asyncio.Task[None]
+    monitor_task: asyncio.Task[None] | None = None
     target_run_id: str | None = None
+    release_on_enqueue: bool = False
 
 
 def _get_follow_up_order_state(umo: str) -> dict[str, object]:
@@ -152,6 +154,31 @@ async def _monitor_follow_up_ticket(
         await _mark_follow_up_consumed(umo, order_seq)
 
 
+def _has_image_attachment(event: AstrMessageEvent) -> bool:
+    if getattr(event.get_extra("provider_request"), "image_urls", None):
+        return True
+    stack = list(event.message_obj.message)
+    while stack:
+        part = stack.pop()
+        if isinstance(part, Image):
+            return True
+        if isinstance(part, Reply) and part.chain:
+            stack.extend(part.chain)
+    return False
+
+
+def _has_queued_follow_up(umo: str, chat: ActiveChat) -> bool:
+    session = getattr(chat.turn, "session", None)
+    if session is not None and session.pending_turn_count > 0:
+        return True
+    state = _FOLLOW_UP_ORDER_STATE.get(umo)
+    if not state:
+        return False
+    statuses = state["statuses"]
+    assert isinstance(statuses, dict)
+    return any(status in ("queuing", "active") for status in statuses.values())
+
+
 def try_capture_follow_up(
     event: AstrMessageEvent, chat: ActiveChat | None = None
 ) -> FollowUpCapture | None:
@@ -171,6 +198,36 @@ def try_capture_follow_up(
         not sender_id or sender_id != chat.turn.input.sender_id
     ):
         return None
+    umo = getattr(event, "unified_msg_origin", "")
+    if _has_image_attachment(event) or (umo and _has_queued_follow_up(umo, chat)):
+        chat_event = getattr(chat, "event", None)
+        if chat_event is not None and (
+            chat_event.unified_msg_origin != umo
+            or chat_event.plugins_name != event.plugins_name
+        ):
+            return None
+        permissions = AgentPermissions.from_event(event)
+        target_permissions = chat.turn.input.permissions
+        if (
+            permissions.role != target_permissions.role
+            or permissions.scope_principal != target_permissions.scope_principal
+        ):
+            return None
+        event.set_extra("_allow_follow_up_without_wake_prefix", True)
+        seq = _allocate_follow_up_order(umo)
+        statuses = _FOLLOW_UP_ORDER_STATE[umo]["statuses"]
+        assert isinstance(statuses, dict)
+        statuses[seq] = "queuing"
+        receipt = InputReceipt()
+        receipt.resolve(False)
+        return FollowUpCapture(
+            umo=umo,
+            receipt=receipt,
+            order_seq=seq,
+            monitor_task=None,
+            target_run_id=chat.turn.id,
+            release_on_enqueue=True,
+        )
     text, reminder = follow_up_text(event)
     receipt = chat.steer(
         AgentInput(
@@ -213,7 +270,7 @@ async def finalize_follow_up_capture(
 ) -> None:
     try:
         # Best-effort cancellation: monitor task is auxiliary and should not leak.
-        if not capture.monitor_task.done():
+        if capture.monitor_task is not None and not capture.monitor_task.done():
             capture.monitor_task.cancel()
             await asyncio.gather(capture.monitor_task, return_exceptions=True)
     finally:
