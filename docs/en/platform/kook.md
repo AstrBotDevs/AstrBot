@@ -8,10 +8,10 @@
 | ------------ | ------- | ---- | -------------------------------------------------- |
 | Text         | Yes     | Yes  | Supports official [kmarkdown] syntax               |
 | Image        | Yes     | Yes  | Supports external links; `jpeg`, `gif`, `png` only |
-| Audio        | Yes     | Yes  | Supports external links                            |
+| Audio        | Yes     | Yes  | Supports external links; received voice cards fetch audio on demand and pass it to STT when configured |
 | Video        | Yes     | Yes  | Supports external links; `mp4`, `mov` only         |
 | File         | Yes     | Yes  | Supports external links                            |
-| Card (JSON)  | Yes     | Yes  | See [Kook Docs - Card Messages]                    |
+| Card (JSON)  | Yes     | Yes  | Parses text, image groups, files, audio, video, and voice modules on receive; see [Kook Docs - Card Messages] |
 
 Proactive message push: Supported  
 Message receiving mode: WebSocket
@@ -37,6 +37,7 @@ Message receiving mode: WebSocket
    - ID (id): Any name to identify this specific instance.
    - Enable (enable): Check the box.
    - Bot Token: Paste the Token generated from the [Kook Developer Center].
+   - Connection & heartbeat parameters (optional): To tune WebSocket stability, you can adjust `Max Retry Delay` (`kook_max_retry_delay`, default `60`s), `Max Consecutive Failures` (`kook_max_consecutive_failures`, default `5`), `Heartbeat Interval` (`kook_heartbeat_interval`, default `30`s with ±5s jitter), `Heartbeat Timeout` (`kook_heartbeat_timeout`, default `6`s), and `Max Heartbeat Failures` (`kook_max_heartbeat_failures`, default `3`).
 
 6. Click `Save` after filling in the details.
 7. Finally, in a Kook server channel (create one first if you haven't), @ the bot and type `/sid`. If the bot responds, the configuration is successful.
