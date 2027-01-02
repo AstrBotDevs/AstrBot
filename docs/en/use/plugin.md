@@ -8,7 +8,7 @@ Plugins are extensions that add features to AstrBot. They can introduce chat com
 
 For example, if you want your bot to check the weather, subscribe to updates, generate images, or interact with a service in chat, look for a suitable plugin in the market. **Using plugins usually requires no programming. Writing or modifying a plugin does.**
 
-This guide starts with installation and everyday use. If you want to build a plugin, go to the [Plugin Development Guide](../dev/star/plugin-new.md).
+This guide starts with installation and everyday use. If you want to build a plugin, go to the [Plugin Development Guide](#develop-your-own-plugin).
 
 ## What are plugins, and what can they do?
 
@@ -94,7 +94,7 @@ When browsing the [AstrBot Cloud Plugin Marketplace](https://cloud.astrbot.app),
 Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
 :::
 
-For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). See [Publishing Plugins](../dev/star/plugin-publish.md) for the full process.
+For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). Follow the publishing guide for [SDK](../dev/sdk-star/plugin-publish.md) or [In-Process](../dev/star/plugin-publish.md) plugins.
 
 ## Install from a repository or file
 
@@ -163,7 +163,7 @@ If other active plugins declare a dependency on a plugin, close those dependent 
 
 | Extension | Main purpose | Learn more |
 | --- | --- | --- |
-| Plugins | Python extensions integrated into AstrBot's message and AI workflows, with commands, tools, event handlers, pages, and more. | This page and the [Plugin Development Guide](../dev/star/plugin-new.md) |
+| Plugins | Python extensions integrated into AstrBot's message and AI workflows, with commands, tools, event handlers, pages, and more. | This page and the [Plugin Development Guide](#develop-your-own-plugin) |
 | MCP | Connect independent tool services through the MCP protocol so models can call their tools. | [MCP](./mcp.md) |
 | Skills | Provide task instructions, workflows, reference materials, and scripts to guide an agent. | [Skills](./skills.md) |
 
@@ -206,13 +206,9 @@ Use the plugin repository's Issues page or the author's stated support channel. 
 
 ## Develop your own plugin
 
-If existing plugins do not meet your needs, you can build one in Python. Basic Python and Git / GitHub experience is recommended. Follow this learning path:
+Choose a guide based on the Python package your plugin uses. On any plugin development topic, use **API Preference** to switch to the other implementation.
 
-1. **Create a project**: follow the [Plugin Development Guide](../dev/star/plugin-new.md) and create a repository from the [helloworld template](https://github.com/Soulter/helloworld). An `astrbot_plugin_` name prefix is recommended.
-2. **Set up development**: place the repository in AstrBot's `data/plugins/<plugin-directory>/` and fill in `metadata.yaml` so AstrBot can identify its name, version, author, and other metadata.
-3. **Build a minimal feature**: start with a command that receives a message and replies. See [Message Event Listening](../dev/star/guides/listen-message-event.md) and [Sending Messages](../dev/star/guides/send-message.md), then test with your bot.
-4. **Add capabilities gradually**: introduce [AI tools and model interaction](../dev/star/guides/ai.md), [plugin configuration](../dev/star/guides/plugin-config.md), [data storage](../dev/star/guides/storage.md), or [plugin pages](../dev/star/guides/plugin-views/plugin-page.md) as needed. Reload through the WebUI after code changes.
-5. **Document usage**: describe features, installation, commands or tools, configuration, dependencies, supported platforms, and version requirements in the README. Declare required Python dependencies and complete the plugin metadata.
-6. **Publish**: push the code to GitHub and follow the [publishing guide](../dev/star/plugin-publish.md) to submit through [AstrBot Cloud](https://cloud.astrbot.app/publish). Publishing requires an AstrBot Cloud account.
+- [SDK (technical preview)](../dev/sdk-star/plugin-new.md) uses `astrbot_plugin` and requires an AstrBot build with the SDK Bridge.
+- [In-Process](../dev/star/plugin-new.md) uses `astrbot.api` for plugins loaded in the Core process.
 
-The development guide covers environment setup and API usage in detail. For a first plugin, get a simple command working before adding configuration, tools, or external services; this makes problems easier to diagnose.
+Start with a command that replies to a message in a plugin under `data/plugins/`. Add configuration, model calls or tools as needed. Document the runtime, compatible versions, dependencies and permissions in the README before publishing.

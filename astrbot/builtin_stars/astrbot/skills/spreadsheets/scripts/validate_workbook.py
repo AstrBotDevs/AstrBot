@@ -13,6 +13,11 @@ import xlrd
 from openpyxl import load_workbook
 from openpyxl.utils.cell import range_boundaries
 
+if __package__:
+    from ._delimited import decode_delimited
+else:
+    from _delimited import decode_delimited
+
 _EXCEL_ERRORS = {
     "#NULL!",
     "#DIV/0!",
@@ -36,7 +41,10 @@ def _validate_delimited(path: Path, errors: list[str], warnings: list[str]) -> d
     Returns:
         Validation statistics.
     """
-    text = path.read_text(encoding="utf-8-sig")
+    text = decode_delimited(path)
+    # Match read_text's universal newlines before sampling the delimiter.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+
     try:
         dialect = csv.Sniffer().sniff(text[:8192], delimiters=",\t;|")
         delimiter = dialect.delimiter

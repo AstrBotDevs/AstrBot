@@ -739,6 +739,7 @@ async def test_max_step_final_request_includes_limit_prompt(
         (None, None, False),
         ({"total": 3}, None, False),
         ({}, None, False),
+        (None, "no_yield", False),
         (None, "text", False),
         ({"total": 3}, "text", False),
         (None, "resource", False),
@@ -770,6 +771,8 @@ async def test_tool_loop_next_request_includes_tool_result(
 
         class ResultExecutor:
             async def execute(self, **kwargs: Any) -> AsyncIterator[CallToolResult]:
+                if block == "no_yield":
+                    return
                 content = []
                 if block == "text":
                     content.append(TextContent(type="text", text=""))

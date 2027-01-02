@@ -1,17 +1,41 @@
 # Models
 
-Call a model to generate a reply or make a structured decision. For tool execution or conversation history, see [Agents](./agent.md).
+<!--@include: ../../../_shared/ai/models.md#intro-->
 
-## Chat Models {#chat-models}
+Put the following code in `main.py`, reload the plugin, and send `/fact Moon`. The command checks for a selected provider so it can tell the user when none is configured.
 
-### Getting the Chat Model ID for the Current Session
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class GlossaryPlugin(Star):
+    @filter.command("fact")
+    async def fact(self, event: AstrMessageEvent, topic: str):
+        provider = await self.context.get_using_provider_async(
+            umo=event.unified_msg_origin
+        )
+        if provider is None:
+            yield event.plain_result("Configure a chat model first.")
+            return
+
+        reply = await self.context.llm_generate(
+            chat_provider_id=provider.meta().id,
+            prompt=f"Give me one fun fact about {topic}.",
+        )
+        yield event.plain_result(reply.completion_text or "The model returned no text.")
+```
+
+### Inspect model providers {#providers}
+
+#### Getting the Chat Model ID for the Current Session
 
 ```py
 umo = event.unified_msg_origin
 provider_id = await self.context.get_current_chat_provider_id(umo=umo)
 ```
 
-### Getting the Provider Instance for the Current Session
+#### Getting the Provider Instance for the Current Session
 
 When you need the active chat, TTS, or STT provider instance for a session, use the async methods (the synchronous `get_using_provider()`, `get_using_tts_provider()`, and `get_using_stt_provider()` methods are deprecated):
 
@@ -21,7 +45,7 @@ tts_provider = await self.context.get_using_tts_provider_async(umo=umo)
 stt_provider = await self.context.get_using_stt_provider_async(umo=umo)
 ```
 
-### Getting Provider Instances by ID or Type
+#### Getting Provider Instances by ID or Type
 
 To look up a configured provider instance by ID (covering chat, TTS, STT, embedding, rerank, and decision providers) or list all configured instances of a given type, use:
 
@@ -45,14 +69,32 @@ llm_resp = await self.context.llm_generate(
 # print(llm_resp.completion_text) # Get the returned text
 ```
 
-## Decision Models {#decision-models}
+<!--@include: ../../../_shared/ai/models.md#decision-->
 
-Use a decision provider to decide whether to reply or which action to take. Configure one under **Providers → Decision** in the WebUI, then call `self.context.decision`.
+```python
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Star
+
+
+class GlossaryPlugin(Star):
+    @filter.command("isquestion")
+    async def classify(self, event: AstrMessageEvent, text: str):
+        is_question = await self.context.decision.yes_no(
+            question="Is this text a question?",
+            state=text,
+            threshold=0.7,
+        )
+        yield event.plain_result("Yes" if is_question else "No")
+```
+
+<!--@include: ../../../_shared/ai/models.md#questions-->
+
+Import the question types from `astrbot.api.provider`. Run this snippet inside an async plugin method.
 
 ```py
 should_reply = await self.context.decision.yes_no(
     question="Should the assistant reply to this message?",
-    state="I cannot log in; every request returns 500.",
+    state="I cannot log in. Every request returns 500.",
     threshold=0.7,
 )
 
@@ -63,20 +105,6 @@ strategy = await self.context.decision.choose(
 )
 print(strategy.choice)
 ```
-
-`yes_no()` returns a `bool`: `True` when the affirmative probability meets `threshold`. `choose()` returns a `DecisionChoiceAnswer`; read `.choice` for the selected value.
-
-`state` supplies context as text, a list, or a dict. Gemini and OpenAI also accept explicit `DecisionInput`; supported media depend on the provider, and ordinary JSON remains business data. Calls use the current decision provider unless you pass `provider_id`.
-
-To answer multiple questions in one request, call `ask({name: question}, state=...)`. Answers use the same keys. Import these types from `astrbot.api.provider`:
-
-| Question type | Configuration | Answer type and main field |
-| --- | --- | --- |
-| `DecisionBooleanQuestion` | `instructions`: a statement to evaluate. | `DecisionBooleanAnswer.probability`: probability that the statement is true. |
-| `DecisionChoiceQuestion` | `instructions` and `criteria`: option IDs mapped to descriptions. | `DecisionChoiceAnswer.choice`: the selected option ID. |
-| `DecisionScoreQuestion` | `instructions` and `criteria`: Level descriptions ordered lowest to highest: 2–255 for Gemini, 2–10 for OpenAI and System One. | `DecisionScoreAnswer.score`: a possibly fractional rating from 0 to the number of levels minus 1. |
-
-An unavailable provider, failed request, or invalid response raises `DecisionError`. Pass `default=False` to `yes_no()` to return a fallback value for these errors.
 
 ### Using OpenAI Decisions with images
 
