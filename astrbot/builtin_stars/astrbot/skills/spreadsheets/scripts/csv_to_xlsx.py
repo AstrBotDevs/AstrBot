@@ -9,6 +9,7 @@ import re
 import unicodedata
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import chain
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -24,6 +25,7 @@ _INTEGER_RE = re.compile(r"^[+-]?(?:0|[1-9]\d*)$")
 _FLOAT_RE = re.compile(r"^[+-]?(?:(?:\d+\.\d*)|(?:\d*\.\d+)|(?:\d+))(?:[eE][+-]?\d+)?$")
 # Excel numbers keep 15 significant digits; longer integers lose their last digits.
 _MAX_INTEGER_DIGITS = 15
+_MAX_CELL_LENGTH = 32_767
 
 
 def _parse_scalar(value: str) -> str | int | float | bool | date | datetime | None:
@@ -105,7 +107,8 @@ def convert_csv_to_xlsx(
         has_header: Whether the first source row is a header.
 
     Raises:
-        ValueError: If the source is empty or has no columns.
+        ValueError: If the source is empty, has no columns, or a cell exceeds
+            the Excel text limit.
     """
     text = decode_delimited(input_path)
     if not text.strip():
@@ -117,7 +120,16 @@ def convert_csv_to_xlsx(
         except csv.Error:
             delimiter = "\t" if input_path.suffix.lower() == ".tsv" else ","
 
-    rows = list(csv.reader(text.splitlines(), delimiter=delimiter))
+    # Let the worksheet check report the offending cell even for fields
+    # larger than the CSV parser's default limit. Only raise it for this input.
+    previous_limit = csv.field_size_limit()
+    try:
+        if len(text) > previous_limit:
+            csv.field_size_limit(len(text))
+        # Quoted line breaks count toward the cell length.
+        rows = list(csv.reader(text.splitlines(keepends=True), delimiter=delimiter))
+    finally:
+        csv.field_size_limit(previous_limit)
     if not rows or not any(rows):
         raise ValueError("Delimited input contains no cells.")
     column_count = max(len(row) for row in rows)
@@ -151,17 +163,23 @@ def convert_csv_to_xlsx(
     body_font = Font(name="Arial", size=10, color="1F2937")
     border = Border(bottom=Side(style="thin", color="CBD5E1"))
 
-    for column, header in enumerate(headers, start=1):
-        cell = worksheet.cell(row=1, column=column, value=header)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(vertical="center")
     worksheet.row_dimensions[1].height = 24
-
-    for row_index, row in enumerate(data_rows, start=2):
+    for row_index, row in enumerate(chain([headers], data_rows), start=1):
         for column_index, raw_value in enumerate(row, start=1):
-            value = _parse_scalar(raw_value)
+            value = raw_value if row_index == 1 else _parse_scalar(raw_value)
+            # openpyxl silently truncates longer strings on assignment.
+            if isinstance(value, str) and len(value) > _MAX_CELL_LENGTH:
+                raise ValueError(
+                    f"Cell at row {row_index}, column {column_index} contains "
+                    f"{len(value)} characters; Excel allows at most "
+                    f"{_MAX_CELL_LENGTH} characters per cell."
+                )
             cell = worksheet.cell(row=row_index, column=column_index, value=value)
+            if row_index == 1:
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(vertical="center")
+                continue
             cell.font = body_font
             cell.border = border
             cell.alignment = Alignment(vertical="top")
