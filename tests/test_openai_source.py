@@ -3394,3 +3394,352 @@ async def test_openrouter_anthropic_cache_control_overrides(
         assert "cache_control" not in extra_body
     else:
         assert extra_body.get("cache_control") == expected_cache
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("configured_key", "expected_key"),
+    [
+        (None, "reasoning_content"),
+        ("   ", "reasoning_content"),
+        ("  reasoning  ", "reasoning"),
+        (123, "reasoning_content"),
+        ("content", "reasoning_content"),
+        ("__class__", "reasoning_content"),
+    ],
+)
+async def test_openai_reasoning_key_resolution(configured_key, expected_key):
+    overrides = {} if configured_key is None else {"reasoning_key": configured_key}
+    provider = _make_provider(overrides)
+    try:
+        assert provider.reasoning_key == expected_key
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_subclass_reasoning_key_defaults_and_overrides():
+    from astrbot.core.provider.sources.openrouter_source import ProviderOpenRouter
+
+    groq_default = _make_groq_provider()
+    groq_custom = _make_groq_provider({"reasoning_key": "custom_thought"})
+    or_default = ProviderOpenRouter(
+        {
+            "id": "or-default",
+            "type": "openrouter_chat_completion",
+            "model": "test-model",
+            "key": ["sk-or"],
+            "api_base": "https://openrouter.ai/api/v1",
+        },
+        {},
+    )
+    or_custom = ProviderOpenRouter(
+        {
+            "id": "or-custom",
+            "type": "openrouter_chat_completion",
+            "model": "test-model",
+            "key": ["sk-or"],
+            "api_base": "https://openrouter.ai/api/v1",
+            "reasoning_key": "thought_text",
+        },
+        {},
+    )
+    try:
+        assert groq_default.reasoning_key == "reasoning"
+        assert groq_custom.reasoning_key == "custom_thought"
+        assert or_default.reasoning_key == "reasoning"
+        assert or_custom.reasoning_key == "thought_text"
+    finally:
+        await groq_default.terminate()
+        await groq_custom.terminate()
+        await or_default.terminate()
+        await or_custom.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reasoning_key", "content", "message_extra", "expected_reasoning"),
+    [
+        ("reasoning", "answer", {"reasoning": "ollama thought"}, "ollama thought"),
+        (
+            "reasoning-content",
+            "answer",
+            {"reasoning-content": "hyphen thought"},
+            "hyphen thought",
+        ),
+        ("model_dump", "answer", {"reasoning": "ignored"}, None),
+        ("model_fields_set", "answer", {"reasoning": "ignored"}, None),
+        (
+            "reasoning",
+            "<think>inline</think>answer",
+            {"reasoning": None},
+            "inline",
+        ),
+    ],
+)
+async def test_openai_parse_completion_uses_configured_reasoning_key(
+    reasoning_key, content, message_extra, expected_reasoning
+):
+    provider = _make_provider({"reasoning_key": reasoning_key})
+    try:
+        completion = ChatCompletion.model_validate(
+            {
+                "id": "rk-nonstream",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                            "role": "assistant",
+                            "content": content,
+                            **message_extra,
+                        },
+                    }
+                ],
+            }
+        )
+        response = await provider._parse_openai_completion(completion, None)
+        assert response.completion_text == "answer"
+        assert response.reasoning_content == expected_reasoning
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_openai_query_stream_uses_configured_reasoning_key(monkeypatch):
+    provider = _make_provider({"reasoning_key": "reasoning"})
+
+    async def fake_create(**kwargs):
+        base = {"id": "rk-stream", "created": 0, "model": kwargs["model"]}
+
+        async def _stream():
+            yield ChatCompletionChunk.model_validate(
+                {
+                    **base,
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"role": "assistant", "reasoning": "step 1 "},
+                        }
+                    ],
+                }
+            )
+            yield ChatCompletionChunk.model_validate(
+                {
+                    **base,
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"reasoning": "step 2"},
+                        }
+                    ],
+                }
+            )
+            yield ChatCompletionChunk.model_validate(
+                {
+                    **base,
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "delta": {"content": "done"},
+                        }
+                    ],
+                }
+            )
+
+        return _stream()
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+    chunk_reasoning: list[str] = []
+    final_response: LLMResponse | None = None
+    try:
+        async for r in provider._query_stream(
+            {
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+            None,
+        ):
+            if r.is_chunk and r.reasoning_content:
+                chunk_reasoning.append(r.reasoning_content)
+            elif not r.is_chunk:
+                final_response = r
+    finally:
+        await provider.terminate()
+
+    assert chunk_reasoning == ["step 1 ", "step 2"]
+    assert final_response is not None
+    assert final_response.completion_text == "done"
+    assert final_response.reasoning_content == "step 1 step 2"
+
+
+@pytest.mark.asyncio
+async def test_openai_reasoning_key_history_replay_and_sanitization(monkeypatch):
+    provider = _make_provider({"reasoning_key": "reasoning"})
+    groq = _make_groq_provider({"reasoning_key": "custom_thought"})
+    captured_messages: list[list[dict]] = []
+
+    async def fake_create(**kwargs):
+        captured_messages.append(copy.deepcopy(kwargs["messages"]))
+        base = {"id": "rk-replay", "created": 0, "model": kwargs["model"]}
+        if kwargs.get("stream"):
+
+            async def _stream():
+                yield ChatCompletionChunk.model_validate(
+                    {
+                        **base,
+                        "object": "chat.completion.chunk",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "finish_reason": "stop",
+                                "delta": {"content": "ok"},
+                            }
+                        ],
+                    }
+                )
+
+            return _stream()
+        return ChatCompletion.model_validate(
+            {
+                **base,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "ok"},
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+    try:
+        payloads = {
+            "model": "deepseek-v4",
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": [{"type": "think", "think": "only thought"}],
+                },
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning": "pending thought",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "noop", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "legacy thought",
+                },
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "plain reply"}],
+                },
+            ],
+        }
+        provider._finally_convert_payload(payloads)
+        assert payloads["messages"][0]["reasoning"] == "only thought"
+        assert "reasoning_content" not in payloads["messages"][0]
+        assert payloads["messages"][2]["reasoning"] == "legacy thought"
+        assert "reasoning_content" not in payloads["messages"][2]
+        assert payloads["messages"][3]["reasoning"] == ""
+        assert "reasoning_content" not in payloads["messages"][3]
+
+        await provider._query(copy.deepcopy(payloads), None)
+        async for _ in provider._query_stream(copy.deepcopy(payloads), None):
+            pass
+
+        assert len(captured_messages) == 2
+        for sent_messages in captured_messages:
+            assert len(sent_messages) == 4
+            assert sent_messages[0]["reasoning"] == "only thought"
+            assert sent_messages[0]["content"] == ""
+            assert sent_messages[1]["reasoning"] == "pending thought"
+            assert sent_messages[1]["content"] == ""
+            assert "tool_calls" not in sent_messages[1]
+            assert sent_messages[2]["reasoning"] == "legacy thought"
+            assert "reasoning_content" not in sent_messages[2]
+            assert sent_messages[2]["content"] == ""
+
+        standalone_legacy = {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "legacy thought",
+                }
+            ]
+        }
+        provider._sanitize_assistant_messages(
+            standalone_legacy,
+            reasoning_key=provider.reasoning_key,
+        )
+        assert len(standalone_legacy["messages"]) == 1
+        assert standalone_legacy["messages"][0]["reasoning_content"] == "legacy thought"
+        assert standalone_legacy["messages"][0]["content"] == ""
+
+        groq_payloads = {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "think", "think": "hidden"},
+                        {"type": "text", "text": "answer"},
+                    ],
+                    "reasoning": "stale",
+                    "reasoning_content": "stale-legacy",
+                }
+            ]
+        }
+        groq._finally_convert_payload(groq_payloads)
+        groq_msg = groq_payloads["messages"][0]
+        assert "custom_thought" not in groq_msg
+        assert "reasoning" not in groq_msg
+        assert "reasoning_content" not in groq_msg
+    finally:
+        await provider.terminate()
+        await groq.terminate()
+
+
+@pytest.mark.asyncio
+async def test_reasoning_key_config_metadata_and_templates():
+    from astrbot.core.config.default import CONFIG_METADATA_2
+
+    provider_meta = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"]
+    item = provider_meta["items"]["reasoning_key"]
+    assert item["type"] == "string"
+    assert item["description"]
+    assert item["hint"]
+    templates = provider_meta["config_template"]
+    for preset in ("OpenAI Compatible", "Ollama", "LM Studio", "OpenRouter", "Groq"):
+        assert templates[preset]["reasoning_key"] == ""
+
+    provider = ProviderOpenAIOfficial(
+        {
+            **templates["OpenAI Compatible"],
+            "id": "tpl-test",
+            "model": "test-model",
+            "key": ["test-key"],
+        },
+        {},
+    )
+    try:
+        assert provider.reasoning_key == "reasoning_content"
+    finally:
+        await provider.terminate()
