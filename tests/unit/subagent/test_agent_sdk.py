@@ -1318,3 +1318,72 @@ async def test_custom_runtime_chat_hooks(sdk, monkeypatch, outcome):
     assert wrapper.run_end_reason == ("completed" if outcome == "stopped" else outcome)
     assert wrapper.run_error == ("runtime failed" if outcome == "error" else None)
     assert last is (response if outcome == "completed" else None)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_handles_late_registration_and_runtime_unregistration(sdk):
+    """Profiles pointing to a plugin runtime do not crash setup and recover on load."""
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.process_stage.method.agent_request import (
+        AgentRequestSubStage,
+    )
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from tests.unit.subagent.conftest import MemoryAgentRuntime
+
+    sdk.config["agent"] = {"runtime": "late_plugin", "config": {"tier": "pro"}}
+    stage = AgentRequestSubStage()
+    await stage.initialize(
+        PipelineContext(
+            sdk.config,
+            sdk.context._star_manager,
+            "profile",
+            agent_runtimes=sdk.runtimes,
+        )
+    )
+
+    def make_message(text: str) -> AstrMessageEvent:
+        msg = AstrMessageEvent(
+            text,
+            sdk.event.message_obj,
+            sdk.event.platform_meta,
+            sdk.event.session_id,
+        )
+        msg.send_typing = AsyncMock()
+        msg.stop_typing = AsyncMock()
+        msg.send = AsyncMock()
+        return msg
+
+    before = make_message("before plugin load")
+    assert [item async for item in stage.process(before)] == []
+    assert before.get_result() is None
+
+    wakeup = AgentWakeupEvent(
+        context=sdk.context,
+        session=sdk.event.session,
+        platform_meta=sdk.event.platform_meta,
+        prompt="Wakeup before plugin load",
+        source="cron",
+    )
+    with pytest.raises(RuntimeError, match="late_plugin"):
+        async for _ in stage.process(wakeup):
+            pass
+
+    late = MemoryAgentRuntime()
+    late.open_session = AsyncMock(wraps=late.open_session)
+    sdk.context.agent.register_runtime("late_plugin", late)
+
+    active = make_message("handled after registration")
+    outputs = [
+        active.get_result().get_plain_text()
+        async for _ in stage.process(active)
+        if active.get_result()
+    ]
+    assert outputs == ["handled after registration"]
+    assert late.open_session.call_args.kwargs["options"] == {"config": {"tier": "pro"}}
+
+    assert await sdk.context.agent.unregister_runtime("late_plugin", runtime=late)
+    after = make_message("after plugin unload")
+    assert [item async for item in stage.process(after)] == []
+    assert after.get_result() is None
+    sdk.provider.text_chat.assert_not_awaited()

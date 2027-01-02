@@ -26,6 +26,7 @@ from packaging.version import InvalidVersion, Version
 
 from astrbot.core import logger
 from astrbot.core.agent.handoff import FunctionTool
+from astrbot.core.agent_service import AgentService
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import VERSION
 from astrbot.core.provider.register import llm_tools
@@ -2339,6 +2340,11 @@ class PluginManager:
                 await runtime.stop()
             except Exception:
                 logger.exception("Failed to stop partially initialized plugin %s", path)
+            finally:
+                if isinstance(
+                    agent := getattr(self.context, "agent", None), AgentService
+                ):
+                    await agent._remove_plugin_runtimes(metadata.plugin_id)
             raise
         return runtime
 
@@ -2995,12 +3001,17 @@ class PluginManager:
             return
         star_metadata.initialized = False
         self.context.service._remove(star_metadata)
+        agent = getattr(self.context, "agent", None)
         if runtime is None:
+            if isinstance(agent, AgentService):
+                await agent._remove_plugin_runtimes(star_metadata.plugin_id)
             return
         self._runtimes.pop(path)
         try:
             await runtime.stop()
         finally:
+            if isinstance(agent, AgentService):
+                await agent._remove_plugin_runtimes(star_metadata.plugin_id)
             if star_metadata.activated:
                 await self._notify_lifecycle(
                     EventType.OnPluginUnloadedEvent, star_metadata

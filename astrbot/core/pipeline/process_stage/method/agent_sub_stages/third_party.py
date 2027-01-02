@@ -17,6 +17,7 @@ from astrbot.core.agent_input import matches_provider_wake_prefix
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
 from astrbot.core.astr_agent_runtime.llm_stream import LLMStreamObservers
+from astrbot.core.config.runtime import current_message_config
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.message.components import Image, Plain, Record
 from astrbot.core.message.message_event_result import (
@@ -367,17 +368,31 @@ class ThirdPartyAgentSubStage(Stage):
         ):
             return
 
-        if self.runner_type == "dify":
+        get_config = getattr(
+            getattr(getattr(self.ctx, "plugin_manager", None), "context", None),
+            "get_config",
+            None,
+        )
+        scope = current_message_config.get()
+        active_config = (
+            get_config(umo=event.unified_msg_origin)
+            if callable(get_config)
+            and (scope is None or not scope.active or scope.context is not self.ctx)
+            else self.ctx.astrbot_config
+        )
+        agent_config = active_config["agent"]
+        runner_type = agent_config.get("runtime") or self.runner_type
+        if runner_type == "dify":
             runner = DifyAgentRunner[AstrAgentContext]()
-        elif self.runner_type == "coze":
+        elif runner_type == "coze":
             runner = CozeAgentRunner[AstrAgentContext]()
-        elif self.runner_type == "dashscope":
+        elif runner_type == "dashscope":
             runner = DashscopeAgentRunner[AstrAgentContext]()
-        elif self.runner_type == DEERFLOW_PROVIDER_TYPE:
+        elif runner_type == DEERFLOW_PROVIDER_TYPE:
             runner = DeerFlowAgentRunner[AstrAgentContext]()
         else:
             raise ValueError(
-                f"Unsupported third party agent runner type: {self.runner_type}",
+                f"Unsupported third party agent runner type: {runner_type}",
             )
 
         astr_agent_ctx = AstrAgentContext(
@@ -385,13 +400,27 @@ class ThirdPartyAgentSubStage(Stage):
             event=event,
         )
 
-        streaming_response = self.streaming_response
+        settings = active_config.get("provider_settings", {})
+        streaming_response = settings.get("streaming_response", self.streaming_response)
         if (enable_streaming := event.get_extra("enable_streaming")) is not None:
             streaming_response = bool(enable_streaming)
 
+        unsupported_strategy = settings.get(
+            "unsupported_streaming_strategy", self.unsupported_streaming_strategy
+        )
         stream_to_general = (
-            self.unsupported_streaming_strategy == "turn_off"
+            unsupported_strategy == "turn_off"
             and not event.platform_meta.support_streaming_message
+        )
+        timeout_sec = coerce_int_config(
+            settings.get(
+                "third_party_stream_consumption_close_timeout_sec",
+                self.stream_consumption_close_timeout_sec,
+            ),
+            default=self.stream_consumption_close_timeout_sec,
+            min_value=1,
+            field_name="third_party_stream_consumption_close_timeout_sec",
+            source="Third-party runner config",
         )
         streaming_used = streaming_response and not stream_to_general
         stream_observers = LLMStreamObservers(event) if streaming_response else None
@@ -447,7 +476,7 @@ class ThirdPartyAgentSubStage(Stage):
                     {
                         "kind": "im_wake",
                         "umo": event.unified_msg_origin,
-                        "runner": self.runner_type,
+                        "runner": runner_type,
                         "context_mode": "transcript_only",
                     },
                     event_id=turn_id if isinstance(turn_id, str) else None,
@@ -462,7 +491,7 @@ class ThirdPartyAgentSubStage(Stage):
                     context_observer=context_observer,
                     stream_observers=stream_observers,
                 ),
-                provider_config=self.ctx.astrbot_config["agent"]["config"],
+                provider_config=agent_config["config"],
                 streaming=streaming_response,
             )
 
@@ -474,7 +503,7 @@ class ThirdPartyAgentSubStage(Stage):
             )
             if streaming_used:
                 stream_watchdog_task = _start_stream_watchdog(
-                    timeout_sec=self.stream_consumption_close_timeout_sec,
+                    timeout_sec=timeout_sec,
                     is_stream_consumed=lambda: stream_consumed,
                     close_runner_once=close_runner_once,
                 )
@@ -509,7 +538,7 @@ class ThirdPartyAgentSubStage(Stage):
         asyncio.create_task(
             Metric.upload(
                 llm_tick=1,
-                model_name=self.runner_type,
-                provider_type=self.runner_type,
+                model_name=runner_type,
+                provider_type=runner_type,
             ),
         )
