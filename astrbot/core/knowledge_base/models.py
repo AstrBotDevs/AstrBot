@@ -49,7 +49,7 @@ class KnowledgeBase(BaseKBModel, table=True):
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_type=DateTime,
-        sa_column_kwargs={"onupdate": datetime.now(UTC)},
+        sa_column_kwargs={"onupdate": lambda: datetime.now(UTC)},
     )
     doc_count: int = Field(default=0, nullable=False)
     chunk_count: int = Field(default=0, nullable=False)
@@ -96,7 +96,7 @@ class KBDocument(BaseKBModel, table=True):
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_type=DateTime,
-        sa_column_kwargs={"onupdate": datetime.now(UTC)},
+        sa_column_kwargs={"onupdate": lambda: datetime.now(UTC)},
     )
 
 
