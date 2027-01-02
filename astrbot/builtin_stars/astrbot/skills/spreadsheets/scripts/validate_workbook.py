@@ -4,16 +4,19 @@
 from __future__ import annotations
 
 import argparse
-import codecs
 import csv
 import json
 import zipfile
 from pathlib import Path
 
-import chardet
 import xlrd
 from openpyxl import load_workbook
 from openpyxl.utils.cell import range_boundaries
+
+if __package__:
+    from ._delimited import decode_delimited
+else:
+    from _delimited import decode_delimited
 
 _EXCEL_ERRORS = {
     "#NULL!",
@@ -27,53 +30,6 @@ _EXCEL_ERRORS = {
 }
 
 
-def _decode_delimited(content: bytes, *, is_tsv: bool = False) -> str:
-    """Decode CSV or TSV bytes before delimiter and quote detection."""
-    if content.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
-        return content.decode("utf-32")
-    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return content.decode("utf-16")
-    if content.startswith(codecs.BOM_UTF8):
-        return content.decode("utf-8-sig")
-
-    if b"\x00" in content:
-        # A character like U+7C00 looks like a pipe in the opposite byte
-        # order. Repeated occurrences of that character are still one clue.
-        le, be = set(), set()
-        view = memoryview(content)
-        for first, second in zip(view[::2], view[1::2], strict=False):
-            if second == 0:
-                le.add(first)
-            if first == 0:
-                be.add(second)
-
-        # Prefer line breaks and the file's expected delimiter. For other
-        # delimiters, even one ASCII field character can be misleading
-        # (e.g. U+4E00 looks like 'N'), so require two distinct characters.
-        expected = ord("\t" if is_tsv else ",")
-        structural, supported = [], []
-        for encoding, units in (("utf-16-le", le), ("utf-16-be", be)):
-            if expected in units or not units.isdisjoint(b"\r\n"):
-                structural.append(encoding)
-            elif (
-                not units.isdisjoint(b",\t;|")
-                and sum(32 <= unit <= 126 and unit not in b",;|" for unit in units) >= 2
-            ):
-                supported.append(encoding)
-        candidates = structural or supported
-        if len(candidates) != 1 or content.count(b"\x00") < 2:
-            raise UnicodeError("Cannot determine the byte order of the delimited file.")
-        return content.decode(candidates[0])
-
-    try:
-        return content.decode("utf-8")
-    except UnicodeDecodeError:
-        encoding = chardet.detect(content).get("encoding")
-        if not encoding:
-            raise
-        return content.decode(encoding)
-
-
 def _validate_delimited(path: Path, errors: list[str], warnings: list[str]) -> dict:
     """Validate row widths in a CSV or TSV file.
 
@@ -85,9 +41,7 @@ def _validate_delimited(path: Path, errors: list[str], warnings: list[str]) -> d
     Returns:
         Validation statistics.
     """
-    text = _decode_delimited(path.read_bytes(), is_tsv=path.suffix.lower() == ".tsv")
-    if "\x00" in text:
-        raise UnicodeError("Unexpected NUL character in the delimited file.")
+    text = decode_delimited(path)
     # Match read_text's universal newlines before sampling the delimiter.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
 
