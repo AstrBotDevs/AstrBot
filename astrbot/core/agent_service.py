@@ -757,7 +757,11 @@ class AgentService:
         """Submit a turn after Core or the SDK host has resolved its authority."""
         if self._closed:
             raise RuntimeError("Agent service is unavailable")
-        config = self.context.get_config(umo=umo).get("agent", {})
+        profile_config = self.context.get_config(umo=umo)
+        config = profile_config.get("agent", {})
+        send_group_error_replies = profile_config.get("platform_settings", {}).get(
+            "send_group_error_replies", True
+        )
         target = (
             source_event.agent_session
             if isinstance(source_event, AgentWakeupEvent)
@@ -785,7 +789,13 @@ class AgentService:
         )
         run = AgentRun(self, event, send_to_user, runtime_name, options, content)
         self._runs.add(run)
-        run._task = asyncio.create_task(self._execute(run, conversation_id))
+        run._task = asyncio.create_task(
+            self._execute(
+                run,
+                conversation_id,
+                send_group_error_replies=send_group_error_replies,
+            )
+        )
 
         def completed(task: asyncio.Task[TurnResult]) -> None:
             """Release ownership and settle submissions cancelled before startup.
@@ -813,12 +823,19 @@ class AgentService:
             source_event.should_call_llm(True)
         return run
 
-    async def _execute(self, run: AgentRun, session_id: str | None) -> TurnResult:
+    async def _execute(
+        self,
+        run: AgentRun,
+        session_id: str | None,
+        *,
+        send_group_error_replies: bool,
+    ) -> TurnResult:
         """Own Core scopes while the runtime drives and persists its turn.
 
         Args:
             run: SDK adapter receiving the actual runtime handle.
             session_id: Optional exact target, retained by subsequent inputs.
+            send_group_error_replies: Group error reply setting at submission.
 
         Returns:
             The settled runtime result after framework presentation.
@@ -873,7 +890,12 @@ class AgentService:
                 run._ready.set_result(turn)
                 if run.send_to_user:
                     try:
-                        await deliver_agent_turn(self.context, turn, event)
+                        await deliver_agent_turn(
+                            self.context,
+                            turn,
+                            event,
+                            send_group_error_replies=send_group_error_replies,
+                        )
                     except Exception:
                         # Presentation failure does not rewrite an executing runtime's outcome.
                         await turn.result()

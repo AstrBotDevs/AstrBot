@@ -1122,6 +1122,9 @@
         "ignore_at_all": {
           "description": "Ignore @All Events"
         },
+        "send_group_error_replies": {
+          "description": "Send AI Response Errors to Group Chats"
+        },
         "no_permission_reply": {
           "description": "Reply When User Has Insufficient Permissions"
         }

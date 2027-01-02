@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING
 
+from astrbot import logger
 from astrbot.core.agent.events import (
     MessageCompleted,
     ReasoningDelta,
@@ -28,6 +29,7 @@ from astrbot.core.persona_error_reply import (
     extract_persona_custom_error_message_from_event,
 )
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider import Provider
 
 if TYPE_CHECKING:
@@ -108,6 +110,7 @@ async def present_turn(
     show_tool_call_result: bool = False,
     show_reasoning: bool = False,
     buffer_intermediate_messages: bool = False,
+    send_group_error_replies: bool = True,
     context: Context | None = None,
 ) -> AsyncGenerator[MessageChain, None]:
     """Apply Core's output preferences without accessing a runner or its history.
@@ -124,6 +127,7 @@ async def present_turn(
         show_tool_call_result: Whether activity includes a short result excerpt.
         show_reasoning: Whether streaming reasoning is displayed.
         buffer_intermediate_messages: Whether non-streaming model replies are combined.
+        send_group_error_replies: Whether to send failed-turn replies in group chats.
         context: Optional Core provider service for WebChat title generation.
 
     Yields:
@@ -172,6 +176,16 @@ async def present_turn(
             ):
                 event.set_extra("agent_user_aborted", True)
             if result.status == TurnStatus.FAILED:
+                if (
+                    not send_group_error_replies
+                    and event.get_message_type() == MessageType.GROUP_MESSAGE
+                ):
+                    logger.warning(
+                        "Agent turn %s failed: %s",
+                        turn.id,
+                        result.error.message if result.error else "Unknown error",
+                    )
+                    return
                 text = extract_persona_custom_error_message_from_event(event) or (
                     translate(
                         "llm_response_error",
@@ -385,7 +399,11 @@ async def present_turn(
 
 
 async def deliver_agent_turn(
-    context: Context, turn: AgentTurn, event: AstrMessageEvent
+    context: Context,
+    turn: AgentTurn,
+    event: AstrMessageEvent,
+    *,
+    send_group_error_replies: bool,
 ) -> None:
     """Present SDK output through the existing decoration and response stages.
 
@@ -393,6 +411,7 @@ async def deliver_agent_turn(
         context: Host configuration and plugin services.
         turn: Independently executing turn whose output should be presented.
         event: Chat event carrying the target and delivery settings.
+        send_group_error_replies: Group error reply setting at submission.
     """
     from astrbot.core.message.message_event_result import (
         MessageEventResult,
@@ -425,6 +444,7 @@ async def deliver_agent_turn(
         buffer_intermediate_messages=settings.get(
             "buffer_intermediate_messages", False
         ),
+        send_group_error_replies=send_group_error_replies,
         context=context,
     ):
         if not chain.chain or event.is_stopped():
