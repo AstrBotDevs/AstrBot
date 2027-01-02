@@ -31,7 +31,7 @@ from astrbot.core.dashboard_assets import (
 )
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.chat_usage import chat_usage
-from astrbot.core.db.po import PlatformStat
+from astrbot.core.db.po import PlatformStat, ProviderStat
 from astrbot.core.desktop_runtime import (
     DESKTOP_MANAGED_RESTART_MESSAGE,
     is_desktop_managed_backend,
@@ -302,7 +302,12 @@ class StatService:
                 }
         return result
 
-    async def get_stat(self, offset_sec: int, sections: str | None = None) -> dict:
+    async def get_stat(
+        self,
+        offset_sec: int,
+        end_ts: int | None = None,
+        sections: str | None = None,
+    ) -> dict:
         """Return only the requested categories of usage and runtime statistics.
 
         Args:
@@ -310,6 +315,8 @@ class StatService:
                 Daily usage always follows server-local calendar dates.
             sections: Comma-separated messages, daily_usage, process, system, or
                 instances. Omit to collect all categories.
+            end_ts: Explicit window end (unix seconds). Omit to use current time.
+                A non-positive offset_sec opens the full window since deployment.
 
         Returns:
             Statistics in the existing response shape, omitting unrequested fields.
@@ -338,13 +345,36 @@ class StatService:
         try:
             result = {}
             if "messages" in requested:
-                now = int(time.time())
-                start_time = now - offset_sec
+                now = int(end_ts) if end_ts else int(time.time())
+                if offset_sec and offset_sec > 0:
+                    start_time = now - offset_sec
+                else:
+                    # offset_sec <= 0 opens the full window since deployment.
+                    async with self.db_helper.get_db() as session:
+                        earliest = (
+                            await session.execute(
+                                select(func.min(PlatformStat.timestamp)),
+                            )
+                        ).scalar_one_or_none()
+                    if isinstance(earliest, datetime):
+                        start_time = int(earliest.timestamp())
+                    elif earliest is not None:
+                        start_time = int(earliest)
+                    else:
+                        start_time = now - 86400
+                    start_time = min(start_time, now)
+
+                window_start = datetime.fromtimestamp(start_time)
+                # Exclusive upper bound keeps records written in the same second
+                # (they carry microseconds) inside the window.
+                window_end = datetime.fromtimestamp(now + 1)
                 async with self.db_helper.get_db() as session:
-                    window_start = datetime.now() - timedelta(seconds=offset_sec)
                     platform_result = await session.execute(
                         select(PlatformStat)
-                        .where(PlatformStat.timestamp >= window_start)
+                        .where(
+                            PlatformStat.timestamp >= window_start,
+                            PlatformStat.timestamp < window_end,
+                        )
                         .order_by(col(PlatformStat.timestamp), col(PlatformStat.id)),
                     )
                     rows = [
@@ -362,15 +392,26 @@ class StatService:
                         )
                     ).scalar_one()
 
-                # Bucket message counts into hourly slots for the time series chart.
+                # Windows longer than 7 days use daily buckets so a month or
+                # all-time range does not overwhelm the frontend chart.
+                span_seconds = max(0, now - start_time)
+                bucket_step = 3600 if span_seconds <= 7 * 86400 else 86400
                 message_time_based_stats = []
                 idx = 0
-                for bucket_end in range(start_time, now, 3600):
+                for bucket_end in range(start_time, now, bucket_step):
                     cnt = 0
                     while idx < len(rows) and rows[idx][0] < bucket_end:
                         cnt += rows[idx][1]
                         idx += 1
                     message_time_based_stats.append([bucket_end, cnt])
+                # Merge the trailing records into the last bucket so the tail
+                # of the window is not dropped.
+                if idx < len(rows):
+                    tail_count = sum(row[1] for row in rows[idx:])
+                    if message_time_based_stats:
+                        message_time_based_stats[-1][1] += tail_count
+                    else:
+                        message_time_based_stats.append([now, tail_count])
 
                 per_platform: dict[str, int] = defaultdict(int)
                 platform_type_by_id: dict[str, str] = {}
@@ -475,33 +516,85 @@ class StatService:
             return value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
 
-    async def get_provider_token_stats(self, days: int) -> dict:
+    async def get_provider_token_stats(
+        self,
+        days: int = 1,
+        start_ts: int | None = None,
+        end_ts: int | None = None,
+    ) -> dict:
         try:
-            if days not in (1, 3, 7):
-                days = 1
-
             local_tz = datetime.now().astimezone().tzinfo or UTC
-            now_local = datetime.now(local_tz)
-            range_start_local = (now_local - timedelta(days=days)).replace(
+            now_local = (
+                datetime.fromtimestamp(int(end_ts), local_tz)
+                if end_ts
+                else datetime.now(local_tz)
+            )
+            # Exclusive upper bound keeps records in the same second inside the window.
+            window_end_local = now_local + timedelta(seconds=1)
+
+            # Three modes: custom start_ts/end_ts; days > 0 presets (1/3/7/30);
+            # days <= 0 for all-time since the earliest internal usage record.
+            if start_ts:
+                range_start_local = datetime.fromtimestamp(int(start_ts), local_tz)
+            elif days and days > 0:
+                range_start_local = now_local - timedelta(days=days)
+            else:
+                async with self.db_helper.get_db() as session:
+                    earliest = (
+                        await session.execute(
+                            select(func.min(ProviderStat.created_at)).where(
+                                ProviderStat.agent_type == "internal",
+                            ),
+                        )
+                    ).scalar_one_or_none()
+                if isinstance(earliest, datetime):
+                    range_start_local = self._ensure_aware_utc(earliest).astimezone(
+                        local_tz
+                    )
+                elif earliest is not None:
+                    range_start_local = datetime.fromtimestamp(int(earliest), local_tz)
+                else:
+                    range_start_local = now_local - timedelta(days=1)
+
+            range_start_local = min(range_start_local, now_local)
+            # Long windows use daily buckets to bound the number of data points.
+            if now_local - range_start_local <= timedelta(days=7):
+                bucket_step = timedelta(hours=1)
+            else:
+                bucket_step = timedelta(days=1)
+            range_start_local = range_start_local.replace(
                 minute=0, second=0, microsecond=0
             )
+            if bucket_step >= timedelta(days=1):
+                bucket_start_local = range_start_local.replace(
+                    hour=0, minute=0, second=0, microsecond=0
+                )
+            else:
+                bucket_start_local = range_start_local
+
             today_start_local = now_local.replace(
                 hour=0, minute=0, second=0, microsecond=0
             )
             query_start_local = min(range_start_local, today_start_local)
             query_start_utc = query_start_local.astimezone(UTC)
+            query_end_utc = window_end_local.astimezone(UTC)
 
             async with self.db_helper.get_db() as session:
                 result = await session.execute(
-                    select(chat_usage).where(chat_usage.c.created_at >= query_start_utc)
+                    select(chat_usage).where(
+                        chat_usage.c.created_at >= query_start_utc,
+                        chat_usage.c.created_at < query_end_utc,
+                    )
                 )
                 records = result.all()
 
             bucket_timestamps: list[int] = []
-            bucket_cursor = range_start_local
+            bucket_cursor = bucket_start_local
             while bucket_cursor <= now_local:
                 bucket_timestamps.append(int(bucket_cursor.timestamp() * 1000))
-                bucket_cursor += timedelta(hours=1)
+                bucket_cursor += bucket_step
+            if not bucket_timestamps:
+                bucket_timestamps.append(int(range_start_local.timestamp() * 1000))
 
             trend_by_provider: dict[str, dict[int, int]] = defaultdict(
                 lambda: defaultdict(int)
@@ -536,10 +629,15 @@ class StatService:
                 provider_id = record.provider_id or "unknown"
                 provider_model = record.provider_model or "Unknown"
 
-                if created_at_local >= range_start_local:
-                    bucket_local = created_at_local.replace(
-                        minute=0, second=0, microsecond=0
-                    )
+                if range_start_local <= created_at_local < window_end_local:
+                    if bucket_step >= timedelta(days=1):
+                        bucket_local = created_at_local.replace(
+                            hour=0, minute=0, second=0, microsecond=0
+                        )
+                    else:
+                        bucket_local = created_at_local.replace(
+                            minute=0, second=0, microsecond=0
+                        )
                     bucket_ts = int(bucket_local.timestamp() * 1000)
                     trend_by_provider[provider_id][bucket_ts] += token_total
                     total_by_provider[provider_id] += token_total
@@ -569,7 +667,7 @@ class StatService:
                         range_duration_samples += 1
                         range_total_output_tokens += record.token_output or 0
 
-                if created_at_local >= today_start_local:
+                if today_start_local <= created_at_local < window_end_local:
                     today_total_calls += 1
                     today_total_tokens += token_total
                     today_by_model[provider_model] += token_total
@@ -652,6 +750,9 @@ class StatService:
 
             return {
                 "days": days,
+                "bucket_seconds": int(bucket_step.total_seconds()),
+                "range_start": int(range_start_local.timestamp()),
+                "range_end": int(now_local.timestamp()),
                 "trend": {
                     "series": series,
                     "total_series": total_series,
