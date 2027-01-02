@@ -31,6 +31,7 @@ from astrbot.core.utils.network_utils import (
     log_connection_failure,
 )
 
+from .. import command_code
 from ..headers import build_conversation_headers, build_provider_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
@@ -651,6 +652,9 @@ class ProviderAnthropic(Provider):
         self._sanitize_assistant_messages(payloads)
 
         try:
+            request_headers = build_conversation_headers(
+                conversation_id, self.provider_config
+            )
             async with chat_request(
                 self,
                 "Anthropic",
@@ -659,7 +663,7 @@ class ProviderAnthropic(Provider):
                     **payloads,
                     stream=False,
                     extra_body=extra_body,
-                    extra_headers=build_conversation_headers(conversation_id),
+                    extra_headers=request_headers,
                 ),
                 conversation_id=conversation_id,
                 max_attempts=request_max_retries,
@@ -821,6 +825,9 @@ class ProviderAnthropic(Provider):
 
         # Use the raw SSE stream so Anthropic SDK's incremental jiter parser
         # cannot raise ahead of AstrBot's tool-call argument validation.
+        request_headers = build_conversation_headers(
+            conversation_id, self.provider_config
+        )
         async with chat_request(
             self,
             "Anthropic",
@@ -829,7 +836,7 @@ class ProviderAnthropic(Provider):
                 **payloads,
                 stream=True,
                 extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
+                extra_headers=request_headers,
             ),
             conversation_id=conversation_id,
             max_attempts=request_max_retries,
@@ -1273,6 +1280,8 @@ class ProviderAnthropic(Provider):
             "Anthropic",
             lambda: self.client.models.list(),
         )
+        if command_code.is_command_code(getattr(self, "provider_config", {})):
+            return command_code.model_ids(models.data, "/messages")
         models = sorted(models.data, key=lambda x: x.id)
         for model in models:
             models_str.append(model.id)

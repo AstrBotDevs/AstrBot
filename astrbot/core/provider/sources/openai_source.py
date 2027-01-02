@@ -51,6 +51,7 @@ from astrbot.core.utils.network_utils import (
 )
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
+from .. import command_code
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
@@ -202,6 +203,7 @@ class ProviderOpenAIOfficial(Provider):
         stream: bool,
         conversation_id: str | None,
         request_max_retries: int | None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> AsyncIterator[tuple[Any, Any]]:
         """Open a chat completion request with legacy empty-schema 400 fallback.
 
@@ -216,6 +218,7 @@ class ProviderOpenAIOfficial(Provider):
             extra_body: Extra JSON body fields merged into the request (not mutated).
             stream: Whether to request a streaming response.
             conversation_id: Optional conversation ID for correlation headers.
+            conversation_headers: Headers shared across attempts of the same call.
             request_max_retries: Transport retry budget forwarded to ``chat_request``.
 
         Yields:
@@ -226,7 +229,11 @@ class ProviderOpenAIOfficial(Provider):
         )
         # Pin the selected API key into per-request headers so a concurrent
         # request mutating self.client.api_key cannot redirect the retry.
-        request_headers = dict(build_conversation_headers(conversation_id) or {})
+        request_headers = (
+            conversation_headers.copy()
+            if conversation_headers is not None
+            else build_conversation_headers(conversation_id, self.provider_config)
+        )
         pinned_api_key = getattr(self.client, "api_key", None)
         if isinstance(pinned_api_key, str) and pinned_api_key:
             configured_headers = getattr(self, "custom_headers", None) or {}
@@ -652,6 +659,14 @@ class ProviderOpenAIOfficial(Provider):
                 "OpenAI",
                 lambda: self.client.models.list(),
             )
+            config = getattr(self, "provider_config", {})
+            if command_code.is_command_code(config):
+                endpoint = (
+                    "/responses"
+                    if config.get("type") == "openai_responses"
+                    else "/chat/completions"
+                )
+                return command_code.model_ids(models.data, endpoint)
             models = sorted(models.data, key=lambda x: x.id)
             for model in models:
                 models_str.append(model.id)
@@ -864,6 +879,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> LLMResponse:
         if tools:
             tool_list = (
@@ -901,6 +917,7 @@ class ProviderOpenAIOfficial(Provider):
             extra_body,
             stream=False,
             conversation_id=conversation_id,
+            conversation_headers=conversation_headers,
             request_max_retries=request_max_retries,
         ) as (completion, request):
             if isinstance(completion, ChatCompletion):
@@ -936,6 +953,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
         if tools:
@@ -991,6 +1009,7 @@ class ProviderOpenAIOfficial(Provider):
             extra_body,
             stream=True,
             conversation_id=conversation_id,
+            conversation_headers=conversation_headers,
             request_max_retries=request_max_retries,
         ) as (stream, request):
             async for chunk in stream:
@@ -1730,12 +1749,16 @@ class ProviderOpenAIOfficial(Provider):
 
         last_exception = None
         retry_cnt = 0
+        query_kwargs = {}
+        if conversation_id:
+            query_kwargs["conversation_id"] = conversation_id
+        elif headers := build_conversation_headers(
+            None, getattr(self, "provider_config", None)
+        ):
+            query_kwargs["conversation_headers"] = headers
         for retry_cnt in range(max_retries):
             try:
                 self.client.api_key = chosen_key
-                query_kwargs = {}
-                if conversation_id:
-                    query_kwargs["conversation_id"] = conversation_id
                 llm_response = await self._query(
                     payloads,
                     func_tool,
@@ -1811,12 +1834,16 @@ class ProviderOpenAIOfficial(Provider):
 
         last_exception = None
         retry_cnt = 0
+        query_kwargs = {}
+        if conversation_id:
+            query_kwargs["conversation_id"] = conversation_id
+        elif headers := build_conversation_headers(
+            None, getattr(self, "provider_config", None)
+        ):
+            query_kwargs["conversation_headers"] = headers
         for retry_cnt in range(max_retries):
             try:
                 self.client.api_key = chosen_key
-                query_kwargs = {}
-                if conversation_id:
-                    query_kwargs["conversation_id"] = conversation_id
                 async with aclosing(
                     self._query_stream(
                         payloads,

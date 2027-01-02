@@ -422,6 +422,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         stream: bool,
         conversation_id: str | None,
         request_max_retries: int | None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> AsyncIterator[tuple[Any, ChatAttempt, str]]:
         """Open a stateless request, falling back only if the generated key is rejected."""
         conversation_id = (
@@ -482,7 +483,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
 
         # Pin before the first await. Azure fills api-key before merging default headers.
-        headers = build_conversation_headers(conversation_id)
+        headers = (
+            dict(conversation_headers)
+            if conversation_headers is not None
+            else build_conversation_headers(conversation_id, self.provider_config)
+        )
         api_key = getattr(self.client, "api_key", None)
         if isinstance(api_key, str) and api_key:
             custom = getattr(self, "custom_headers", None) or {}
@@ -532,6 +537,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> LLMResponse:
         """Send a non-streaming Responses API request.
 
@@ -539,6 +545,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             payloads: Prepared Responses API payload.
             tools: Functions available to the model.
             request_max_retries: Maximum transport-level request attempts.
+            conversation_id: Explicit conversation attribution, if available.
+            conversation_headers: Per-call headers to reuse on adapter retries.
 
         Returns:
             Normalized AstrBot LLM response.
@@ -552,6 +560,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             stream=False,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            conversation_headers=conversation_headers,
         ) as (response, request, replay_origin):
             request.usage = self._extract_response_usage(response)
             if self._field(response, "status") == "failed":
@@ -577,6 +586,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        conversation_headers: dict[str, str] | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """Send a streaming Responses API request.
 
@@ -584,6 +594,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             payloads: Prepared Responses API payload.
             tools: Functions available to the model.
             request_max_retries: Maximum transport-level request attempts.
+            conversation_id: Explicit conversation attribution, if available.
+            conversation_headers: Per-call headers to reuse on adapter retries.
 
         Yields:
             Text/reasoning deltas followed by one complete normalized response.
@@ -597,6 +609,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             stream=True,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            conversation_headers=conversation_headers,
         ) as (stream, request, replay_origin):
             response_id: str | None = None
             async for event in stream:
