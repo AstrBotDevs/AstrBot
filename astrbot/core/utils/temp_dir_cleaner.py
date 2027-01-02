@@ -1,4 +1,5 @@
 import asyncio
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,14 +14,14 @@ def parse_size_to_bytes(value: str | int | float | None) -> int:
         return 0
 
     try:
-        size_mb = float(str(value).strip())
+        size_bytes = float(str(value).strip()) * 1024**2
     except (TypeError, ValueError):
         return 0
 
-    if size_mb <= 0:
+    if not math.isfinite(size_bytes) or size_bytes <= 0:
         return 0
 
-    return int(size_mb * 1024**2)
+    return int(size_bytes)
 
 
 @dataclass
