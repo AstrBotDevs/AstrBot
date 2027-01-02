@@ -972,6 +972,8 @@ class ProviderOpenAIOfficial(Provider):
         llm_response = LLMResponse("assistant", is_chunk=True)
 
         state = ChatCompletionStreamState()
+        has_choice_delta = False
+        has_completion_snapshot = False
 
         # Some OpenAI-compatible gateways replay the full tool call `id` or
         # `function.name` on every chunk of one call, send the two fields on separate
@@ -1068,9 +1070,13 @@ class ProviderOpenAIOfficial(Provider):
                         choice.finish_reason is not None or chunk.usage
                     ):
                         choice.delta = ChoiceDelta()
-                if any(c.delta is not None for c in chunk.choices) or chunk.usage:
+                chunk_has_choice_delta = any(c.delta is not None for c in chunk.choices)
+                if chunk_has_choice_delta:
+                    has_choice_delta = True
+                if chunk_has_choice_delta or chunk.usage:
                     try:
                         state.handle_chunk(chunk)
+                        has_completion_snapshot = True
                     except Exception as e:
                         logger.error("Saving chunk state error: " + str(e))
                 # logger.debug(f"chunk delta: {delta}")
@@ -1094,7 +1100,7 @@ class ProviderOpenAIOfficial(Provider):
                     _y = True
                 if reported_usage is not None:
                     llm_response.usage = request.usage
-                if not chunk.usage and choice_usage:
+                if not chunk.usage and choice_usage and has_completion_snapshot:
                     # Some gateways only return usage on the choice (AstrBot #6614).
                     state.current_completion_snapshot.usage = choice_usage
                 if _y or (delta and delta.tool_calls):
@@ -1102,32 +1108,35 @@ class ProviderOpenAIOfficial(Provider):
                 if _y:
                     yield llm_response
 
-        try:
-            final_completion = state.get_final_completion()
-        except (LengthFinishReasonError, ContentFilterFinishReasonError):
-            final_completion = state.current_completion_snapshot
-        except Exception as e:
-            logger.error("get_final_completion error: " + str(e))
-            return
-        replay_origin = self.get_replay_origin(
-            model=payloads.get("model"),
-            extra_body=extra_body,
-        )
-        if (
-            tools is not None
-            and final_completion.choices
-            and final_completion.choices[0].message.tool_calls
-            and final_completion.choices[0].finish_reason is None
-        ):
-            raise ToolCallArgumentError(
-                "OpenAI stream ended without finish_reason while emitting tool "
-                "calls; tool execution was skipped."
+            if not has_choice_delta:
+                raise EmptyModelOutputError(
+                    "OpenAI stream ended without any completion chunks."
+                )
+            try:
+                final_completion = state.get_final_completion()
+            except (LengthFinishReasonError, ContentFilterFinishReasonError):
+                final_completion = state.current_completion_snapshot
+            replay_origin = self.get_replay_origin(
+                model=payloads.get("model"),
+                extra_body=extra_body,
             )
-        yield await self._parse_openai_completion(
-            final_completion,
-            tools,
-            replay_origin=replay_origin,
-        )
+            if (
+                tools is not None
+                and final_completion.choices
+                and final_completion.choices[0].message.tool_calls
+                and final_completion.choices[0].finish_reason is None
+            ):
+                raise ToolCallArgumentError(
+                    "OpenAI stream ended without finish_reason while emitting tool "
+                    "calls; tool execution was skipped."
+                )
+            final_response = await self._parse_openai_completion(
+                final_completion,
+                tools,
+                replay_origin=replay_origin,
+            )
+
+        yield final_response
 
     def _extract_reasoning_content(
         self,
