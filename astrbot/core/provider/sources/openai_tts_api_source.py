@@ -41,7 +41,7 @@ class ProviderOpenAITTSAPI(TTSProvider):
         if proxy:
             logger.info(f"[OpenAI TTS] 使用代理: {proxy}")
             http_client = httpx.AsyncClient(proxy=proxy)
-        api_base = provider_config.get("api_base")
+        api_base = provider_config.get("api_base") or None
         self.client = AsyncOpenAI(
             default_headers=self.request_headers,
             api_key=self.chosen_api_key,
