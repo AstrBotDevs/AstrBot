@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from collections.abc import AsyncGenerator
 
@@ -20,6 +21,18 @@ from astrbot.api.message_components import (
     Video,
 )
 from astrbot.api.platform import Group, MessageMember
+
+
+def _encode_json_cards(segment: dict) -> None:
+    """OneBot expects JSON text in data.data, including inside forwarded nodes."""
+    match segment:
+        case {"type": "json", "data": {"data": dict() as card}}:
+            segment["data"]["data"] = json.dumps(card, ensure_ascii=False)
+        case {"type": "node", "data": {"content": list() as children}} | {
+            "messages": list() as children
+        }:
+            for child in children:
+                _encode_json_cards(child)
 
 
 class AiocqhttpMessageEvent(AstrMessageEvent):
@@ -66,8 +79,9 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
         if isinstance(segment, Video):
             d = await segment.to_dict()
             return d
-        # For other segments, we simply convert them to a dict by calling toDict
-        return segment.toDict()
+        data = segment.toDict()
+        _encode_json_cards(data)
+        return data
 
     @staticmethod
     async def _parse_onebot_json(message_chain: MessageChain):
@@ -186,6 +200,7 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                     seg = nodes
 
                 payload = await seg.to_dict()
+                _encode_json_cards(payload)
 
                 if is_group:
                     payload["group_id"] = session_id
