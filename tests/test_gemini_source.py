@@ -888,3 +888,28 @@ async def test_gemini_image_modal_ignores_downstream_streaming_response(provider
             modalities=["TEXT", "IMAGE"],
             streaming=True,
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_preserves_and_merges_custom_extra_body_thinking_config(provider):
+    provider.model_name = "gemini-4-pro"
+    provider.provider_config = {
+        "custom_extra_body": {
+            "thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": True}
+        }
+    }
+    cfg = await provider._prepare_query_config({"model": provider.model_name})
+    assert cfg.thinking_config is not None
+    assert cfg.thinking_config.thinking_level == types.ThinkingLevel.HIGH
+    assert cfg.thinking_config.include_thoughts is True
+
+    provider.provider_config = {
+        "custom_extra_body": {
+            "reasoning_effort": "medium",
+            "thinking_config": {"include_thoughts": True},
+        }
+    }
+    merged = await provider._prepare_query_config({"model": "gemini-4-flash"})
+    assert merged.thinking_config is not None
+    assert merged.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+    assert merged.thinking_config.include_thoughts is True
