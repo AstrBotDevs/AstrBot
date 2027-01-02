@@ -6,7 +6,9 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING
 
+from astrbot.core import logger
 from astrbot.core.agent.events import (
+    ContextCompacting,
     MessageCompleted,
     ReasoningDelta,
     TextDelta,
@@ -97,6 +99,22 @@ def _build_tool_result_status_message(
     return status_msg
 
 
+async def send_compression_status(event: AstrMessageEvent, locale: str) -> None:
+    """Send a best-effort notice outside the conversation history.
+
+    Args:
+        event: Interactive chat receiving the notice.
+        locale: User's language for the status text.
+    """
+    try:
+        async with asyncio.timeout(3):
+            await event.send(
+                MessageChain().message(translate("context_compacting", locale))
+            )
+    except Exception:
+        logger.warning("Could not deliver context compression status", exc_info=True)
+
+
 async def present_turn(
     turn: AgentTurn,
     *,
@@ -105,6 +123,7 @@ async def present_turn(
     emit_output: bool = True,
     stream_to_general: bool = False,
     show_tool_use: bool = True,
+    show_compression_status: bool = False,
     show_tool_call_result: bool = False,
     show_reasoning: bool = False,
     buffer_intermediate_messages: bool = False,
@@ -121,6 +140,7 @@ async def present_turn(
             and runtime history persistence are unaffected.
         stream_to_general: Whether only complete messages should be displayed.
         show_tool_use: Whether non-WebChat platforms show tool activity.
+        show_compression_status: Send at most one slow compaction notice per turn.
         show_tool_call_result: Whether activity includes a short result excerpt.
         show_reasoning: Whether streaming reasoning is displayed.
         buffer_intermediate_messages: Whether non-streaming model replies are combined.
@@ -145,7 +165,16 @@ async def present_turn(
     tool_since_text = False
     async for output in turn.events():
         payload = output.payload
-        if isinstance(payload, TurnFinished):
+        if isinstance(payload, ContextCompacting):
+            if (
+                emit_output
+                and show_compression_status
+                and not turn.done
+                and not event.get_extra("agent_stop_requested")
+            ):
+                show_compression_status = False
+                await send_compression_status(event, locale)
+        elif isinstance(payload, TurnFinished):
             if emit_output and buffered.chain:
                 yield buffered
             result = payload.result

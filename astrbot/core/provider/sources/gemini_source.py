@@ -1018,6 +1018,8 @@ class ProviderGoogleGenAI(Provider):
 
         llm_response = LLMResponse("assistant")
         llm_response.raw_completion = result
+        if reason := result.candidates[0].finish_reason:
+            llm_response.finish_reason = reason.lower()
         llm_response.result_chain = self._process_content_parts(
             result.candidates[0],
             llm_response,
@@ -1060,6 +1062,7 @@ class ProviderGoogleGenAI(Provider):
         tool_response = None
         context_token_usage = None
         finished = False
+        finish_reason = None
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
 
@@ -1113,7 +1116,9 @@ class ProviderGoogleGenAI(Provider):
                     context_token_usage = request.usage.total - (
                         chunk.usage_metadata.thoughts_token_count or 0
                     )
-                # Some endpoints send their final usage in a metadata-only frame.
+                # The finish reason can arrive after the text or tool call.
+                if chunk.candidates and (reason := chunk.candidates[0].finish_reason):
+                    finish_reason = reason.lower()
                 if finished:
                     continue
                 llm_response = LLMResponse("assistant", is_chunk=True)
@@ -1122,7 +1127,12 @@ class ProviderGoogleGenAI(Provider):
                     logger.warning(f"Gemini stream chunk has empty candidates: {chunk}")
                     continue
                 if not chunk.candidates[0].content:
-                    logger.warning(f"Gemini stream chunk has empty content: {chunk}")
+                    if finish_reason:
+                        finished = True
+                    else:
+                        logger.warning(
+                            f"Gemini stream chunk has empty content: {chunk}"
+                        )
                     continue
 
                 chunk_parts = chunk.candidates[0].content.parts or []
@@ -1196,7 +1206,7 @@ class ProviderGoogleGenAI(Provider):
                     request.mark_first_token()
                     yield llm_response
 
-                if chunk.candidates[0].finish_reason:
+                if finish_reason:
                     # Process the final chunk for potential tool calls or other content
                     if chunk.candidates[0].content.parts:
                         final_response = LLMResponse("assistant", is_chunk=False)
@@ -1211,6 +1221,7 @@ class ProviderGoogleGenAI(Provider):
                     finished = True
 
         if tool_response is not None:
+            tool_response.finish_reason = finish_reason
             tool_response.usage = request.usage
             tool_response.context_token_usage = context_token_usage
             yield tool_response
@@ -1220,6 +1231,7 @@ class ProviderGoogleGenAI(Provider):
         if not final_response:
             final_response = LLMResponse("assistant", is_chunk=False)
 
+        final_response.finish_reason = finish_reason
         final_response.usage = request.usage
         final_response.context_token_usage = context_token_usage
 
@@ -1236,7 +1248,7 @@ class ProviderGoogleGenAI(Provider):
         self._ensure_usable_response(
             final_response,
             response_id=getattr(final_response, "id", None),
-            finish_reason=None,
+            finish_reason=finish_reason,
         )
 
         yield final_response

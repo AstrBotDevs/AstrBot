@@ -484,6 +484,12 @@
     "truncate_and_compress": {
       "hint": "AstrBot 如何管理工作记忆。详见: [上下文管理策略](https://docs.astrbot.app/use/context-compress.html)。",
       "description": "上下文管理策略",
+      "provider_settings": {
+        "show_compression_status": {
+          "description": "显示上下文压缩提示",
+          "hint": "聊天时压缩超过 2 秒才发送提示，每次对话请求最多提示一次。"
+        }
+      },
       "agent": {
         "config": {
           "compression": {
@@ -493,7 +499,7 @@
             },
             "keep_recent_ratio": {
               "description": "压缩时保留最近上下文比例",
-              "hint": "按当前上下文 token 数保留最近内容，范围 0-0.3。0.15 表示保留 15%；比例大于 0 时至少保留最后一轮。"
+              "hint": "按完整轮次保留近期原文，范围 0–0.3，默认按 15% 的 Token 预算保留。比例大于 0 时，多轮对话至少保留最近一轮。只有一轮已完成的对话时，仍可能整轮生成摘要。"
             },
             "provider_id": {
               "description": "压缩模型",

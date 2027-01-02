@@ -4,7 +4,7 @@ import hashlib
 import json
 import uuid
 from collections import Counter, defaultdict, deque
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import aclosing
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
@@ -1170,6 +1170,7 @@ class ConversationStore:
         reason="legacy_replace",
         origin="unknown",
         link_display: bool = True,
+        on_write_start: Callable[[], None] | None = None,
     ) -> ConversationAppendResult:
         """Atomically validate and append a batch, optionally committing legacy history.
 
@@ -1186,6 +1187,8 @@ class ConversationStore:
             origin: Host-attributed source of a legacy context replacement.
             link_display: Maintain display links in the transaction. Hosts without
                 display rows can opt out; existing callers retain projection.
+            on_write_start: Synchronous notification after acquiring the writer
+                reservation, before the first transaction operation.
 
         Returns:
             Acknowledged events and whether the complete batch was already stored.
@@ -1199,6 +1202,8 @@ class ConversationStore:
         drafts = [json.loads(serialized) for serialized in serialized_drafts]
         del serialized_drafts
         async with self.db.write_transaction() as session:
+            if on_write_start is not None:
+                on_write_start()
             event_ids = {draft["event_id"] for draft in drafts if draft.get("event_id")}
             # Bind one JSON array so large batches stay within SQLite's parameter limit.
             ids = func.json_each(json.dumps(list(event_ids))).table_valued("value")

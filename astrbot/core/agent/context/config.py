@@ -28,3 +28,5 @@ class ContextConfig:
     """Custom context compression method. If None, the default method is used."""
     request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None
     """Optional runtime event sink for summary model requests."""
+    llm_compress_model: str | None = None
+    """Per-request model override for the compression provider."""

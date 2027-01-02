@@ -3029,6 +3029,26 @@ def _make_tool_completion(finish_reason: str, arguments: str | None) -> ChatComp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["refusal", "tool_calls"])
+async def test_chat_stop_preserves_refusal_and_unsolicited_calls(reason):
+    provider = _make_provider()
+    completion = _make_tool_completion("stop", "{}")
+    message = completion.choices[0].message
+    if reason == "refusal":
+        message.tool_calls = None
+        message.refusal = "Declined"
+    else:
+        message.content = "Checking"
+    try:
+        result = await provider._parse_openai_completion(completion, tools=None)
+        assert result.completion_text == (message.content or message.refusal)
+        assert result.finish_reason == reason
+        assert not result.tools_call_name
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("finish_reason", "arguments", "expected_finish", "error_match"),
     [

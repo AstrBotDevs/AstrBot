@@ -753,6 +753,12 @@ async def test_anthropic_query_preserves_thinking_whitespace_and_extra_body_mode
     ("stop_reason", "tool_input", "expected_finish", "error_match"),
     [
         ("max_tokens", {"a": 1}, "length", None),
+        (
+            "model_context_window_exceeded",
+            {"a": 1},
+            "model_context_window_exceeded",
+            None,
+        ),
         ("tool_use", ["bad"], "tool_use", "JSON object"),
         ("tool_use", None, "tool_use", None),
         ("max_tokens", "thinking", "length", None),
@@ -797,6 +803,9 @@ async def test_anthropic_query_surfaces_max_tokens_and_invalid_tool_use(
     try:
         res = await provider._query({"model": "claude-test", "messages": []}, None)
         assert res.finish_reason == expected_finish
+        assert res.is_truncated == (
+            stop_reason in {"max_tokens", "model_context_window_exceeded"}
+        )
         if tool_input == "thinking":
             assert res.reasoning_content == "still thinking"
             assert res.completion_text == ""
@@ -862,6 +871,14 @@ async def test_anthropic_query_surfaces_max_tokens_and_invalid_tool_use(
             ("max_tokens", None),
             True,
             "length",
+            {},
+            [],
+        ),
+        (
+            [('{"k": 1}', True, None, "t1", "fn_1")],
+            ("model_context_window_exceeded",),
+            True,
+            "model_context_window_exceeded",
             {},
             [],
         ),

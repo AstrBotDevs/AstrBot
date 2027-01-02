@@ -730,7 +730,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         llm_response = LLMResponse("assistant", id=response_id)
         llm_response.finish_reason = (
             "length"
-            if status == "incomplete" and incomplete_reason == "max_output_tokens"
+            if incomplete_reason == "max_output_tokens"
             else (str(status) if status is not None else None)
         )
         text_parts: list[str] = []
@@ -742,12 +742,21 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         for item in self._field(response, "output", []) or []:
             item_type = self._field(item, "type")
             if item_type == "message":
+                # A completed request can still contain an unfinished message.
+                item_status = self._field(item, "status")
+                if (
+                    item_status in {"incomplete", "in_progress"}
+                    and not llm_response.is_truncated
+                ):
+                    llm_response.finish_reason = item_status
                 for content in self._field(item, "content", []) or []:
                     content_type = self._field(content, "type")
                     if content_type == "output_text":
                         text_parts.append(str(self._field(content, "text", "")))
                     elif content_type == "refusal":
                         text_parts.append(str(self._field(content, "refusal", "")))
+                        if not llm_response.is_truncated:
+                            llm_response.finish_reason = "refusal"
                 continue
 
             if item_type == "reasoning":
@@ -772,7 +781,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 reasoning_parts.extend(item_reasoning)
                 continue
 
-            if item_type == "function_call" and tools is not None:
+            if item_type == "function_call":
+                if tools is None:
+                    if not llm_response.is_truncated:
+                        llm_response.finish_reason = "tool_calls"
+                    continue
                 raw_call_id = self._field(item, "call_id", None)
                 call_id = raw_call_id if isinstance(raw_call_id, str) else ""
                 stripped_id = call_id.strip()

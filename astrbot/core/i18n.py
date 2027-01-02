@@ -7,6 +7,7 @@ CORE_MESSAGES = {
     "zh-CN": {
         "tool_call": "🔨 调用工具: {name}",
         "tool_call_pending": "🔨 调用工具...",
+        "context_compacting": "正在压缩上下文，请稍候……",
         "tool_result": "📎 返回结果: {result}",
         "llm_response_error": "LLM 响应错误: {detail}",
         "unknown_error": "未知错误",
@@ -24,6 +25,7 @@ CORE_MESSAGES = {
     "en-US": {
         "tool_call": "🔨 Calling tool: {name}",
         "tool_call_pending": "🔨 Calling tool...",
+        "context_compacting": "Compacting conversation history…",
         "tool_result": "📎 Result: {result}",
         "llm_response_error": "LLM response error: {detail}",
         "unknown_error": "Unknown error",

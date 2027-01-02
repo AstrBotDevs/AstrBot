@@ -20,7 +20,9 @@ The following commands are shipped with AstrBot and loaded by default:
 - `/reset`: Clear the context of the current conversation.
 - `/stop`: Stop Agent tasks currently running in the current session.
 - `/new`: Create and switch to a new conversation.
-- `/stats`: View token usage statistics for the current conversation.
+- `/context` shows estimated context usage and the automatic compression threshold.
+- `/compact` summarizes earlier messages on demand.
+- `/stats` shows cumulative token usage for the current conversation.
 - `/provider`: View or switch LLM Provider. This command requires admin permission.
 - `/dashboard_update`: Update AstrBot WebUI. This command requires admin permission.
 - `/set`: Set a session variable, commonly used for Agent Runner input variables such as Dify, Coze, or DashScope.
@@ -112,6 +114,20 @@ For the built-in Agent Runner, `/stop` asks the Agent Runner to stop the current
 For third-party Agent Runners such as `dify`, `coze`, `dashscope`, and `deerflow`, `/stop` directly stops registered running tasks in the current session.
 
 If there are no running tasks in the current session, AstrBot will report that no task is running.
+
+### `/context` and `/compact`
+
+Both commands require AstrBot Built-in AI.
+
+`/context` shows the chat model, context window, estimated occupancy and tokens remaining until automatic compression. In WebChat, the window reflects the selected model and provider settings. The estimate uses the last saved model count when available and otherwise uses saved messages. Switching models or adding new messages, system instructions and tool definitions can change the actual count. Checking usage makes no model call.
+
+`/compact` runs [context compression](./context-compress.md) before the threshold is reached. It uses the profile's compression model, instructions and recent history ratio. The summary request may incur a charge. Usage reported by the provider counts toward this conversation's `/stats`. Both counts in the result are estimates of saved history. AstrBot keeps the original if the summary was truncated or would not shorten the history.
+
+Add a focus such as `/compact Keep decisions and open tasks` to supplement the configured instructions for this summary only.
+
+Use `/compact --all` to summarize all completed turns, including the latest reply. You can add a focus after the flag, for example `/compact --all Keep decisions and open tasks`. This sets the recent history ratio to zero for one request. Your profile and automatic compression settings stay unchanged.
+
+By default, users can compact their own private or isolated conversations. Shared groups require an AstrBot administrator. You can adjust this permission separately in command management. If the conversation is busy, wait for the reply to finish and try again. Use `/stop` while AstrBot generates a summary or waits to write it. Once the history write starts, AstrBot finishes it and reports the outcome.
 
 ### `/stats`
 

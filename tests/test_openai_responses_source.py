@@ -351,6 +351,56 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message_status", "part", "reason"),
+    [
+        (
+            "incomplete",
+            {"type": "output_text", "text": "Partial", "annotations": []},
+            "incomplete",
+        ),
+        ("completed", {"type": "refusal", "refusal": "Declined"}, "refusal"),
+        (
+            "completed",
+            {"type": "output_text", "text": "Checking", "annotations": []},
+            "tool_calls",
+        ),
+    ],
+)
+async def test_completed_response_preserves_unusable_message_status(
+    message_status, part, reason
+):
+    provider = _make_provider()
+    output = [
+        {
+            "type": "message",
+            "id": "m",
+            "role": "assistant",
+            "status": message_status,
+            "content": [part],
+        }
+    ]
+    if reason == "tool_calls":
+        output.append(
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "lookup",
+                "arguments": "{}",
+                "status": "completed",
+            }
+        )
+    try:
+        result = await provider._parse_response(_make_response(output), tools=None)
+        assert result.finish_reason == reason
+        assert result.completion_text == (part.get("text") or part["refusal"])
+        assert not result.tools_call_name
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_parse_response_extracts_text_reasoning_usage_and_replay_state():
     provider = _make_provider()
     response = _make_response(
@@ -915,6 +965,10 @@ async def test_responses_content_filter_and_stream_max_output_tokens(monkeypatch
         status="incomplete",
         incomplete_details={"reason": "max_output_tokens"},
     )
+    # A compatible endpoint may omit the top-level status.
+    without_status = incomplete_response.model_copy(update={"status": None})
+    parsed = await provider._parse_response(without_status, tools)
+    assert parsed.is_truncated
 
     async def fake_stream():
         yield SimpleNamespace(type="response.incomplete", response=incomplete_response)

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Callable
 from copy import deepcopy
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -496,7 +497,13 @@ class ConversationEventWriter:
         self._pending.extend(drafts)
 
     async def save_history(
-        self, history: list[dict], *, token_usage=None, origin="unknown"
+        self,
+        history: list[dict],
+        *,
+        token_usage=None,
+        origin="unknown",
+        reason="legacy_replace",
+        on_write_start: Callable[[], None] | None = None,
     ) -> None:
         """Commit staged context at the old save boundary with revision checks.
 
@@ -504,9 +511,11 @@ class ConversationEventWriter:
             history: Final legacy working history.
             token_usage: Optional legacy current-context estimate.
             origin: Trusted source of changes since the latest staged snapshot.
+            reason: Why the working history was replaced.
+            on_write_start: Notify the caller when the write reservation is held.
         """
         async with self._lock:
-            self.stage_history(history, origin=origin)
+            self.stage_history(history, origin=origin, reason=reason)
             if token_usage is not None:
                 payload = {"changes": {}, "token_usage": token_usage}
                 if (
@@ -527,5 +536,6 @@ class ConversationEventWriter:
                 expected_leaf=self.leaf_event_id,
                 plugin_id=self._conversation.plugin_id,
                 link_display=self._link_display,
+                on_write_start=on_write_start,
             )
             await self._acknowledge(committed)

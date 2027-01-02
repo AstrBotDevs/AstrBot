@@ -16,6 +16,16 @@ from .token_counter import EstimateTokenCounter, TokenCounter
 if TYPE_CHECKING:
     from astrbot.core.provider.provider import Provider
 
+COMPRESSION_NOTICE_DELAY = 2.0
+
+
+class SummaryIncompleteError(RuntimeError):
+    """The provider returned text without completing a summary."""
+
+
+class SummaryTruncatedError(SummaryIncompleteError):
+    """The summary reached the model's output or context limit."""
+
 
 @runtime_checkable
 class ContextCompressor(Protocol):
@@ -68,6 +78,7 @@ class LLMSummaryCompressor:
     budget as exact context.
     """
 
+    DEFAULT_THRESHOLD_PERCENT = 82
     TASK_CONTINUATION_INSTRUCTION = (
         "If a task appears to be in progress, end the summary with the latest "
         "known result and the concrete next step to continue the task."
@@ -78,9 +89,11 @@ class LLMSummaryCompressor:
         provider: "Provider",
         keep_recent_ratio: float = 0.15,
         instruction_text: str | None = None,
-        compression_threshold: float = 0.82,
+        compression_threshold: float = DEFAULT_THRESHOLD_PERCENT / 100,
         token_counter: TokenCounter | None = None,
         request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None,
+        *,
+        model: str | None = None,
     ) -> None:
         """Initialize the LLM summary compressor.
 
@@ -92,8 +105,10 @@ class LLMSummaryCompressor:
             compression_threshold: The compression trigger threshold (default: 0.82).
             token_counter: Optional context token estimator.
             request_event_emitter: Optional acknowledged runner event sink.
+            model: Optional request override without changing the shared provider.
         """
         self.provider = provider
+        self.model = model
         self.request_event_emitter = request_event_emitter
         self.keep_recent_ratio = min(max(float(keep_recent_ratio), 0.0), 0.3)
         self.compression_threshold = compression_threshold
@@ -136,8 +151,8 @@ class LLMSummaryCompressor:
 
         The token budget is computed from the current context token count and
         `keep_recent_ratio`, then floored by `int(...)`. Mapping that budget to
-        rounds is round-granular: a positive ratio always preserves the latest
-        whole round, even if that round itself exceeds the budget. Earlier
+        rounds initially reserves the latest whole round for a positive ratio.
+        A lone completed round can still be summarized by __call__. Earlier
         rounds are added only while the accumulated recent rounds stay within
         the budget. No round is split.
         """
@@ -170,6 +185,8 @@ class LLMSummaryCompressor:
 
         Raises:
             RuntimeError: If the model fails or returns no summary.
+            SummaryIncompleteError: If the provider did not complete the summary.
+            SummaryTruncatedError: If generation reached an output or context limit.
         """
         from .round_utils import split_into_rounds
 
@@ -302,10 +319,29 @@ class LLMSummaryCompressor:
             response = await self.provider.text_chat(
                 contexts=sanitized_summary_contexts,
                 request_max_retries=1,
+                model=self.model,
             )
             summary_content = (response.completion_text or "").strip()
             if response.role == "err":
                 raise RuntimeError(summary_content or "Summary model returned an error")
+            if response.is_truncated:
+                raise SummaryTruncatedError(
+                    "The summary reached the model's output limit or context window. "
+                    "The original context was retained."
+                )
+            # Some providers omit the finish reason. When one is supplied, only
+            # a normal text completion may replace the conversation history.
+            reason = (response.finish_reason or "").lower()
+            if (
+                response.role != "assistant"
+                or response.is_chunk
+                or response.tools_call_name
+                or reason not in {"", "stop", "end_turn", "stop_sequence", "completed"}
+            ):
+                raise SummaryIncompleteError(
+                    f"Summary generation did not complete (finish_reason={reason!r}). "
+                    "The original context was retained."
+                )
             if not summary_content:
                 raise RuntimeError("Summary model returned an empty summary")
             status = "completed"
@@ -314,6 +350,8 @@ class LLMSummaryCompressor:
             raise
         except Exception as exc:
             error_code = type(exc).__name__
+            if isinstance(exc, SummaryIncompleteError):
+                raise
             raise RuntimeError(
                 f"Context compression failed: {str(exc) or error_code}"
             ) from exc
@@ -328,7 +366,7 @@ class LLMSummaryCompressor:
                     "purpose": "compaction",
                     "status": status,
                     "provider_id": self.provider.provider_config.get("id", ""),
-                    "model": self.provider.get_model(),
+                    "model": self.model or self.provider.get_model(),
                 }
                 if response is not None and response.usage is not None:
                     payload["usage"] = {

@@ -52,11 +52,12 @@ from astrbot.core.provider.provider import Provider
 from astrbot.core.utils.async_generator import iterate_in_task
 from astrbot.core.utils.event_id import new_event_id
 
-from ..context.compressor import ContextCompressor
+from ..context.compressor import COMPRESSION_NOTICE_DELAY, ContextCompressor
 from ..context.config import ContextConfig
 from ..context.manager import ContextManager
 from ..context.token_counter import EstimateTokenCounter, TokenCounter
 from ..events import (
+    ContextCompacting,
     JsonObject,
     MessageCompleted,
     ReasoningDelta,
@@ -295,6 +296,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         conversation_writer: "ConversationEventWriter | None" = None,
         *,
         tool_image_max_size: int | None = None,
+        llm_compress_model: str | None = None,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
@@ -327,6 +329,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             llm_compress_instruction=self.llm_compress_instruction,
             llm_compress_keep_recent_ratio=self.llm_compress_keep_recent_ratio,
             llm_compress_provider=self.llm_compress_provider,
+            llm_compress_model=llm_compress_model,
             custom_token_counter=self.custom_token_counter,
             custom_compressor=self.custom_compressor,
             request_event_emitter=conversation_event_sink,
@@ -549,12 +552,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         awaitable: T.Awaitable[AwaitableResultT],
         *,
         interrupt_for_steering: bool = False,
+        progress: tuple[float, RunnerEventPayload] | None = None,
     ) -> AwaitableResultT | None:
         """Await work until completion, stop, or an allowed steer.
 
         Args:
             awaitable: Operation to execute.
             interrupt_for_steering: Allow pending input to preempt model generation.
+            progress: Optional delay in seconds and event for a slow operation.
 
         Returns:
             The operation result, or None when user cancellation wins the race.
@@ -570,10 +575,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if interrupt_for_steering:
             waiters.add(asyncio.create_task(self._steering_signal.wait()))
         try:
-            await asyncio.wait(
-                {operation_task, *waiters},
+            tasks = {operation_task, *waiters}
+            done, _ = await asyncio.wait(
+                tasks,
+                timeout=progress[0] if progress else None,
                 return_when=asyncio.FIRST_COMPLETED,
             )
+            if not done and progress:
+                await self._events.emit(progress[1])
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if not self._is_stop_requested() and not (
                 interrupt_for_steering and self._steering_signal.is_set()
             ):
@@ -1443,7 +1453,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             self.request_context_manager.process(
                 self.run_context.messages,
                 trusted_token_usage=token_usage,
-            )
+            ),
+            progress=(COMPRESSION_NOTICE_DELAY, ContextCompacting()),
         )
         if processed_messages is None:
             await self._finalize_aborted_step()
@@ -1635,10 +1646,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 ):
                     if llm_resp.is_truncated:
                         error_text = (
-                            "Tool call failed repeatedly: model output reached the "
-                            "output token limit (max_tokens) and truncated tool "
-                            "arguments. Please shorten the request or increase "
-                            "max_tokens."
+                            "Tool call failed repeatedly: the model hit the output "
+                            "limit (max_tokens) or filled the context window. "
+                            "Please shorten the request or use a model with "
+                            "higher limits."
                         )
                     else:
                         first_error = next(iter(llm_resp.tools_call_errors.values()))
@@ -2052,10 +2063,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     if llm_response.is_truncated:
                         tool_err_msg = (
                             f"error: Tool '{func_tool_name}' was not executed because "
-                            "the response reached the output token limit (max_tokens) "
-                            "and its arguments may be truncated. Re-issue the tool "
-                            "call with shorter, complete arguments, or split the work "
-                            "into smaller tool calls."
+                            "the model hit the output limit (max_tokens) or filled "
+                            "the context window. Arguments may be truncated. "
+                            "Re-issue the tool call with shorter, complete arguments, "
+                            "or split the work into smaller tool calls."
                         )
                     else:
                         tool_err_msg = (

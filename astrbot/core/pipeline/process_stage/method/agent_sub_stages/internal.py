@@ -56,6 +56,7 @@ class InternalAgentSubStage(Stage):
         self.streaming_response = settings["streaming_response"]
         self.unsupported_streaming_strategy = settings["unsupported_streaming_strategy"]
         self.show_tool_use = settings.get("show_tool_use_status", True)
+        self.show_compression_status = settings.get("show_compression_status", False)
         self.show_tool_call_result = settings.get("show_tool_call_result", False)
         self.buffer_intermediate_messages = settings.get(
             "buffer_intermediate_messages", False
@@ -192,6 +193,7 @@ class InternalAgentSubStage(Stage):
                 emit_output=emit_output,
                 stream_to_general=stream_to_general,
                 show_tool_use=self.show_tool_use,
+                show_compression_status=self.show_compression_status and not is_wakeup,
                 show_tool_call_result=self.show_tool_call_result,
                 show_reasoning=show_reasoning,
                 buffer_intermediate_messages=self.buffer_intermediate_messages,

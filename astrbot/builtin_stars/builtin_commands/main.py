@@ -4,6 +4,7 @@ from astrbot.core.star.filter.command import GreedyStr
 
 from .commands import (
     AdminCommands,
+    ContextCommands,
     ConversationCommands,
     HelpCommand,
     NameCommand,
@@ -19,6 +20,7 @@ class Main(star.Star):
         self.context = context
 
         self.admin_c = AdminCommands(self.context)
+        self.context_c = ContextCommands(self.context)
         self.conversation_c = ConversationCommands(self.context)
         self.help_c = HelpCommand(self.context)
         self.name_c = NameCommand(self.context)
@@ -59,6 +61,17 @@ class Main(star.Star):
     async def new_conv(self, message: AstrMessageEvent) -> None:
         """Create a new conversation."""
         await self.conversation_c.new_conv(message)
+
+    @filter.command("context")
+    async def context_usage(self, message: AstrMessageEvent) -> None:
+        """Show current context occupancy and the automatic compression threshold."""
+        await self.context_c.run(message)
+
+    @filter.command("compact")
+    @filter.permission_type(filter.PermissionType.SHARED_GROUP_ADMIN)
+    async def compact(self, message: AstrMessageEvent, focus: GreedyStr) -> None:
+        """Summarize older messages in the current conversation."""
+        await self.context_c.run(message, compact=True, focus=focus)
 
     @filter.command("stats")
     async def stats(self, message: AstrMessageEvent) -> None:

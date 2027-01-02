@@ -189,6 +189,7 @@ DEFAULT_CONFIG = {
         "prompt_prefix": "{{prompt}}",
         "streaming_response": False,
         "show_tool_use_status": False,
+        "show_compression_status": False,
         "show_tool_call_result": False,
         "buffer_intermediate_messages": False,
         "max_quoted_fallback_images": 20,
@@ -3317,6 +3318,9 @@ CONFIG_METADATA_2 = {
                     "show_tool_use_status": {
                         "type": "bool",
                     },
+                    "show_compression_status": {
+                        "type": "bool",
+                    },
                     "show_tool_call_result": {
                         "type": "bool",
                     },
@@ -4372,6 +4376,14 @@ CONFIG_METADATA_3 = {
                 "description": "上下文管理策略",
                 "type": "object",
                 "items": {
+                    "provider_settings.show_compression_status": {
+                        "description": "显示上下文压缩提示",
+                        "hint": "聊天时压缩超过 2 秒才发送提示，每次对话请求最多提示一次。",
+                        "type": "bool",
+                        "condition": {
+                            "agent.runtime": "astrbot",
+                        },
+                    },
                     "agent.config.compression.instruction": {
                         "description": "上下文压缩提示词",
                         "type": "text",
@@ -4386,7 +4398,7 @@ CONFIG_METADATA_3 = {
                         "type": "float",
                         "collapsed": True,
                         "slider": {"min": 0, "max": 0.3, "step": 0.01},
-                        "hint": "按当前上下文 token 数保留最近内容，范围 0-0.3。0.15 表示保留 15%；比例大于 0 时至少保留最后一轮。",
+                        "hint": "按完整轮次保留近期原文，范围 0–0.3，默认按 15% 的 Token 预算保留。比例大于 0 时，多轮对话至少保留最近一轮。只有一轮已完成的对话时，仍可能整轮生成摘要。",
                         "condition": {
                             "agent.runtime": "astrbot",
                         },

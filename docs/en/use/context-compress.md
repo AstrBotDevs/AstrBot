@@ -13,9 +13,12 @@ When the context window is nearly full, AstrBot asks a model to summarize older 
 2. Go to **AI → Advanced → Context Management Strategy**. If this section is missing, confirm that you are using AstrBot Built-in AI and that **Enable AI** is on. See [Agent Execution Mode](./agent-runner.md) for switching modes.
 3. Choose a **Compression Model** or leave it empty to use the current chat model.
 4. Expand **More Settings** to adjust **Context Compression Instruction**, **Recent Context Token Ratio to Keep**, or **Fallback context window size**.
-5. Click **Save Configuration** at the bottom right.
+5. Optionally enable **Show context compression status**. This is off by default. When automatic or manual compression takes longer than two seconds, AstrBot sends one notice per turn at most. Scheduled and background tasks stay silent.
+6. Click **Save Configuration** at the bottom right.
 
 These settings belong to the selected profile. Check each profile separately if your bots use different ones.
+
+Use `/context` to check estimated usage or `/compact` to summarize earlier messages on demand. Use `/compact --all` to include all completed turns in the summary, even those normally kept verbatim. See [Built-in Commands](./command.md) for permissions and how tokens are counted.
 
 ## Compression Settings
 
@@ -24,7 +27,7 @@ After an upgrade, AstrBot ignores previous turn limits and truncation settings. 
 | Setting | Meaning and recommendation |
 | --- | --- |
 | Compression Model | Leave empty to use the current session's chat model, or choose a configured chat model. Its context window must be large enough for the material being summarized. |
-| Recent Context Token Ratio to Keep | Defaults to `0.15`: a budget of 15% of the current context's tokens is used to retain recent content unchanged. The range is `0–0.3`. AstrBot keeps whole turns rather than cutting at an exact token boundary; a positive ratio keeps at least the latest turn. |
+| Recent Context Token Ratio to Keep | Set a fraction from `0` to `0.3`. The default of `0.15` reserves 15% of the current token count for recent messages. AstrBot keeps whole turns. A positive ratio preserves at least the latest turn in a multi-turn chat. If the chat contains just one completed turn, `/compact` may replace it with a summary. |
 | Context Compression Instruction | Leave empty for the default prompt. A custom prompt can ask the summary to preserve the task goal, completed steps, key conclusions, file paths, and next actions. |
 
 The default summary focuses on the user's goal, task progress, conclusions, useful tool results, and materials already read so work can continue.
@@ -37,7 +40,7 @@ When using Gemini's reported usage to decide whether to compress, AstrBot exclud
 
 If you remove or disable the configured model, select another one or clear **Compression Model**. Otherwise, AstrBot reports the unavailable model when preparing a chat request.
 
-If the compression model fails or returns an empty summary, AstrBot stops the request, reports the error, and keeps the original conversation history. Check that the **Compression Model** is configured and available before retrying.
+AstrBot keeps the original context if the compression model fails, returns an empty summary, explicitly refuses or reports an unfinished response. If the model hits its output limit, request a shorter summary or raise the limit. If it runs out of context space during generation, choose a compression model with a larger window. These checks apply to automatic compression, `/compact` and `/compact --all`.
 
 If the summary and recent messages are still too long, AstrBot keeps them together. The chat model may still report a context limit error. Reduce the size of the input or tool output, or choose a model with a larger context window.
 

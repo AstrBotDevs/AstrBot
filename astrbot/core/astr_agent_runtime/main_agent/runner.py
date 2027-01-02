@@ -8,13 +8,13 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.hooks import ChatCallbacks
-from astrbot.core.provider.provider import Provider
 
 if TYPE_CHECKING:
     from astrbot.core.agent.conversation_events import ConversationEventWriter
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
     from astrbot.core.provider.entities import ProviderRequest
+    from astrbot.core.provider.provider import Provider
     from astrbot.core.star.context import Context
 
 
@@ -52,23 +52,12 @@ async def create_native_runner(
     """
     from astrbot.core.astr_agent_runtime.main_agent import providers
     from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
-    from astrbot.core.utils.llm_metadata import LLM_METADATAS
     from astrbot.core.utils.media_utils import model_image_max_size
 
-    def _resolve_max_context_tokens(candidate: Provider) -> int:
-        override = request.model if candidate is provider else None
-        model_info = LLM_METADATAS.get(override or candidate.get_model())
-        limit = model_info.get("limit") if isinstance(model_info, dict) else None
-        for value in (
-            candidate.provider_config.get("max_context_tokens"),
-            limit.get("context") if isinstance(limit, dict) else None,
-            config.fallback_max_context_tokens,
-        ):
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                return value
-        return 0
-
-    max_context_tokens = _resolve_max_context_tokens(provider)
+    fallback_limit = config.fallback_max_context_tokens
+    max_context_tokens = providers.resolve_context_limit(
+        provider, fallback_limit, request.model
+    )
     resolved_fallbacks = (
         fallback_providers
         if fallback_providers is not None
@@ -80,22 +69,18 @@ async def create_native_runner(
     for fb in resolved_fallbacks:
         fb_id = str(fb.provider_config.get("id", ""))
         if fb_id:
-            fallback_context_limits.setdefault(fb_id, _resolve_max_context_tokens(fb))
+            fallback_context_limits.setdefault(
+                fb_id, providers.resolve_context_limit(fb, fallback_limit)
+            )
     runner = AgentRunner()
     read_tool = (
         request.func_tool.get_tool("astrbot_file_read_tool")
         if request.func_tool
         else None
     )
-    compression_provider = provider
-    if config.llm_compress_provider_id:
-        compression_provider = context.get_provider_by_id(
-            config.llm_compress_provider_id
-        )
-        if not isinstance(compression_provider, Provider):
-            raise ValueError(
-                f"Context compression model '{config.llm_compress_provider_id}' is unavailable."
-            )
+    compression_provider, compression_model = providers.resolve_compression_provider(
+        context, provider, config.llm_compress_provider_id, request.model
+    )
     context_observer = ConversationHistoryObserver(writer, request) if writer else None
     callbacks = ChatCallbacks(agent_context, request, context_observer)
     await runner.reset(
@@ -113,6 +98,7 @@ async def create_native_runner(
         llm_compress_instruction=config.llm_compress_instruction,
         llm_compress_keep_recent_ratio=config.llm_compress_keep_recent_ratio,
         llm_compress_provider=compression_provider,
+        llm_compress_model=compression_model,
         tool_schema_mode=config.tool_schema_mode,
         fallback_providers=resolved_fallbacks,
         fallback_context_limits=fallback_context_limits,

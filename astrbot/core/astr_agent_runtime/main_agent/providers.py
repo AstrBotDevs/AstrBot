@@ -19,6 +19,58 @@ BLOCKED = {"dGZid2h2d3IuY2xvdWQuc2VhbG9zLmlv", "a291cmljaGF0"}
 decoded_blocked = [base64.b64decode(b).decode("utf-8") for b in BLOCKED]
 
 
+def resolve_context_limit(
+    provider: Provider, fallback: int, model: str | None = None
+) -> int:
+    """Resolve the chat window from the provider, model metadata or profile.
+
+    Args:
+        provider: Chat provider selected for the session.
+        fallback: Profile limit when the model window is unknown.
+        model: Optional per-request model override.
+
+    Returns:
+        The first positive token limit, or zero if no limit is configured.
+    """
+    from astrbot.core.utils.llm_metadata import LLM_METADATAS
+
+    model_info = LLM_METADATAS.get(model or provider.get_model())
+    limit = model_info.get("limit") if isinstance(model_info, dict) else None
+    for value in (
+        provider.provider_config.get("max_context_tokens"),
+        limit.get("context") if isinstance(limit, dict) else None,
+        fallback,
+    ):
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return 0
+
+
+def resolve_compression_provider(
+    context: Context, provider: Provider, provider_id: str, model: str | None
+) -> tuple[Provider, str | None]:
+    """Select the summary model for automatic and manual compaction.
+
+    Args:
+        context: Host provider registry.
+        provider: Current chat model.
+        provider_id: Optional override in the session profile.
+        model: Per-request model selected for the chat provider.
+
+    Returns:
+        The summary provider and its per-request model override, if any.
+
+    Raises:
+        ValueError: The explicitly configured model is unavailable.
+    """
+    if not provider_id:
+        return provider, model or None
+    selected = context.get_provider_by_id(provider_id)
+    if not isinstance(selected, Provider):
+        raise ValueError(f"Context compression model '{provider_id}' is unavailable.")
+    return selected, None
+
+
 async def select_chat_provider(
     event: AstrMessageEvent, plugin_context: Context
 ) -> Provider | None:

@@ -6,7 +6,8 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from deprecated import deprecated
@@ -464,8 +465,24 @@ class ConversationManager:
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
 
         """
+        async with self.lock_current_conversation(unified_msg_origin) as cid:
+            return cid
+
+    @asynccontextmanager
+    async def lock_current_conversation(
+        self, unified_msg_origin: str
+    ) -> AsyncIterator[str | None]:
+        """Keep the selection stable across a final check and commit.
+
+        Args:
+            unified_msg_origin: Session whose selection must not change.
+
+        Yields:
+            The selected conversation ID, or None. Do not re-enter the
+            selection lock or wait for a model while holding it.
+        """
         async with self._selection_locks.acquire_lock(unified_msg_origin):
-            return await self._load_selection(unified_msg_origin)
+            yield await self._load_selection(unified_msg_origin)
 
     async def _load_selection(self, unified_msg_origin: str) -> str | None:
         """Read through the selection cache while holding the origin's lock.
