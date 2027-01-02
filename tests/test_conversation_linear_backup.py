@@ -39,6 +39,21 @@ async def test_backup_round_trip_keeps_recycled_baseline_distinct_from_empty(dat
     assert status[current.revision.leaf_event_id] == "available"
     assert status[None] == "available"
 
+    # Pre-fix V3 backups with unpruned non-user rebases are pruned on import.
+    pre_fix = deepcopy(exported)
+    next(e for e in pre_fix["conversation_events"] if e["event_id"] == old_id)[
+        "payload"
+    ] = {
+        "reason": "legacy_replace",
+        "origin": "unknown",
+        "messages": [],
+    }
+    await importer._clear_main_db()
+    await importer._import_main_database(pre_fix)
+    assert (await store.get_context_availability(conv.conversation_id, [old_id]))[
+        old_id
+    ] == "pruned"
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("baseline", ["missing-baseline", None])
