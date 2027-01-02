@@ -257,7 +257,13 @@ class OpenApiChatRequest(OpenModel):
 
 class ImMessageRequest(OpenModel):
     umo: str | None = None
-    message: Any = None
+    message: Any = Field(
+        None,
+        description=(
+            'Text or a list of IM parts. Use {"type":"at","user_id":"12345"} for a user '
+            'or {"type":"at_all"} for everyone on supported platforms.'
+        ),
+    )
     type: str | None = None
 
 

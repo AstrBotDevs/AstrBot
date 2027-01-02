@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -9,6 +11,8 @@ from uuid import uuid4
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
+from astrbot.core.message.components import At, AtAll
+from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_session import MessageSesion
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
     build_message_chain_from_payload,
@@ -673,11 +677,64 @@ class OpenApiService:
     def get_chat_configs(self) -> dict:
         return {"configs": self.get_chat_config_list()}
 
-    async def build_message_chain_from_payload(self, message_payload: str | list):
+    async def build_message_chain_from_payload(
+        self, message_payload: str | list, *, media_stack: AsyncExitStack | None = None
+    ) -> MessageChain:
+        """Validate IM mentions before resolving attachments.
+
+        Args:
+            message_payload: Text or IM message parts.
+            media_stack: Keeps converted audio available through delivery.
+
+        Returns:
+            The outbound message chain.
+
+        Raises:
+            ValueError: The message is invalid or empty.
+        """
+        if isinstance(message_payload, list):
+            message_payload = message_payload.copy()
+            for index, part in enumerate(message_payload):
+                if not isinstance(part, dict) or part.get("type") not in (
+                    "at",
+                    "at_all",
+                ):
+                    continue
+                if part["type"] == "at_all":
+                    if part.keys() != {"type"}:
+                        raise ValueError("at_all accepts only the type field")
+                    message_payload[index] = AtAll()
+                    continue
+
+                user_id = part.get("user_id")
+                if part.keys() != {"type", "user_id"}:
+                    raise ValueError("at requires exactly type and user_id")
+                if isinstance(user_id, bool) or not isinstance(user_id, (str, int)):
+                    raise ValueError("at user_id must be a string or integer")
+
+                # Adapters may embed IDs in markup.
+                identifier = str(user_id)
+                if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:-]*", identifier):
+                    raise ValueError("Invalid at user_id format")
+                if identifier.lower() in {
+                    "all",
+                    "everyone",
+                    "here",
+                    "channel",
+                    "online",
+                }:
+                    raise ValueError("Reserved user_id; use at_all to mention everyone")
+
+                mention = At(qq=identifier)
+                # Pydantic v1 converts IDs like "001" to integers.
+                mention.qq = identifier
+                message_payload[index] = mention
+
         return await build_message_chain_from_payload(
             message_payload,
             get_attachment_by_id=self.db.get_attachment_by_id,
             strict=True,
+            media_stack=media_stack,
         )
 
     async def send_message(self, post_data: object) -> None:
@@ -710,8 +767,11 @@ class OpenApiService:
             )
 
         try:
-            message_chain = await self.build_message_chain_from_payload(message_payload)
-            await platform_inst.send_by_session(session, message_chain)
+            async with AsyncExitStack() as media_stack:
+                message_chain = await self.build_message_chain_from_payload(
+                    message_payload, media_stack=media_stack
+                )
+                await platform_inst.send_by_session(session, message_chain)
         except OpenApiServiceError:
             raise
         except ValueError as exc:

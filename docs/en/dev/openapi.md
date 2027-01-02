@@ -117,6 +117,8 @@ Supported `type` values:
 | `record` | `attachment_id` | - | Audio attachment segment |
 | `file` | `attachment_id` | - | Generic file segment |
 | `video` | `attachment_id` | - | Video attachment segment |
+| `at` | `user_id` | - | Mention a user (outbound IM only) |
+| `at_all` | - | - | Mention everyone (outbound IM only) |
 
 * The `reply` segment is currently only supported for `/api/v1/chat`, not for `POST /api/v1/im/messages`.
 
@@ -157,6 +159,24 @@ Notes:
   ]
 }
 ```
+
+To mention a user in a group chat, replace the bot, group, and user IDs below.
+
+```json
+{
+  "umo": "qq_bot:GroupMessage:123456",
+  "message": [
+    { "type": "at", "user_id": "10001" },
+    { "type": "plain", "text": " Service error. Please check the logs." }
+  ]
+}
+```
+
+- Pass `user_id` as a non-negative integer or a string. Use strings for long numeric IDs to preserve precision.
+- String IDs must start with an ASCII letter, digit, or underscore. Subsequent characters can also include `.`, `:`, and `-`. The names `all`, `everyone`, `here`, `channel`, and `online` are reserved regardless of case.
+- To mention everyone, replace the first part with `{ "type": "at_all" }` without additional fields.
+
+> Notifications depend on the platform and bot permissions. Include `plain` text because some platforms ignore mentions.
 
 ## Example
 
