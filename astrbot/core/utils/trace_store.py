@@ -339,6 +339,32 @@ class TraceStore:
                             len(data.encode()),
                         ),
                     )
+                if "span_patch" in payload:
+                    patch = payload["span_patch"]
+                    patch_count = int(patch["tool_call_count"])
+                    row = connection.execute(
+                        "SELECT data FROM spans WHERE span_id=? AND trace_id=?",
+                        (patch["span_id"], trace_id),
+                    ).fetchone()
+                    if row is not None:
+                        span_data = json.loads(row[0])
+                        attrs_obj = span_data.setdefault("attributes", {})
+                        if patch_count > int(
+                            attrs_obj.get("astrbot.tool_call_count") or 0
+                        ):
+                            attrs_obj["astrbot.tool_call_count"] = patch_count
+                            patched = json.dumps(
+                                span_data, ensure_ascii=False, separators=(",", ":")
+                            )
+                            connection.execute(
+                                "UPDATE spans SET data=?, size_bytes=? WHERE span_id=? AND trace_id=?",
+                                (
+                                    patched,
+                                    len(patched.encode()),
+                                    patch["span_id"],
+                                    trace_id,
+                                ),
+                            )
 
     def _run(self) -> None:
         """Own the connection, batch writes, and perform bounded retention."""

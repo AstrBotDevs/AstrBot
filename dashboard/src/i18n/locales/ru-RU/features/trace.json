@@ -93,7 +93,9 @@
   "chips": {
     "provider": "Провайдер: {id}",
     "persona": "Персона: {id}",
-    "toolCalls": "Вызовов инструментов: {count}"
+    "toolCalls": "Вызовов инструментов: {count}",
+    "toolCallsTruncated": "Вызовов инструментов: {total} (сохранено: {recorded})",
+    "toolCallsRecorded": "Записано вызовов инструментов: {count}"
   },
   "groups": {
     "handlerStart": "Вызваны несколько обработчиков плагинов",

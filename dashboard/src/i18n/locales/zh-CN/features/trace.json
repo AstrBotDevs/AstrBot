@@ -93,7 +93,9 @@
   "chips": {
     "provider": "提供商：{id}",
     "persona": "人格：{id}",
-    "toolCalls": "{count} 次工具调用"
+    "toolCalls": "{count} 次工具调用",
+    "toolCallsTruncated": "{total} 次工具调用（保留 {recorded} 条详情）",
+    "toolCallsRecorded": "已记录 {count} 次工具调用"
   },
   "groups": {
     "handlerStart": "触发多个插件处理器",

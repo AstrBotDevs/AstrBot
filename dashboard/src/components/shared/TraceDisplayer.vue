@@ -259,15 +259,24 @@ const timelineRows = computed(() => {
   const rows = [];
   const agentErrors = new Map();
   const agentMetadata = new Map();
+  const truncated = Boolean(selectedEvent.value?.truncated);
   for (const group of timelineGroups.value) {
+    if (group.agentId) {
+      const reported = group.records[0]?.fields?.tool_call_count;
+      if (Number.isSafeInteger(reported) && reported >= 0) {
+        const metadata = agentMetadata.get(group.agentId) || { models: [], personas: [], toolCalls: 0, reportedToolCalls: null };
+        metadata.reportedToolCalls = reported;
+        agentMetadata.set(group.agentId, metadata);
+      }
+    }
     for (const id of group.ancestors) {
       agentErrors.set(id, (agentErrors.get(id) || 0) + group.records.filter((record) => record.fields.status === "error").length);
     }
     // Attribute metadata to the nearest Agent, including through plugin/tool spans.
     const owner = group.ancestors.at(-1);
     if (!owner) continue;
-    if (!agentMetadata.has(owner)) agentMetadata.set(owner, { models: [], personas: [], toolCalls: 0 });
-    const metadata = agentMetadata.get(owner);
+    const metadata = agentMetadata.get(owner) || { models: [], personas: [], toolCalls: 0, reportedToolCalls: null };
+    agentMetadata.set(owner, metadata);
     for (const record of group.records) {
       if (record.action === "astr_agent_prepare") {
         const provider = record.fields.chat_provider;
@@ -278,6 +287,20 @@ const timelineRows = computed(() => {
         if (persona && !metadata.personas.includes(persona)) metadata.personas.push(persona);
       }
       if (record.action === "agent_tool_call") metadata.toolCalls += 1;
+    }
+  }
+  for (const metadata of agentMetadata.values()) {
+    const recorded = metadata.toolCalls;
+    const reported = metadata.reportedToolCalls;
+    const total = reported !== null ? Math.max(reported, recorded) : recorded;
+    if (total <= 0) {
+      metadata.toolCallsLabel = "";
+    } else if (reported !== null && total > recorded) {
+      metadata.toolCallsLabel = tm("chips.toolCallsTruncated", { total, recorded });
+    } else if (reported === null && truncated) {
+      metadata.toolCallsLabel = tm("chips.toolCallsRecorded", { count: recorded });
+    } else {
+      metadata.toolCallsLabel = tm("chips.toolCalls", { count: total });
     }
   }
   for (const group of timelineGroups.value) {
@@ -515,6 +538,16 @@ function processNewTraces(newTraces) {
         if (record.action === "pipeline_end") event.completed = true;
         if (record.status === "error" || record.fields?.status === "error") event.status = "error";
         else if (record.action === "pipeline_end") event.status = event.status === "error" ? "error" : "success";
+      }
+    }
+    const spanPatch = packet?.span_patch;
+    if (spanPatch?.span_id && Number.isSafeInteger(spanPatch.tool_call_count) && spanPatch.tool_call_count >= 0) {
+      for (const record of event.records) {
+        if (record.operation_span_id !== spanPatch.span_id) continue;
+        const prev = Number.isSafeInteger(record.fields?.tool_call_count) ? record.fields.tool_call_count : 0;
+        if (spanPatch.tool_call_count > prev) {
+          record.fields = { ...record.fields, tool_call_count: spanPatch.tool_call_count };
+        }
       }
     }
     event.records.sort((a, b) => (a.time || 0) - (b.time || 0));
@@ -1190,7 +1223,7 @@ onBeforeUnmount(() => {
                         <div v-if="model.provider">{{ tm("chips.provider", { id: model.provider }) }}</div>
                       </v-tooltip>
                       <v-chip v-for="persona in row.agentInfo.personas" :key="persona" class="timeline-metadata-chip" size="x-small" variant="tonal" :title="tm('chips.persona', { id: persona })"><template #prepend><Heart :size="12" aria-hidden="true" /></template>{{ persona }}</v-chip>
-                      <v-chip v-if="row.agentInfo.toolCalls" class="timeline-metadata-chip" size="x-small" variant="tonal"><template #prepend><Wrench :size="12" aria-hidden="true" /></template>{{ tm("chips.toolCalls", { count: row.agentInfo.toolCalls }) }}</v-chip>
+                      <v-chip v-if="row.agentInfo.toolCallsLabel" class="timeline-metadata-chip" size="x-small" variant="tonal"><template #prepend><Wrench :size="12" aria-hidden="true" /></template>{{ row.agentInfo.toolCallsLabel }}</v-chip>
                     </template>
                     <v-chip v-if="row.category" size="x-small" variant="tonal">{{ tm(`handlerCategories.${row.category}`) }}</v-chip>
                     <span v-if="row.group" class="timeline-group-count">{{ tm("groups.count", { count: row.group.records.length }) }}</span>

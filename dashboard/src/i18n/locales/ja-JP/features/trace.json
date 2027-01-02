@@ -93,7 +93,9 @@
   "chips": {
     "provider": "プロバイダー: {id}",
     "persona": "ペルソナ: {id}",
-    "toolCalls": "ツール呼び出し {count} 回"
+    "toolCalls": "ツール呼び出し {count} 回",
+    "toolCallsTruncated": "ツール呼び出し {total} 回（詳細 {recorded} 件を保持）",
+    "toolCallsRecorded": "ツール呼び出し {count} 回を記録"
   },
   "groups": {
     "handlerStart": "複数のプラグインハンドラーを実行",
