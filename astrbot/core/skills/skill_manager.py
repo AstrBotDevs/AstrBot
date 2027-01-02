@@ -972,22 +972,22 @@ class SkillManager:
         if not _is_valid_skill_name(name):
             raise ValueError(f"Invalid skill name: {name!r}")
 
-        if self.is_sandbox_only_skill(name):
-            raise PermissionError(
-                "Sandbox preset skill cannot be deleted from local skill management."
-            )
-        if self.is_plugin_skill(name):
-            raise PermissionError(
-                "Plugin-provided skill cannot be deleted from local skill management."
-            )
-
         skills_root = Path(self.skills_root).resolve(strict=False)
         skill_dir = (
             next((e for e in skills_root.iterdir() if e.name == name), None)
             if skills_root.is_dir()
             else None
         )
-        if skill_dir is not None:
+        if skill_dir is None:
+            if self.is_sandbox_only_skill(name):
+                raise PermissionError(
+                    "Sandbox preset skill cannot be deleted from local skill management."
+                )
+            if self.is_plugin_skill(name):
+                raise PermissionError(
+                    "Plugin-provided skill cannot be deleted from local skill management."
+                )
+        else:
             shutil.rmtree(skill_dir)
 
         # Ensure UI consistency even when there is no active sandbox session

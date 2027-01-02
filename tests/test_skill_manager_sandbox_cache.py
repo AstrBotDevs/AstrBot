@@ -185,3 +185,90 @@ def test_delete_skill_rejects_traversal(monkeypatch, tmp_path: Path):
     for name in ("skill-1.0.0", "my skill"):
         mgr.delete_skill(name)
         assert not (skills_root / name).exists()
+
+
+def test_delete_and_archive_local_skill_sharing_name_with_plugin(
+    monkeypatch,
+    tmp_path: Path,
+):
+    from astrbot.core.resource_settings import SETTINGS_SCOPE, ResourceRef
+    from astrbot.core.storage import sp
+    from astrbot.dashboard.services.skills_service import (
+        SkillsService,
+        SkillsServiceError,
+    )
+
+    data_dir = tmp_path / "data"
+    temp_dir = tmp_path / "temp"
+    skills_root = data_dir / "skills"
+    plugins_root = tmp_path / "plugins"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    skills_root.mkdir(parents=True, exist_ok=True)
+    plugins_root.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_data_path",
+        lambda: str(data_dir),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_temp_path",
+        lambda: str(temp_dir),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_skills_path",
+        lambda: str(skills_root),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_plugin_path",
+        lambda: str(plugins_root),
+    )
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.skills_service.get_astrbot_temp_path",
+        lambda: str(temp_dir),
+    )
+
+    plugin_skills_root = plugins_root / "sample_plugin" / "skills"
+    _write_skill(plugin_skills_root, "pdf", "plugin pdf")
+    _write_skill(skills_root, "pdf", "local pdf")
+
+    plugin_cache_dir = "a" * 64
+    mgr = SkillManager(skills_root=str(skills_root), plugins_root=str(plugins_root))
+    mgr.set_sandbox_skills_cache(
+        [
+            {"name": "pdf", "description": "local pdf", "path": "skills/pdf/SKILL.md"},
+            {
+                "name": "pdf",
+                "description": "plugin pdf",
+                "path": f"skills/{plugin_cache_dir}/pdf/SKILL.md",
+                "plugin_dir": plugin_cache_dir,
+            },
+        ]
+    )
+    local_ref = ResourceRef("skill", "local", None, "pdf")
+    plugin_ref = ResourceRef("skill", "plugin", "sample_plugin", "pdf")
+    mgr.save_skill_switch(local_ref, False)
+    mgr.save_skill_switch(plugin_ref, True)
+
+    svc = SkillsService(core_lifecycle=None, demo_mode=False)
+    archive = svc.prepare_skill_archive("pdf")
+    try:
+        assert archive.path.exists()
+    finally:
+        archive.path.unlink(missing_ok=True)
+
+    mgr.delete_skill("pdf")
+
+    assert not (skills_root / "pdf").exists()
+    assert (plugin_skills_root / "pdf" / "SKILL.md").exists()
+    assert sp.get(local_ref.key, scope=SETTINGS_SCOPE, scope_id="global") is None
+    assert sp.get(plugin_ref.key, scope=SETTINGS_SCOPE, scope_id="global") == {
+        "enabled": True
+    }
+    cached = mgr._load_sandbox_skills_cache()["skills"]
+    assert len(cached) == 1 and cached[0]["plugin_dir"] == plugin_cache_dir
+
+    with pytest.raises(PermissionError, match="Plugin-provided skill"):
+        mgr.delete_skill("pdf")
+    with pytest.raises(SkillsServiceError, match="Plugin-provided skill"):
+        svc.prepare_skill_archive("pdf")

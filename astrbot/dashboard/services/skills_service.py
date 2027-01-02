@@ -485,15 +485,6 @@ class SkillsService:
             raise SkillsServiceError("Invalid skill name")
 
         skill_mgr = SkillManager()
-        if skill_mgr.is_sandbox_only_skill(skill_name):
-            raise SkillsServiceError(
-                "Sandbox preset skill cannot be downloaded from local skill files."
-            )
-        if skill_mgr.is_plugin_skill(skill_name):
-            raise SkillsServiceError(
-                "Plugin-provided skill cannot be downloaded from local skill files."
-            )
-
         skills_root = Path(skill_mgr.skills_root).resolve(strict=False)
         skill_dir = (
             next(
@@ -515,6 +506,14 @@ class SkillsService:
                 (skill_dir / "SKILL.md").exists() or (skill_dir / "skill.md").exists()
             )
         ):
+            if skill_mgr.is_sandbox_only_skill(skill_name):
+                raise SkillsServiceError(
+                    "Sandbox preset skill cannot be downloaded from local skill files."
+                )
+            if skill_mgr.is_plugin_skill(skill_name):
+                raise SkillsServiceError(
+                    "Plugin-provided skill cannot be downloaded from local skill files."
+                )
             raise SkillsServiceError("Local skill not found", status_code=404)
 
         export_dir = Path(get_astrbot_temp_path()) / "skill_exports"
