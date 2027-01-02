@@ -1006,6 +1006,7 @@ class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
         )
         self.token = None
         self.account_id = None
+        self._recent_messages.clear()
         self._sync_buf = ""
         self._context_tokens = {}
         self._context_tokens_revision += 1
@@ -1167,6 +1168,8 @@ class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
             login_session.base_url = result["weixin_oc_base_url"]
             login_session.user_id = result["weixin_oc_user_id"] or None
             self.token = login_session.bot_token
+            if login_session.account_id != self.account_id:
+                self._recent_messages.clear()
             self.account_id = login_session.account_id
             self.base_url = login_session.base_url or self.base_url
             await self._save_account_state()
@@ -1351,18 +1354,47 @@ class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
         session_id: str,
         *,
         ref_create_time_ms: int | None,
+        ref_message_id: str | None = None,
     ) -> tuple[WeixinOCRecentMessage | None, dict[str, Any] | None]:
-        if not session_id or ref_create_time_ms is None:
+        if not session_id or (not ref_message_id and ref_create_time_ms is None):
             return None, None
 
-        best_match: WeixinOCRecentMessage | None = None
-        best_distance: int | None = None
         self._prune_recent_message_caches()
         cache_entry = self._recent_messages.get(session_id)
         if cache_entry is None:
             return None, None
 
+        if ref_message_id:
+            for candidate in reversed(cache_entry.messages):
+                if candidate.message_id != ref_message_id:
+                    continue
+                distance_ms = (
+                    abs(candidate.timestamp_ms - ref_create_time_ms)
+                    if ref_create_time_ms is not None
+                    else 0
+                )
+                return candidate, {
+                    "matched": True,
+                    "strategy": "exact-message-id",
+                    "ref_create_time_ms": ref_create_time_ms,
+                    "matched_message_id": candidate.message_id,
+                    "matched_kind": candidate.message_kind,
+                    "distance_ms": distance_ms,
+                    "confidence": 1.0,
+                }
+
+        if ref_create_time_ms is None:
+            return None, None
+
+        own_sender_ids = {str(self.meta().id)}
+        if self.account_id:
+            own_sender_ids.add(str(self.account_id))
+
+        best_match: WeixinOCRecentMessage | None = None
+        best_distance: int | None = None
         for candidate in cache_entry.messages:
+            if candidate.sender_id in own_sender_ids:
+                continue
             distance = abs(candidate.timestamp_ms - ref_create_time_ms)
             if distance > self.REPLY_MATCH_WINDOW_MS:
                 continue
@@ -1441,14 +1473,29 @@ class WeixinOCAdapter(StatefulPlatform[WeixinOCAccountState]):
 
         matched_message = None
         matched_reply_to = None
-        if not quoted_text or not quoted_components:
+        ref_message_id = (
+            str(message_item.get("message_id") or message_item.get("msg_id") or "").strip()
+            or None
+        )
+        has_direct_text = bool(quoted_text)
+        has_direct_components = bool(quoted_components)
+        if ref_message_id or not has_direct_text or not has_direct_components:
+            # 引用自带完整正文时只信精确 ID，避免时间戳就近猜测覆盖正确内容
+            allow_timestamp_fallback = not (
+                has_direct_text and has_direct_components
+            )
             matched_message, matched_reply_to = self._match_recent_reply(
                 session_id,
-                ref_create_time_ms=ref_create_time_ms,
+                ref_create_time_ms=(
+                    ref_create_time_ms if allow_timestamp_fallback else None
+                ),
+                ref_message_id=ref_message_id,
             )
             if matched_message is not None:
-                quoted_components = list(matched_message.components)
-                quoted_text = matched_message.message_str
+                quoted_components = (
+                    list(matched_message.components) or quoted_components
+                )
+                quoted_text = matched_message.message_str or quoted_text
                 metadata.quoted_text = quoted_text or None
                 metadata.reply_kind = matched_message.message_kind
                 metadata.reply_to = matched_reply_to or {"matched": True}
