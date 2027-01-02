@@ -156,6 +156,7 @@ class SlackMessageEvent(AstrMessageEvent):
         web_client: AsyncWebClient,
         channel_id: str | None = None,
         plain_texts: set[str] | None = None,
+        thread_ts: str | None = None,
     ):
         """Build Slack blocks and upload audio to the destination conversation.
 
@@ -164,6 +165,7 @@ class SlackMessageEvent(AstrMessageEvent):
             web_client: Slack client used for uploads.
             channel_id: Destination channel or user ID, required for audio uploads.
             plain_texts: Text already included in the reply, possibly sent separately.
+            thread_ts: Parent timestamp for a reply in an existing thread.
 
         Returns:
             Blocks and fallback text. Both are empty for audio-only uploads.
@@ -196,6 +198,7 @@ class SlackMessageEvent(AstrMessageEvent):
                         file=await asyncio.to_thread(path.read_bytes),
                         filename=path.name,
                         channel=channel_id,
+                        **({"thread_ts": thread_ts} if thread_ts else {}),
                     )
                     if not response["ok"]:
                         raise RuntimeError(response.get("error", "Audio upload failed"))
@@ -245,6 +248,7 @@ class SlackMessageEvent(AstrMessageEvent):
         web_client: AsyncWebClient,
         channel_id: str,
         plain_texts: set[str] | None = None,
+        thread_ts: str | None = None,
     ) -> None:
         """Send ordered Slack message parts with a plain-text retry.
 
@@ -253,6 +257,7 @@ class SlackMessageEvent(AstrMessageEvent):
             web_client: Slack client used to deliver messages.
             channel_id: Destination channel or user ID.
             plain_texts: Text also delivered separately by the response pipeline.
+            thread_ts: Parent timestamp for a reply in an existing thread.
         """
         plain_texts = (plain_texts or set()) | {
             segment.text for segment in message.chain if isinstance(segment, Plain)
@@ -269,19 +274,24 @@ class SlackMessageEvent(AstrMessageEvent):
         if start < len(message.chain):
             chains.append(message.derive(message.chain[start:]))
 
+        target = {"channel": channel_id}
+        if thread_ts:
+            target["thread_ts"] = thread_ts
+
         for chain in chains:
             blocks, text = await SlackMessageEvent._parse_slack_blocks(
                 chain,
                 web_client,
                 channel_id=channel_id,
                 plain_texts=plain_texts,
+                thread_ts=thread_ts,
             )
             if not blocks and not text.strip():
                 continue
 
             try:
                 await web_client.chat_postMessage(
-                    channel=channel_id,
+                    **target,
                     text=text,
                     blocks=blocks or None,
                 )
@@ -307,7 +317,7 @@ class SlackMessageEvent(AstrMessageEvent):
                     ):
                         parts.append(segment.text or "[Audio]")
                 await web_client.chat_postMessage(
-                    channel=channel_id,
+                    **target,
                     text="".join(parts),
                 )
 
@@ -319,10 +329,27 @@ class SlackMessageEvent(AstrMessageEvent):
             for segment in (result.chain if result else [])
             if isinstance(segment, Plain)
         }
+        raw = getattr(self.message_obj, "raw_message", {})
+        source = raw.get("message") or raw
+        container = raw.get("container") or {}
+        thread_ts = source.get("thread_ts") or container.get("thread_ts")
+        if thread_ts == (source.get("ts") or container.get("message_ts")):
+            thread_ts = None
+
+        channel_id = self.get_group_id() or self.get_sender_id()
+        if thread_ts and not self.get_group_id():
+            # Slack requires the DM conversation ID for threaded replies.
+            channel_id = (
+                raw["channel"]["id"]
+                if raw["type"] == "block_actions"
+                else raw["channel"]
+            )
+
         await self._send_message(
             message,
             self.web_client,
-            channel_id=self.get_group_id() or self.get_sender_id(),
+            channel_id=channel_id,
+            thread_ts=thread_ts,
             plain_texts=plain_texts,
         )
         await super().send(message)
