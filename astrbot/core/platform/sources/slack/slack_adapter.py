@@ -3,11 +3,14 @@ import base64
 import re
 import time
 import uuid
+from pathlib import Path
 from typing import Any, cast
 
 import aiohttp
+from aiofiles.tempfile import NamedTemporaryFile
 from slack_sdk.socket_mode.request import SocketModeRequest
 from slack_sdk.web.async_client import AsyncWebClient
+from yarl import URL
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
@@ -20,17 +23,51 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
+from astrbot.core.message.components import PrivateAttr, _sanitize_file_component_name
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import (
     BUTTON_ACTION_EXPIRED_MESSAGE,
     ButtonActionExpiredError,
     decode_button_callback_async,
 )
+from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+from astrbot.core.utils.io import _raise_for_download_status
 from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
 from .client import SlackSocketClient, SlackWebhookClient
 from .slack_event import SlackMessageEvent
+
+
+class _SlackFile(File):
+    _bot_token: str = PrivateAttr()
+
+    def __init__(self, name: str, url: str, bot_token: str) -> None:
+        super().__init__(name=name, url=url)
+        self._bot_token = bot_token
+
+    async def _download_file(self) -> None:
+        url = URL(cast(str, self.url))
+        if url.scheme != "https" or url.host != "files.slack.com":
+            return await super()._download_file()
+
+        directory = Path(get_astrbot_temp_path())
+        directory.mkdir(parents=True, exist_ok=True)
+        name = _sanitize_file_component_name(self.name)
+        headers = {"Authorization": f"Bearer {self._bot_token}"}
+        async with (
+            aiohttp.ClientSession(trust_env=True) as session,
+            session.get(
+                url, headers=headers, allow_redirects=False, timeout=1800
+            ) as response,
+        ):
+            _raise_for_download_status(response, str(url))
+            async with NamedTemporaryFile(
+                dir=directory, prefix="fileseg_", suffix=f"_{name}", delete=False
+            ) as output:
+                async for chunk in response.content.iter_chunked(65536):
+                    await output.write(chunk)
+        self.file_ = output.name
 
 
 @register_platform_adapter(
@@ -187,11 +224,12 @@ class SlackAdapter(Platform):
                 if file_info.get("mimetype", "").startswith("image/"):
                     file_url = await self.get_file_base64(file_url)
                     abm.message.append(Image.fromBase64(base64=file_url))
-                else:
-                    # TODO: 下载鉴权
+                elif file_info.get("is_external"):
                     abm.message.append(
                         File(name=file_name, file=file_url, url=file_url),
                     )
+                else:
+                    abm.message.append(_SlackFile(file_name, file_url, self.bot_token))
 
         abm.raw_message = event
         return abm

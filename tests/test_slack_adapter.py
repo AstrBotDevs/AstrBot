@@ -2,10 +2,14 @@ import asyncio
 import hashlib
 import hmac
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 from urllib.parse import urlencode
 
+import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from astrbot.api.message_components import (
     ActionRow,
@@ -21,6 +25,41 @@ from astrbot.core.platform.button_interaction import (
 from astrbot.core.platform.sources.slack.client import SlackWebhookClient
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
+
+
+@pytest.mark.asyncio
+async def test_slack_private_file_download(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    adapter = object.__new__(SlackAdapter)
+    adapter.bot_self_id = "B1"
+    adapter.bot_token = "xoxb-test"
+    adapter.web_client = AsyncMock()
+    url = "https://files.slack.com/files-pri/T1-F1/report.txt"
+
+    async def download(request):
+        if request.headers.get("Authorization") != "Bearer xoxb-test":
+            raise web.HTTPUnauthorized()
+        return web.Response(body=b"private report")
+
+    app = web.Application()
+    app.router.add_get("/report.txt", download)
+    async with TestServer(app) as server:
+        get = aiohttp.ClientSession.get
+
+        def local_get(session, target, **kwargs):
+            assert str(target) == url
+            return get(session, server.make_url("/report.txt"), **kwargs)
+
+        monkeypatch.setattr(aiohttp.ClientSession, "get", local_get)
+        message = await adapter.convert_message(
+            {
+                "files": [
+                    {"name": "report.txt", "url_private": url, "is_external": False}
+                ]
+            }
+        )
+        attachment = message.message[0]
+        assert Path(await attachment.get_file()).read_bytes() == b"private report"
 
 
 @pytest.mark.asyncio
