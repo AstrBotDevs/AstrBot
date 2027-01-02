@@ -35,6 +35,8 @@
   "edit": {
     "title": "Edit Chunk",
     "content": "Chunk Content",
+    "hint": "Saving updates the search index for this chunk only.",
+    "required": "Enter some text for this chunk.",
     "cancel": "Cancel",
     "save": "Save",
     "saveSuccess": "Chunk saved successfully",

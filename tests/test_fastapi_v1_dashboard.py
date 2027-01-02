@@ -1388,6 +1388,32 @@ async def test_v1_knowledge_base_create_validation_uses_api_error_shape(
 
 
 @pytest.mark.asyncio
+async def test_v1_chunk_edit_rejects_blank_text_and_preserves_formatting(
+    asgi_client: httpx.AsyncClient,
+    fake_core_lifecycle,
+):
+    """A rejected edit leaves the chunk intact and a valid edit keeps indentation."""
+    helper = SimpleNamespace(update_chunk=AsyncMock())
+    fake_core_lifecycle.kb_manager = SimpleNamespace(
+        get_kb=AsyncMock(return_value=helper)
+    )
+    path = "/api/v1/knowledge-bases/kb-1/chunks/chunk-2"
+    headers = _jwt_headers()
+    body = {"document_id": "doc-3", "content": " \n\t"}
+
+    rejected = await asgi_client.patch(path, json=body, headers=headers)
+    assert rejected.json()["status"] == "error"
+    helper.update_chunk.assert_not_awaited()
+
+    body["content"] = "    indented code\n"
+    saved = await asgi_client.patch(path, json=body, headers=headers)
+    assert saved.json()["status"] == "ok"
+    helper.update_chunk.assert_awaited_once_with(
+        doc_id="doc-3", chunk_id="chunk-2", content=body["content"]
+    )
+
+
+@pytest.mark.asyncio
 async def test_v1_conversation_path_id_allows_slash(asgi_client: httpx.AsyncClient):
     response = await asgi_client.get(
         "/api/v1/conversations/conversation%2Fwith%2Fslash",

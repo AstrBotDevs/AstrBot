@@ -394,6 +394,17 @@ export type KnowledgeBaseRequest = {
     top_m_final?: number;
 };
 
+export type KnowledgeChunkUpdateRequest = {
+    /**
+     * ID of the document that owns the chunk.
+     */
+    document_id: string;
+    /**
+     * Replacement text. Must contain at least one non-whitespace character.
+     */
+    content: string;
+};
+
 export type KnowledgeDocumentImportRequest = {
     paths: Array<(string)>;
     parser?: string;
@@ -3372,6 +3383,18 @@ export type ListKnowledgeChunksData = {
 export type ListKnowledgeChunksResponse = (SuccessEnvelope);
 
 export type ListKnowledgeChunksError = unknown;
+
+export type UpdateKnowledgeChunkData = {
+    body: KnowledgeChunkUpdateRequest;
+    path: {
+        chunk_id: string;
+        kb_id: string;
+    };
+};
+
+export type UpdateKnowledgeChunkResponse = (SuccessEnvelope);
+
+export type UpdateKnowledgeChunkError = unknown;
 
 export type DeleteKnowledgeChunkData = {
     path: {

@@ -514,6 +514,74 @@ class EmbeddingStorage:
         """批量插入向量"""
         await self._run_serialized(self._insert_batch_sync, vectors, ids)
 
+    def _get_vector_sync(self, row_id: int) -> np.ndarray:
+        import faiss
+
+        with self._lock:
+            self._ensure_loaded_sync()
+            assert self._index is not None, "FAISS index is not initialized."
+            positions = np.flatnonzero(
+                faiss.vector_to_array(self._index.id_map) == row_id
+            )
+            if positions.size != 1:
+                raise ValueError("文本块的向量索引缺失或重复")
+            return self._index.index.reconstruct(int(positions[0]))
+
+    def _replace_vector_sync(
+        self, row_id: int, vector: np.ndarray, restoring: bool
+    ) -> None:
+        with self._lock:
+            current = self._get_vector_sync(row_id)
+            assert self._index is not None, "FAISS index is not initialized."
+            if vector.shape != current.shape or not np.isfinite(vector).all():
+                raise ValueError("向量化失败：返回向量无效或维度与知识库索引不一致")
+            # Restore a snapshot exactly, but migrate undo records created before
+            # embeddings were normalized on insert.
+            replacement = vector.reshape(1, -1)
+            if not restoring or abs(np.linalg.norm(vector) - 1.0) > 1e-3:
+                replacement = _normalize_vectors(replacement)
+            if np.array_equal(current, replacement[0]):
+                return
+
+            ids = np.array([row_id], dtype=np.int64)
+            self._index.remove_ids(ids)
+            try:
+                self._index.add_with_ids(replacement, ids)
+                self._save_index_sync()
+            except Exception:
+                self._index.remove_ids(ids)
+                self._index.add_with_ids(current.reshape(1, -1), ids)
+                raise
+
+    async def get_vector(self, row_id: int) -> np.ndarray:
+        """Read the stored vector for an edit under the index locks.
+
+        Args:
+            row_id: SQLite row ID shared with FAISS.
+
+        Returns:
+            A copy of the current embedding.
+
+        Raises:
+            ValueError: The ID is missing or duplicated.
+        """
+        return await self._run_serialized(self._get_vector_sync, row_id)
+
+    async def replace_vector(
+        self, row_id: int, vector: np.ndarray, *, restoring: bool = False
+    ) -> None:
+        """Replace one embedding without changing its external ID.
+
+        Args:
+            row_id: SQLite row ID shared with FAISS.
+            vector: New embedding or a journaled snapshot.
+            restoring: Restore the vector for the last committed document text.
+
+        Raises:
+            ValueError: The ID or embedding is invalid.
+        """
+        await self._run_serialized(self._replace_vector_sync, row_id, vector, restoring)
+
     async def search(self, vector: np.ndarray, k: int) -> tuple:
         """搜索向量
 

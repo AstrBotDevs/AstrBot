@@ -4126,6 +4126,23 @@ paths:
           $ref: "#/components/responses/Ok"
 
   /api/v1/knowledge-bases/{kb_id}/chunks/{chunk_id}:
+    patch:
+      tags: [Knowledge Base]
+      summary: Update a document chunk and refresh its search indexes
+      operationId: updateKnowledgeChunk
+      x-astrbot-scope: kb
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+        - $ref: "#/components/parameters/ChunkId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KnowledgeChunkUpdateRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
     delete:
       tags: [Knowledge Base]
       summary: Delete a document chunk
@@ -7195,6 +7212,18 @@ components:
           format: uri
         parser:
           type: string
+      additionalProperties: false
+
+    KnowledgeChunkUpdateRequest:
+      type: object
+      required: [document_id, content]
+      properties:
+        document_id:
+          type: string
+          description: ID of the document that owns the chunk.
+        content:
+          type: string
+          description: Replacement text. Must contain at least one non-whitespace character.
       additionalProperties: false
 
     KnowledgeRetrieveRequest:

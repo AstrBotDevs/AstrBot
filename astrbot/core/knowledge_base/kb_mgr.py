@@ -203,79 +203,83 @@ class KnowledgeBaseManager:
         if not kb_helper:
             return None
 
-        kb = kb_helper.kb
-        previous_state = {
-            "kb_name": kb.kb_name,
-            "description": kb.description,
-            "emoji": kb.emoji,
-            "embedding_provider_id": kb.embedding_provider_id,
-            "rerank_provider_id": kb.rerank_provider_id,
-            "chunk_size": kb.chunk_size,
-            "chunk_overlap": kb.chunk_overlap,
-            "top_k_dense": kb.top_k_dense,
-            "top_k_sparse": kb.top_k_sparse,
-            "top_m_final": kb.top_m_final,
-        }
-        previous_init_error = kb_helper.init_error
+        # Lock before the new helper reads the index, not just at the swap.
+        async with kb_helper.lifecycle_lock:
+            if kb_helper.retired:
+                raise ValueError("知识库已重新加载，请刷新后重试")
+            kb = kb_helper.kb
+            previous_state = {
+                "kb_name": kb.kb_name,
+                "description": kb.description,
+                "emoji": kb.emoji,
+                "embedding_provider_id": kb.embedding_provider_id,
+                "rerank_provider_id": kb.rerank_provider_id,
+                "chunk_size": kb.chunk_size,
+                "chunk_overlap": kb.chunk_overlap,
+                "top_k_dense": kb.top_k_dense,
+                "top_k_sparse": kb.top_k_sparse,
+                "top_m_final": kb.top_m_final,
+            }
+            previous_init_error = kb_helper.init_error
 
-        if kb_name is not None:
-            kb.kb_name = kb_name
-        if description is not None:
-            kb.description = description
-        if emoji is not None:
-            kb.emoji = emoji
-        if embedding_provider_id is not None:
-            kb.embedding_provider_id = embedding_provider_id
-        kb.rerank_provider_id = rerank_provider_id  # 允许设置为 None
-        if chunk_size is not None:
-            kb.chunk_size = chunk_size
-        if chunk_overlap is not None:
-            kb.chunk_overlap = chunk_overlap
-        if top_k_dense is not None:
-            kb.top_k_dense = top_k_dense
-        if top_k_sparse is not None:
-            kb.top_k_sparse = top_k_sparse
-        if top_m_final is not None:
-            kb.top_m_final = top_m_final
+            if kb_name is not None:
+                kb.kb_name = kb_name
+            if description is not None:
+                kb.description = description
+            if emoji is not None:
+                kb.emoji = emoji
+            if embedding_provider_id is not None:
+                kb.embedding_provider_id = embedding_provider_id
+            kb.rerank_provider_id = rerank_provider_id  # 允许设置为 None
+            if chunk_size is not None:
+                kb.chunk_size = chunk_size
+            if chunk_overlap is not None:
+                kb.chunk_overlap = chunk_overlap
+            if top_k_dense is not None:
+                kb.top_k_dense = top_k_dense
+            if top_k_sparse is not None:
+                kb.top_k_sparse = top_k_sparse
+            if top_m_final is not None:
+                kb.top_m_final = top_m_final
 
-        # Build a new helper first. Keep current vec_db alive until new init succeeds.
-        new_helper = KBHelper(
-            kb_db=self.kb_db,
-            kb=kb,
-            provider_manager=self.provider_manager,
-            kb_root_dir=FILES_PATH,
-            chunker=CHUNKER,
-        )
-
-        try:
-            await new_helper.initialize()
-        except Exception as e:
-            # Roll back in-memory settings and keep current helper available.
-            kb.kb_name = previous_state["kb_name"]
-            kb.description = previous_state["description"]
-            kb.emoji = previous_state["emoji"]
-            kb.embedding_provider_id = previous_state["embedding_provider_id"]
-            kb.rerank_provider_id = previous_state["rerank_provider_id"]
-            kb.chunk_size = previous_state["chunk_size"]
-            kb.chunk_overlap = previous_state["chunk_overlap"]
-            kb.top_k_dense = previous_state["top_k_dense"]
-            kb.top_k_sparse = previous_state["top_k_sparse"]
-            kb.top_m_final = previous_state["top_m_final"]
-            kb_helper.init_error = previous_init_error
-            logger.error(
-                f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
-                exc_info=True,
+            # Build a new helper first. Keep current vec_db alive until new init succeeds.
+            new_helper = KBHelper(
+                kb_db=self.kb_db,
+                kb=kb,
+                provider_manager=self.provider_manager,
+                kb_root_dir=FILES_PATH,
+                chunker=CHUNKER,
             )
-            return kb_helper
 
-        async with self.kb_db.get_db() as session:
-            session.add(kb)
-            await session.commit()
-            await session.refresh(kb)
+            try:
+                await new_helper.initialize()
+            except Exception as e:
+                # Roll back in-memory settings and keep current helper available.
+                kb.kb_name = previous_state["kb_name"]
+                kb.description = previous_state["description"]
+                kb.emoji = previous_state["emoji"]
+                kb.embedding_provider_id = previous_state["embedding_provider_id"]
+                kb.rerank_provider_id = previous_state["rerank_provider_id"]
+                kb.chunk_size = previous_state["chunk_size"]
+                kb.chunk_overlap = previous_state["chunk_overlap"]
+                kb.top_k_dense = previous_state["top_k_dense"]
+                kb.top_k_sparse = previous_state["top_k_sparse"]
+                kb.top_m_final = previous_state["top_m_final"]
+                kb_helper.init_error = previous_init_error
+                logger.error(
+                    f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
+                    exc_info=True,
+                )
+                return kb_helper
 
-        old_helper = kb_helper
-        self.kb_insts[kb_id] = new_helper
-        await old_helper.terminate()
+            async with self.kb_db.get_db() as session:
+                session.add(kb)
+                await session.commit()
+                await session.refresh(kb)
+
+            self.kb_insts[kb_id] = new_helper
+            kb_helper.retired = True
+        await kb_helper.terminate()
         new_helper.init_error = None
         return new_helper
 

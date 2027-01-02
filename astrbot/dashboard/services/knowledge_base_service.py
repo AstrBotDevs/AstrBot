@@ -847,6 +847,38 @@ class KnowledgeBaseService:
         await kb_helper.delete_document(doc_id)
         return None, "删除文档成功"
 
+    async def update_chunk(
+        self, *, kb_id: str, chunk_id: str, doc_id: str, content: str
+    ) -> tuple[None, str]:
+        """Update a chunk without stripping whitespace from the replacement text.
+
+        Args:
+            kb_id: Target knowledge base.
+            chunk_id: Chunk to edit.
+            doc_id: Expected owner of the chunk.
+            content: Replacement text.
+
+        Returns:
+            Empty response data and a confirmation message.
+
+        Raises:
+            KnowledgeBaseServiceError: A field is blank or the knowledge base is missing.
+            ValueError: The chunk does not belong to the specified document.
+        """
+        if not kb_id.strip():
+            raise KnowledgeBaseServiceError("缺少参数 kb_id")
+        if not chunk_id.strip():
+            raise KnowledgeBaseServiceError("缺少参数 chunk_id")
+        if not doc_id.strip():
+            raise KnowledgeBaseServiceError("缺少参数 document_id")
+        if not content.strip():
+            raise KnowledgeBaseServiceError("文本块内容不能为空")
+        kb_helper = await self.get_kb_manager().get_kb(kb_id)
+        if not kb_helper:
+            raise KnowledgeBaseServiceError("知识库不存在")
+        await kb_helper.update_chunk(doc_id=doc_id, chunk_id=chunk_id, content=content)
+        return None, "更新文本块成功"
+
     async def delete_chunk(self, data: object) -> tuple[None, str]:
         payload = self._payload(data)
         kb_id = payload.get("kb_id")

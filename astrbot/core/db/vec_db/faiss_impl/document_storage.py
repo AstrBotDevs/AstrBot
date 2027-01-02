@@ -1,10 +1,11 @@
 import json
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Column, DateTime, Text, bindparam
+from sqlalchemy import Column, DateTime, Text, bindparam, delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import Field, MetaData, SQLModel, col, func, select, text
@@ -40,6 +41,24 @@ class Document(BaseDocModel, table=True):
     # Retain the legacy local timestamps without reinterpreting them as UTC.
     created_at: datetime | None = Field(default=None, sa_type=DateTime)
     updated_at: datetime | None = Field(default=None, sa_type=DateTime)
+
+
+class PendingVectorRestore(BaseDocModel, table=True):
+    """Previous embedding kept until the replacement text and FTS tokens commit."""
+
+    __tablename__ = "pending_vector_restores"  # type: ignore
+
+    id: int = Field(primary_key=True)
+    doc_id: str
+    vector: bytes
+
+
+class PendingFTSRebuild(BaseDocModel, table=True):
+    """A single row records missed FTS writes across restarts."""
+
+    __tablename__ = "pending_fts_rebuild"  # type: ignore
+
+    id: int = Field(primary_key=True)
 
 
 class DocumentStorage:
@@ -102,6 +121,7 @@ class DocumentStorage:
             await conn.commit()
 
     async def _initialize_fts5(self, executor) -> None:
+        self._fts_index_ready = False
         try:
             await self._create_fts5_table(executor, if_not_exists=True)
 
@@ -354,6 +374,42 @@ class DocumentStorage:
             await self._insert_fts_rows_batch(session, documents, texts)
             return [doc.id for doc in documents]  # type: ignore
 
+    async def update_document_text(
+        self,
+        session: AsyncSession,
+        original: dict,
+        content: str,
+        previous_vector: bytes,
+    ) -> None:
+        """Journal the old vector, then stage the text and FTS replacement.
+
+        Args:
+            session: Session to commit once the FAISS replacement succeeds.
+            original: Row snapshot taken before requesting the embedding.
+            content: New document text.
+            previous_vector: Original float32 embedding for crash recovery.
+
+        Raises:
+            ValueError: The row was deleted or changed during embedding.
+        """
+        # A crash after replacing the index must leave a committed undo record.
+        # Remove it in the same transaction that makes the new text visible.
+        async with session.begin():
+            document = await session.get(Document, original["id"])
+            if document is None or self._document_to_dict(document) != original:
+                raise ValueError("文本块已更改或删除，请刷新后重试")
+            undo = await session.merge(
+                PendingVectorRestore(
+                    id=original["id"], doc_id=document.doc_id, vector=previous_vector
+                )
+            )
+        await session.delete(undo)
+        await self._delete_fts_row(session, original["id"], document.text)
+        document.text = content
+        document.updated_at = datetime.now()
+        await self._insert_fts_row(session, original["id"], content)
+        await session.flush()
+
     async def delete_document_by_doc_id(self, doc_id: str) -> None:
         """Delete a document by its doc_id.
 
@@ -451,26 +507,34 @@ class DocumentStorage:
 
     async def ensure_fts_index(self) -> bool:
         """Ensure the FTS5 sparse index exists and matches the documents table."""
-        if not self.fts5_available:
-            return False
-        if self._fts_index_ready:
-            return True
+        async with self._fts_snapshot() as session:
+            return session is not None
 
-        assert self.engine is not None, "Database connection is not initialized."
+    @asynccontextmanager
+    async def _fts_snapshot(self) -> AsyncIterator[AsyncSession | None]:
+        """Read the dirty marker and MATCH results from one SQLite snapshot."""
+        for attempt in range(2):
+            if not self.fts5_available:
+                break
+            async with self.get_session() as session:
+                # SQLite's legacy transaction mode does not BEGIN for SELECT.
+                # A concurrent edit can skip an FTS write without changing counts.
+                await session.execute(text("BEGIN"))
+                if await session.get(PendingFTSRebuild, 1) is None:
+                    if not self._fts_index_ready:
+                        doc_count = await self._count_documents_in_session(session)
+                        fts_count = await self._count_fts_rows(session)
+                        self._fts_index_ready = doc_count == fts_count
+                    if self._fts_index_ready:
+                        yield session
+                        return
 
-        async with self.get_session() as session:
-            doc_count = await self._count_documents_in_session(session)
-            fts_count = await self._count_fts_rows(session)
-            if doc_count == fts_count:
-                self._fts_index_ready = True
-                return True
-
-        logger.info(
-            f"Rebuilding FTS5 sparse index for {self.db_path}: "
-            f"documents={doc_count}, fts_rows={fts_count}",
-        )
-        await self.rebuild_fts_index()
-        return self.fts5_available
+            # Release the reader before rebuilding. Fall back to BM25 if a
+            # second missed write races the rebuild.
+            if attempt == 0:
+                logger.info(f"Rebuilding FTS5 sparse index for {self.db_path}")
+                await self.rebuild_fts_index()
+        yield None
 
     async def rebuild_fts_index(self) -> None:
         """Rebuild the contentless FTS5 sparse index from documents."""
@@ -480,9 +544,13 @@ class DocumentStorage:
         assert self.engine is not None, "Database connection is not initialized."
 
         async with self.get_session() as session, session.begin():
+            # Start a SQLite write transaction before the DDL so a failed rebuild
+            # rolls back both the marker removal and the index replacement.
+            await session.execute(delete(PendingFTSRebuild))
             await session.execute(text(f"DROP TABLE IF EXISTS {FTS_TABLE_NAME}"))
             await self._initialize_fts5(session)
             if not self.fts5_available:
+                await session.rollback()
                 return
 
             last_id = 0
@@ -505,7 +573,7 @@ class DocumentStorage:
                 )
                 last_id = int(documents[-1].id or last_id)
 
-        self._fts_index_ready = True
+        self._fts_index_ready = self.fts5_available
 
     async def search_sparse(
         self,
@@ -519,15 +587,17 @@ class DocumentStorage:
         """
         if limit <= 0:
             return []
-        if not await self.ensure_fts_index():
+        if not self.fts5_available:
             return None
 
         match_query = build_fts5_or_query(query_tokens)
         if not match_query:
             return []
 
-        async with self.get_session() as session:
-            try:
+        try:
+            async with self._fts_snapshot() as session:
+                if session is None:
+                    return None
                 result = await session.execute(
                     text(
                         f"""
@@ -548,27 +618,27 @@ class DocumentStorage:
                     ),
                     {"query": match_query, "limit": int(limit)},
                 )
-            except Exception as e:
-                logger.warning(
-                    f"FTS5 sparse search failed for {self.db_path}; "
-                    f"falling back to in-memory BM25: {e}",
-                )
-                self.fts5_available = False
-                return None
+        except Exception as e:
+            logger.warning(
+                f"FTS5 sparse search failed for {self.db_path}; "
+                f"falling back to in-memory BM25: {e}",
+            )
+            self.fts5_available = False
+            return None
 
-            rows = result.mappings().all()
-            return [
-                {
-                    "id": row["id"],
-                    "doc_id": row["doc_id"],
-                    "text": row["text"],
-                    "metadata": row["metadata"],
-                    "created_at": row["created_at"],
-                    "updated_at": row["updated_at"],
-                    "score": float(row["score"]),
-                }
-                for row in rows
-            ]
+        rows = result.mappings().all()
+        return [
+            {
+                "id": row["id"],
+                "doc_id": row["doc_id"],
+                "text": row["text"],
+                "metadata": row["metadata"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "score": float(row["score"]),
+            }
+            for row in rows
+        ]
 
     async def _count_documents_in_session(self, session: AsyncSession) -> int:
         result = await session.execute(select(func.count(col(Document.id))))
@@ -582,6 +652,13 @@ class DocumentStorage:
         count = result.scalar_one_or_none()
         return int(count or 0)
 
+    async def _mark_fts_dirty(self, session: AsyncSession) -> None:
+        """Record a skipped index write in the same transaction as the text."""
+        self._fts_index_ready = False
+        await session.execute(
+            text("INSERT OR IGNORE INTO pending_fts_rebuild (id) VALUES (1)")
+        )
+
     async def _insert_fts_row(
         self,
         session: AsyncSession,
@@ -589,6 +666,7 @@ class DocumentStorage:
         content: str,
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         search_text = to_fts5_search_text(content, self.stopwords)
@@ -609,6 +687,7 @@ class DocumentStorage:
         contents: list[str],
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         fts_params = [
@@ -639,6 +718,7 @@ class DocumentStorage:
         content: str,
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         if self._fts_contentless_delete:
@@ -668,6 +748,7 @@ class DocumentStorage:
         documents: list[Document],
     ) -> None:
         if not self.fts5_available:
+            await self._mark_fts_dirty(session)
             return
 
         docs_with_ids = [doc for doc in documents if doc.id is not None]
