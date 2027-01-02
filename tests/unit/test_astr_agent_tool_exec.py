@@ -218,6 +218,112 @@ async def test_legacy_agent_registration_executes_nested_tool(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_permission_guarded_handoff_and_mcp_tools_dispatch_properly(monkeypatch):
+    """Tools wrapped by FunctionToolManager in _PermissionGuardedTool must still
+    enforce permissions and dispatch HandoffTool/MCPTool through their dedicated paths.
+    """
+    from astrbot.api import agent
+    from astrbot.core.agent.mcp_client import MCPTool
+    from astrbot.core.astr_agent_runtime import tool_executor as executor
+    from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
+    from astrbot.core.star.register import star_handler as registration
+
+    manager = FunctionToolManager()
+    monkeypatch.setattr(registration, "llm_tools", manager)
+    monkeypatch.setattr(executor, "llm_tools", manager)
+    monkeypatch.setattr(executor, "AstrAgentContext", SimpleNamespace)
+
+    @agent(name="guarded_expert", instruction="Answer concisely.")
+    async def guarded_expert():
+        pass
+
+    guarded_handoff = manager.get_full_tool_set().get_tool("transfer_to_guarded_expert")
+    assert isinstance(guarded_handoff, _PermissionGuardedTool)
+    assert isinstance(guarded_handoff._wrapped, HandoffTool)
+
+    tool_loop_mock = AsyncMock(
+        return_value=SimpleNamespace(completion_text="subagent ok")
+    )
+    context = SimpleNamespace(
+        get_current_chat_provider_id=AsyncMock(return_value="test-provider"),
+        get_config=lambda **_kwargs: {"provider_settings": {}},
+        get_llm_tool_manager=lambda: manager,
+        tool_loop_agent=tool_loop_mock,
+    )
+    event = _DummyEvent()
+    run_context = ContextWrapper(context=SimpleNamespace(event=event, context=context))
+
+    # Allowed caller reaches _execute_handoff -> context.tool_loop_agent
+    allowed_results = [
+        r
+        async for r in FunctionToolExecutor.execute(
+            guarded_handoff, run_context, input="hello"
+        )
+    ]
+    assert allowed_results[0].content[0].text == "subagent ok"
+    tool_loop_mock.assert_awaited_once()
+
+    # Denied caller is rejected before invoking _execute_handoff
+    tool_loop_mock.reset_mock()
+    monkeypatch.setattr(
+        manager,
+        "_check_tool_permission",
+        AsyncMock(return_value="Permission denied for tool"),
+    )
+    denied_results = [
+        r
+        async for r in FunctionToolExecutor.execute(
+            guarded_handoff, run_context, input="hello"
+        )
+    ]
+    assert "Permission denied" in denied_results[0].content[0].text
+    tool_loop_mock.assert_not_awaited()
+
+    # Guarded MCPTool checks permissions and dispatches via _execute_mcp
+    raw_mcp_tool = MCPTool(
+        mcp_tool=mcp.Tool(
+            name="ping",
+            description="Ping MCP",
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        mcp_client=SimpleNamespace(),
+        mcp_server_name="srv",
+    )
+    manager.func_list.append(raw_mcp_tool)
+    guarded_mcp = manager.get_full_tool_set().get_tool(raw_mcp_tool.name)
+    assert isinstance(guarded_mcp, _PermissionGuardedTool)
+    assert isinstance(guarded_mcp._wrapped, MCPTool)
+
+    mcp_calls: list[MCPTool] = []
+
+    async def fake_execute_mcp(cls, tool, rc, **kwargs):
+        mcp_calls.append(tool)
+        yield mcp.types.CallToolResult(
+            content=[mcp.types.TextContent(type="text", text="mcp pong")]
+        )
+
+    monkeypatch.setattr(
+        FunctionToolExecutor, "_execute_mcp", classmethod(fake_execute_mcp)
+    )
+
+    # Denied MCP call must not invoke _execute_mcp
+    denied_mcp = [
+        r async for r in FunctionToolExecutor.execute(guarded_mcp, run_context)
+    ]
+    assert "Permission denied" in denied_mcp[0].content[0].text
+    assert mcp_calls == []
+
+    # Allowed MCP call invokes _execute_mcp with the unwrapped MCPTool (even with event=None)
+    monkeypatch.setattr(manager, "_check_tool_permission", AsyncMock(return_value=None))
+    no_event_ctx = ContextWrapper(context=SimpleNamespace(event=None, context=context))
+    allowed_mcp = [
+        r async for r in FunctionToolExecutor.execute(guarded_mcp, no_event_ctx)
+    ]
+    assert allowed_mcp[0].content[0].text == "mcp pong"
+    assert mcp_calls == [raw_mcp_tool]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["poll", "write", "write_line", "interrupt"])
 @pytest.mark.parametrize(
     ("yield_time_ms", "configured_timeout", "expected_timeout"),
