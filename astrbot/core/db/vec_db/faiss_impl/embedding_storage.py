@@ -381,16 +381,20 @@ class EmbeddingStorage:
             os.replace(sibling_tmp, target_path)
 
             if hasattr(os, "O_DIRECTORY"):
-                dir_fd: int | None = None
+                # The new index is already visible. Finish the SQLite mutation
+                # even if the directory entry cannot be made crash-durable.
                 try:
                     dir_fd = os.open(target_path.parent, os.O_RDONLY | os.O_DIRECTORY)
-                except OSError:
-                    dir_fd = None
-                if dir_fd is not None:
                     try:
                         os.fsync(dir_fd)
                     finally:
                         os.close(dir_fd)
+                except OSError as exc:
+                    logger.warning(
+                        "FAISS index replaced but directory sync failed for %s: %s",
+                        target_path.parent,
+                        exc,
+                    )
         finally:
             for tmp_path in (bridge_tmp, sibling_tmp):
                 if tmp_path is not None:
@@ -463,29 +467,26 @@ class EmbeddingStorage:
             normalized = _normalize_vectors(flat.reshape(1, -1))
             return self._index.search(normalized, k)
 
-    def _delete_sync(self, ids: list[int]) -> None:
+    def _delete_sync(self, ids: list[int], persist: bool = True) -> None:
         with self._lock:
             self._ensure_loaded_sync()
             assert self._index is not None, "FAISS index is not initialized."
+            self._index.remove_ids(np.array(ids, dtype=np.int64))
+            if persist:
+                try:
+                    self._save_index_sync()
+                except Exception:
+                    self._restore_index_sync()
+                    raise
+
+    def _restore_index_sync(self) -> None:
+        """Discard partial mutations before reloading the last persisted index."""
+        with self._lock:
+            self._index = None
             try:
-                self._index.remove_ids(np.array(ids, dtype=np.int64))
-            except RuntimeError:
-                # Idempotent: ignore missing IDs when removing from FAISS.
-                pass
-            try:
-                self._save_index_sync()
+                self._ensure_loaded_sync()
             except Exception:
-                if self._resolved_path is not None and self._resolved_path.exists():
-                    try:
-                        self._index = self._read_index(str(self._resolved_path))
-                        self._last_disk_state = self._read_disk_state()
-                    except Exception as reload_exc:
-                        logger.warning(
-                            "Failed to reload FAISS index after delete save error %s: %s",
-                            self._resolved_path,
-                            reload_exc,
-                        )
-                raise
+                logger.exception("Failed to restore FAISS index after deletion failure")
 
     async def _run_serialized(self, fn, *args):
         """Serialize a FAISS worker call and wait for it on cancellation.
@@ -521,13 +522,18 @@ class EmbeddingStorage:
         """
         return await self._run_serialized(self._search_sync, vector, k)
 
-    async def delete(self, ids: list[int]) -> None:
-        """删除向量
+    async def delete(self, ids: list[int], *, persist: bool = True) -> None:
+        """Remove vectors, optionally deferring persistence until the last batch.
 
-        删除不存在的 ID 时 Faiss 会抛 RuntimeError。
-        由于 remove_ids 为幂等操作，此处忽略该错误。
+        Args:
+            ids: Internal vector IDs to remove.
+            persist: Save immediately for standalone deletions.
         """
-        await self._run_serialized(self._delete_sync, ids)
+        await self._run_serialized(self._delete_sync, ids, persist)
+
+    async def restore_index(self) -> None:
+        """Reload the persisted index after an interrupted batch."""
+        await self._run_serialized(self._restore_index_sync)
 
     async def save_index(self) -> None:
         """保存索引（兼容含非 ASCII 字符的 Windows 路径）"""

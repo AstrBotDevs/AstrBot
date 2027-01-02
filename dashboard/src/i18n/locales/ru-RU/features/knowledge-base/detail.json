@@ -47,6 +47,7 @@
         "uploadSuccess": "Файл успешно загружен",
         "uploadFailed": "Ошибка загрузки",
         "deleteSuccess": "Файл удален",
+    "deleteStatsWarning": "Документы удалены, но обновить статистику не удалось. Отображаемые счётчики могут быть устаревшими.",
         "deleteFailed": "Ошибка удаления",
         "searchPlaceholder": "Поиск документов...",
         "uploadStarted": "Загрузка файлов в фоне: {count}...",
@@ -64,7 +65,12 @@
             "importing": "Импорт документа...",
             "chunking": "Разбиение на фрагменты...",
             "embedding": "Генерация эмбеддингов..."
-        }
+        },
+    "batchDelete": "Массовое удаление",
+    "batchDeleteTitle": "Подтвердите массовое удаление",
+    "batchDeleteConfirm": "Удалить выбранные документы ({count})?",
+    "batchDeleteSuccess": "Удалено документов: {count}",
+    "batchDeleteFailed": "Удаление не завершено."
     },
     "upload": {
         "title": "Добавление контента",

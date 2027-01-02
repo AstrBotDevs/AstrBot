@@ -695,17 +695,48 @@ class KBHelper:
         doc = await self.kb_db.get_document_by_id(doc_id)
         return doc
 
-    async def delete_document(self, doc_id: str) -> None:
-        """删除单个文档及其相关数据"""
-        await self.kb_db.delete_document_by_id(
-            doc_id=doc_id,
-            vec_db=self.vec_db,  # type: ignore
-        )
-        await self.kb_db.update_kb_stats(
-            kb_id=self.kb.kb_id,
-            vec_db=self.vec_db,  # type: ignore
-        )
-        await self.refresh_kb()
+    async def delete_document(self, doc_id: str) -> tuple[int, bool]:
+        """Delete one document through the batch cleanup path.
+
+        Args:
+            doc_id: Document ID to delete.
+
+        Returns:
+            Number of existing records removed and whether statistics refreshed.
+        """
+        return await self.delete_documents([doc_id])
+
+    async def delete_documents(self, doc_ids: list[str]) -> tuple[int, bool]:
+        """Delete a set of documents and refresh statistics once.
+
+        Args:
+            doc_ids: Document IDs to delete from this knowledge base.
+
+        Returns:
+            Number of existing records removed and whether statistics refreshed.
+        """
+        if not doc_ids:
+            return 0, True
+        from astrbot.core.db.vec_db.faiss_impl.vec_db import _await_uninterruptible
+
+        vec_db = await self._ensure_vec_db()
+
+        async def _commit_delete() -> tuple[int, bool]:
+            count = await self.kb_db.delete_documents_by_ids(
+                doc_ids, vec_db, kb_id=self.kb.kb_id
+            )
+            try:
+                await self.kb_db.update_kb_stats(kb_id=self.kb.kb_id, vec_db=vec_db)
+                await self.refresh_kb()
+            except Exception:
+                logger.exception(
+                    "Documents deleted but knowledge base statistics refresh failed"
+                )
+                return count, False
+            return count, True
+
+        # Finish metadata and statistics even if cancelled during FAISS I/O.
+        return await _await_uninterruptible(_commit_delete())
 
     async def delete_chunk(self, chunk_id: str, doc_id: str) -> None:
         """删除单个文本块及其相关数据"""

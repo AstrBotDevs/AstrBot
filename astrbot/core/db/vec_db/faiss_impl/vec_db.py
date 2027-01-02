@@ -9,7 +9,7 @@ from astrbot.core.exceptions import KnowledgeBaseUploadError
 from astrbot.core.provider.provider import EmbeddingProvider, RerankProvider
 
 from ..base import BaseVecDB, Result
-from .document_storage import DocumentStorage
+from .document_storage import DOCUMENT_DELETE_BATCH_SIZE, DocumentStorage
 from .embedding_storage import EmbeddingStorage
 
 
@@ -324,23 +324,24 @@ class FaissVecDB(BaseVecDB):
             raise TypeError("Specify only one of top_k and k")
 
         embedding = await self.embedding_provider.get_embedding(query)
-        scores, indices = await self.embedding_storage.search(
-            vector=np.array(embedding).astype("float32"),
-            k=fetch_k if metadata_filters else top_k,
-        )
-        if len(indices[0]) == 0 or indices[0][0] == -1:
-            return []
-        # Convert squared L2 distance of unit vectors to cosine similarity,
-        # clamping float32 rounding noise to [-1.0, 1.0].
-        scores[0] = np.clip(1.0 - (scores[0] / 2.0), -1.0, 1.0)
-        fetched_docs = await self.document_storage.get_documents(
-            metadata_filters=metadata_filters or {},
-            ids=indices[0],
-            offset=None,
-            # The ids already bound the result set. Without this, the storage
-            # default limit silently drops ranked candidates when fetch_k > 100.
-            limit=None,
-        )
+        async with self.io_lock:
+            scores, indices = await self.embedding_storage.search(
+                vector=np.array(embedding).astype("float32"),
+                k=fetch_k if metadata_filters else top_k,
+            )
+            if len(indices[0]) == 0 or indices[0][0] == -1:
+                return []
+            # Convert squared L2 distance of unit vectors to cosine similarity,
+            # clamping float32 rounding noise to [-1.0, 1.0].
+            scores[0] = np.clip(1.0 - (scores[0] / 2.0), -1.0, 1.0)
+            fetched_docs = await self.document_storage.get_documents(
+                metadata_filters=metadata_filters or {},
+                ids=indices[0],
+                offset=None,
+                # The ids already bound the result set. Without this, the storage
+                # default limit silently drops ranked candidates when fetch_k > 100.
+                limit=None,
+            )
         if not fetched_docs:
             return []
         result_docs: list[Result] = []
@@ -450,16 +451,33 @@ class FaissVecDB(BaseVecDB):
         Args:
             metadata_filters: Metadata constraints that select documents to delete.
         """
+        if self.document_storage.engine is None:
+            raise RuntimeError("Document storage is not initialized")
+
         async with self.io_lock:
-            docs = await self.document_storage.get_documents(
-                metadata_filters=metadata_filters,
-                offset=None,
-                limit=None,
-            )
-            doc_ids: list[int] = [doc["id"] for doc in docs]
 
             async def _commit_delete() -> None:
-                await self.embedding_storage.delete(doc_ids)
+                try:
+                    after_id = 0
+                    while True:
+                        docs = await self.document_storage.get_documents(
+                            metadata_filters=metadata_filters,
+                            offset=None,
+                            limit=DOCUMENT_DELETE_BATCH_SIZE,
+                            after_id=after_id,
+                        )
+                        if not docs:
+                            break
+                        await self.embedding_storage.delete(
+                            [doc["id"] for doc in docs], persist=False
+                        )
+                        after_id = docs[-1]["id"]
+                        del docs
+                    # Keep chunk metadata intact until all vector removals are persisted.
+                    await self.embedding_storage.save_index()
+                except BaseException:
+                    await self.embedding_storage.restore_index()
+                    raise
                 await self.document_storage.delete_documents(
                     metadata_filters=metadata_filters
                 )
