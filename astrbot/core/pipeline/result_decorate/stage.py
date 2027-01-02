@@ -196,12 +196,19 @@ class ResultDecorateStage(Stage):
                     text += comp.text
 
             if isinstance(self.content_safe_check_stage, ContentSafetyCheckStage):
+                was_stopped = event.is_stopped()
+                was_force_stopped = bool(getattr(event, "_force_stopped", False))
                 async for _ in self.content_safe_check_stage.process(
                     event,
                     check_text=text,
                 ):
                     yield
-                if event.is_stopped():
+                newly_stopped = event.is_stopped() and not was_stopped
+                newly_force_stopped = (
+                    bool(getattr(event, "_force_stopped", False))
+                    and not was_force_stopped
+                )
+                if event.get_result() is None or newly_stopped or newly_force_stopped:
                     return
 
         # 发送消息前事件钩子
@@ -210,6 +217,8 @@ class ResultDecorateStage(Stage):
             plugins_name=event.plugins_name,
         )
         for handler in handlers:
+            hook_was_stopped = event.is_stopped()
+            hook_was_force_stopped = bool(getattr(event, "_force_stopped", False))
             try:
                 logger.debug(
                     f"hook(on_decorating_result) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
@@ -233,11 +242,16 @@ class ResultDecorateStage(Stage):
             except BaseException:
                 logger.error(traceback.format_exc())
 
-            if event.is_stopped():
+            if (event.is_stopped() and not hook_was_stopped) or (
+                bool(getattr(event, "_force_stopped", False))
+                and not hook_was_force_stopped
+            ):
                 logger.info(
                     f"{star_map[handler.handler_module_path].name} - "
                     f"{handler.handler_name} stopped event propagation.",
                 )
+                if hasattr(event, "clear_result"):
+                    event.clear_result()
                 return
 
         # 流式输出不执行下面的逻辑
